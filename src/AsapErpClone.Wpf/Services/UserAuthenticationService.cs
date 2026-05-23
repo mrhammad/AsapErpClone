@@ -1,0 +1,89 @@
+using System.Data;
+using System.Globalization;
+using AsapErpClone.Wpf.Models;
+
+namespace AsapErpClone.Wpf.Services;
+
+public sealed class UserAuthenticationService
+{
+    private readonly JsonRecordStore _recordStore;
+    private readonly ModuleSchemaCatalog _schemaCatalog;
+
+    public UserAuthenticationService(JsonRecordStore recordStore, ModuleSchemaCatalog schemaCatalog)
+    {
+        _recordStore = recordStore;
+        _schemaCatalog = schemaCatalog;
+    }
+
+    public bool TryAuthenticate(string username, string password, out AuthenticatedUser? user, out string errorMessage)
+    {
+        user = null;
+        errorMessage = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(password))
+        {
+            errorMessage = "Username and password are required.";
+            return false;
+        }
+
+        var schema = _schemaCatalog.GetSchemaOrDefault("admin-users", "Users");
+        var table = _recordStore.Load(schema);
+        if (SystemUserBootstrapService.EnsureSuperAdminRow(table))
+        {
+            _recordStore.Save(schema, table);
+        }
+
+        var row = table.Rows.Cast<DataRow>()
+            .FirstOrDefault(candidate =>
+                ReadRowText(candidate, "username").Equals(username.Trim(), StringComparison.OrdinalIgnoreCase));
+
+        if (row is null)
+        {
+            errorMessage = "Invalid username or password.";
+            return false;
+        }
+
+        var status = ReadRowText(row, "status", "Active");
+        if (!status.Equals("Active", StringComparison.OrdinalIgnoreCase))
+        {
+            errorMessage = $"This account is {status}. Contact an administrator.";
+            return false;
+        }
+
+        var storedPassword = ReadRowText(row, "password");
+        if (!storedPassword.Equals(password, StringComparison.Ordinal))
+        {
+            errorMessage = "Invalid username or password.";
+            return false;
+        }
+
+        if (row.Table.Columns.Contains("lastLogin"))
+        {
+            row["lastLogin"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+            _recordStore.Save(schema, table);
+        }
+
+        user = new AuthenticatedUser
+        {
+            FullName = ReadRowText(row, "fullName", username),
+            Username = ReadRowText(row, "username", username),
+            Email = ReadRowText(row, "email"),
+            Role = ReadRowText(row, "role", "User"),
+            IsSuperUser = ReadRowText(row, "username").Equals(SystemSuperAdminDefaults.Username, StringComparison.OrdinalIgnoreCase) ||
+                          ReadRowText(row, "isSystemUser").Equals("true", StringComparison.OrdinalIgnoreCase)
+        };
+
+        return true;
+    }
+
+    private static string ReadRowText(DataRow row, string column, string fallback = "")
+    {
+        if (!row.Table.Columns.Contains(column))
+        {
+            return fallback;
+        }
+
+        var value = row[column]?.ToString()?.Trim();
+        return string.IsNullOrWhiteSpace(value) ? fallback : value;
+    }
+}

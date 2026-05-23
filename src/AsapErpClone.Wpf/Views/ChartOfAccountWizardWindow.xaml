@@ -1,0 +1,121 @@
+<Window x:Class="AsapErpClone.Wpf.Views.ChartOfAccountWizardWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Chart of Accounts"
+        Width="1040"
+        Height="700"
+        MinWidth="900"
+        MinHeight="620"
+        WindowStartupLocation="CenterOwner">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <TextBlock x:Name="HeaderTitleText"
+                           FontSize="22"
+                           FontWeight="Bold"
+                           Margin="0,0,0,12"
+                           Text="Create Account" />
+
+                <Border BorderBrush="#D6DCE2"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="12">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,10,10">
+                            <TextBlock Text="Account Code *" Margin="0,0,0,4" />
+                            <TextBox x:Name="AccountCodeTextBox" MinHeight="32" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="0" Grid.Column="1" Margin="10,0,0,10">
+                            <TextBlock Text="Account Name *" Margin="0,0,0,4" />
+                            <TextBox x:Name="AccountNameTextBox" MinHeight="32" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,10,10">
+                            <TextBlock Text="Account Type *" Margin="0,0,0,4" />
+                            <ComboBox x:Name="FinancialTypeCombo"
+                                      MinHeight="32"
+                                      IsEditable="False">
+                                <ComboBoxItem Content="Asset" />
+                                <ComboBoxItem Content="Liability" />
+                                <ComboBoxItem Content="Equity" />
+                                <ComboBoxItem Content="Revenue" />
+                                <ComboBoxItem Content="Expense" />
+                            </ComboBox>
+                        </StackPanel>
+                        <StackPanel Grid.Row="1" Grid.Column="1" Margin="10,0,0,10">
+                            <TextBlock Text="Parent Account" Margin="0,0,0,4" />
+                            <ComboBox x:Name="ParentAccountCombo"
+                                      MinHeight="32"
+                                      SelectionChanged="ParentAccountCombo_OnSelectionChanged" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,10,10">
+                            <TextBlock Text="Account Class *" Margin="0,0,0,4" />
+                            <ComboBox x:Name="AccountClassCombo"
+                                      MinHeight="32"
+                                      IsEditable="False">
+                                <ComboBoxItem Content="Header (Group)" />
+                                <ComboBoxItem Content="Detail Account" />
+                            </ComboBox>
+                            <TextBlock Text="Header accounts are for grouping, detail accounts for transactions."
+                                       FontSize="12"
+                                       Foreground="#64748B"
+                                       Margin="0,4,0,0" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="2" Grid.Column="1" Margin="10,0,0,10">
+                            <TextBlock Text="Status *" Margin="0,0,0,4" />
+                            <ComboBox x:Name="StatusCombo"
+                                      MinHeight="32"
+                                      IsEditable="False">
+                                <ComboBoxItem Content="Active" />
+                                <ComboBoxItem Content="Inactive" />
+                            </ComboBox>
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="3" Grid.ColumnSpan="2">
+                            <TextBlock Text="Opening Balance" Margin="0,0,0,4" />
+                            <TextBox x:Name="OpeningBalanceTextBox" MinHeight="32" Margin="0,0,0,10" />
+                            <TextBlock Text="Description" Margin="0,0,0,4" />
+                            <TextBox x:Name="DescriptionTextBox"
+                                     Height="90"
+                                     TextWrapping="Wrap"
+                                     AcceptsReturn="True"
+                                     VerticalScrollBarVisibility="Auto" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <StackPanel Grid.Row="1"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right"
+                    Margin="0,12,0,0">
+            <Button x:Name="SaveButton"
+                    Content="Create"
+                    Style="{StaticResource PrimaryActionButtonStyle}"
+                    Width="120"
+                    Margin="0,0,8,0"
+                    Click="SaveButton_OnClick" />
+            <Button Content="Cancel"
+                    Width="100"
+                    Click="CancelButton_OnClick" />
+        </StackPanel>
+    </Grid>
+</Window>

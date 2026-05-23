@@ -1,0 +1,40 @@
+<Window x:Class="AsapErpClone.Wpf.Views.RecordEditorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Record Editor"
+        Height="620"
+        Width="560"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="CanMinimize">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock x:Name="EditorTitleText"
+                   FontSize="20"
+                   FontWeight="Bold"
+                   Margin="0,0,0,8" />
+
+        <ScrollViewer Grid.Row="1"
+                      VerticalScrollBarVisibility="Auto"
+                      Margin="0,0,0,8">
+            <StackPanel x:Name="FormPanel" />
+        </ScrollViewer>
+
+        <StackPanel Grid.Row="2"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right">
+            <Button Content="Cancel"
+                    Width="88"
+                    Margin="0,0,8,0"
+                    Click="CancelButton_OnClick" />
+            <Button Content="Save"
+                    Width="88"
+                    IsDefault="True"
+                    Click="SaveButton_OnClick" />
+        </StackPanel>
+    </Grid>
+</Window>

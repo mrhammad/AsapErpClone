@@ -1,0 +1,15 @@
+<UserControl x:Class="AsapErpClone.Wpf.Views.ReportsHostView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:AsapErpClone.Wpf.Views"
+             Background="Transparent">
+    <Grid>
+        <views:SalesReportsView x:Name="SalesReportView" Visibility="Collapsed" />
+        <views:TabularReportView x:Name="PurchaseReportView" Visibility="Collapsed" />
+        <views:TabularReportView x:Name="CustomerReportView" Visibility="Collapsed" />
+        <views:TabularReportView x:Name="SupplierReportView" Visibility="Collapsed" />
+        <views:TabularReportView x:Name="StockReportView" Visibility="Collapsed" />
+        <views:TabularReportView x:Name="ProductReportView" Visibility="Collapsed" />
+        <views:FinancialReportsView x:Name="FinancialReportView" Visibility="Collapsed" />
+    </Grid>
+</UserControl>

@@ -1,0 +1,53 @@
+<UserControl x:Class="AsapErpClone.Wpf.Views.FinancialReportsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Background="Transparent">
+    <Grid>
+        <Grid x:Name="HubPanel">
+            <UniformGrid Columns="2" Margin="8">
+                <Border Margin="8" Padding="16" CornerRadius="10" BorderBrush="#A78BFA" BorderThickness="2" Background="White">
+                    <StackPanel HorizontalAlignment="Center">
+                        <TextBlock Text="Profit &amp; Loss" FontSize="18" FontWeight="Bold" HorizontalAlignment="Center" />
+                        <TextBlock Text="Income statement with revenue, expenses, and net profit." TextWrapping="Wrap" Margin="0,8,0,16" Foreground="#64748B" TextAlignment="Center" />
+                        <Button Content="View Report" Width="140" Click="OpenProfitLoss_OnClick" Style="{StaticResource PrimaryActionButtonStyle}" />
+                    </StackPanel>
+                </Border>
+                <Border Margin="8" Padding="16" CornerRadius="10" BorderBrush="#22C55E" BorderThickness="2" Background="White">
+                    <StackPanel HorizontalAlignment="Center">
+                        <TextBlock Text="Cash Flow" FontSize="18" FontWeight="Bold" HorizontalAlignment="Center" />
+                        <TextBlock Text="Track cash inflows and outflows." TextWrapping="Wrap" Margin="0,8,0,16" Foreground="#64748B" TextAlignment="Center" />
+                        <Button Content="View Report" Width="140" Click="OpenCashFlow_OnClick" Style="{StaticResource SuccessActionButtonStyle}" />
+                    </StackPanel>
+                </Border>
+                <Border Margin="8" Padding="16" CornerRadius="10" BorderBrush="#F97316" BorderThickness="2" Background="White">
+                    <StackPanel HorizontalAlignment="Center">
+                        <TextBlock Text="Expense Summary" FontSize="18" FontWeight="Bold" HorizontalAlignment="Center" />
+                        <TextBlock Text="Breakdown of expenses by category and day." TextWrapping="Wrap" Margin="0,8,0,16" Foreground="#64748B" TextAlignment="Center" />
+                        <Button Content="View Report" Width="140" Click="OpenExpense_OnClick" />
+                    </StackPanel>
+                </Border>
+                <Border Margin="8" Padding="16" CornerRadius="10" BorderBrush="#38BDF8" BorderThickness="2" Background="White">
+                    <StackPanel HorizontalAlignment="Center">
+                        <TextBlock Text="Trial Balance" FontSize="18" FontWeight="Bold" HorizontalAlignment="Center" />
+                        <TextBlock Text="Summary of all account balances." TextWrapping="Wrap" Margin="0,8,0,16" Foreground="#64748B" TextAlignment="Center" />
+                        <Button Content="View Report" Width="140" Click="OpenTrialBalance_OnClick" />
+                    </StackPanel>
+                </Border>
+            </UniformGrid>
+        </Grid>
+
+        <Grid x:Name="DetailPanel" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <DockPanel Margin="0,0,0,8">
+                <Button Content="← Back" Width="90" DockPanel.Dock="Left" Click="BackToHub_OnClick" />
+                <TextBlock x:Name="DetailTitleText" FontSize="18" FontWeight="Bold" Margin="12,0,0,0" VerticalAlignment="Center" />
+            </DockPanel>
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="DetailContentPanel" />
+            </ScrollViewer>
+        </Grid>
+    </Grid>
+</UserControl>

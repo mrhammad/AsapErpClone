@@ -1,0 +1,354 @@
+<Window x:Class="AsapErpClone.Wpf.Views.ContactWizardWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Contact Wizard"
+        Width="980"
+        Height="760"
+        MinWidth="860"
+        MinHeight="680"
+        WindowStartupLocation="CenterOwner">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock x:Name="HeaderTitleText"
+                   FontSize="22"
+                   FontWeight="Bold"
+                   Text="Contacts Create"
+                   Margin="0,0,0,10" />
+
+        <UniformGrid Grid.Row="1"
+                     Columns="5"
+                     Margin="0,0,0,10">
+            <Button x:Name="StepBasicButton"
+                    Tag="0"
+                    Click="StepButton_OnClick"
+                    Margin="4,0"
+                    Content="Basic Info" />
+            <Button x:Name="StepAddressButton"
+                    Tag="1"
+                    Click="StepButton_OnClick"
+                    Margin="4,0"
+                    Content="Address" />
+            <Button x:Name="StepTaxButton"
+                    Tag="2"
+                    Click="StepButton_OnClick"
+                    Margin="4,0"
+                    Content="Tax Info" />
+            <Button x:Name="StepFinancialButton"
+                    Tag="3"
+                    Click="StepButton_OnClick"
+                    Margin="4,0"
+                    Content="Financial" />
+            <Button x:Name="StepOtherButton"
+                    Tag="4"
+                    Click="StepButton_OnClick"
+                    Margin="4,0"
+                    Content="Other" />
+        </UniformGrid>
+
+        <Border Grid.Row="2"
+                BorderBrush="#D7DCE1"
+                BorderThickness="1"
+                CornerRadius="8"
+                Background="White"
+                Padding="12">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <Grid>
+                    <Grid x:Name="BasicPanel">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock Grid.Row="0"
+                                   Grid.ColumnSpan="2"
+                                   Text="Basic Information"
+                                   FontWeight="Bold"
+                                   FontSize="16"
+                                   Margin="0,0,0,10" />
+
+                        <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,8,8">
+                            <TextBlock Text="Contact Type *" Margin="0,0,0,4" />
+                            <ComboBox x:Name="ContactTypeCombo">
+                                <ComboBoxItem Content="Customer" />
+                                <ComboBoxItem Content="Supplier" />
+                                <ComboBoxItem Content="Customer &amp; Supplier" />
+                                <ComboBoxItem Content="Other" />
+                            </ComboBox>
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="1" Grid.Column="1" Margin="8,0,0,8">
+                            <TextBlock Text="Business Type *" Margin="0,0,0,4" />
+                            <ComboBox x:Name="BusinessTypeCombo">
+                                <ComboBoxItem Content="Individual" />
+                                <ComboBoxItem Content="Business" />
+                            </ComboBox>
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,8,8">
+                            <TextBlock Text="Title" Margin="0,0,0,4" />
+                            <ComboBox x:Name="TitleCombo">
+                                <ComboBoxItem Content="Mr" />
+                                <ComboBoxItem Content="Ms" />
+                                <ComboBoxItem Content="Mrs" />
+                                <ComboBoxItem Content="Dr" />
+                                <ComboBoxItem Content="M/S" />
+                            </ComboBox>
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="2" Grid.Column="1" Margin="8,0,0,8">
+                            <TextBlock Text="Account Number" Margin="0,0,0,4" />
+                            <TextBox x:Name="AccountNumberTextBox" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="3" Grid.ColumnSpan="2" Margin="0,0,0,8">
+                            <TextBlock Text="Business Name" Margin="0,0,0,4" />
+                            <TextBox x:Name="BusinessNameTextBox" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="4" Grid.Column="0" Margin="0,0,8,8">
+                            <TextBlock Text="First Name *" Margin="0,0,0,4" />
+                            <TextBox x:Name="FirstNameTextBox" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="4" Grid.Column="1" Margin="8,0,0,8">
+                            <TextBlock Text="Last Name" Margin="0,0,0,4" />
+                            <TextBox x:Name="LastNameTextBox" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="5" Grid.Column="0" Margin="0,0,8,8">
+                            <TextBlock Text="Email" Margin="0,0,0,4" />
+                            <TextBox x:Name="EmailTextBox" />
+                        </StackPanel>
+
+                        <Grid Grid.Row="5" Grid.Column="1" Margin="8,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,6,0">
+                                <TextBlock Text="Mobile" Margin="0,0,0,4" />
+                                <TextBox x:Name="MobileTextBox" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="6,0">
+                                <TextBlock Text="Phone" Margin="0,0,0,4" />
+                                <TextBox x:Name="PhoneTextBox" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Margin="6,0,0,0">
+                                <TextBlock Text="Website" Margin="0,0,0,4" />
+                                <TextBox x:Name="WebsiteTextBox" />
+                            </StackPanel>
+                        </Grid>
+                    </Grid>
+
+                    <Grid x:Name="AddressPanel" Visibility="Collapsed">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock Grid.Row="0"
+                                   Grid.ColumnSpan="2"
+                                   Text="Address Information"
+                                   FontWeight="Bold"
+                                   FontSize="16"
+                                   Margin="0,0,0,10" />
+
+                        <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Margin="0,0,0,8">
+                            <TextBlock Text="Billing Address" Margin="0,0,0,4" />
+                            <TextBox x:Name="BillingAddressTextBox"
+                                     Height="64"
+                                     AcceptsReturn="True"
+                                     TextWrapping="Wrap"
+                                     VerticalScrollBarVisibility="Auto" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,8,8">
+                            <TextBlock Text="City" Margin="0,0,0,4" />
+                            <TextBox x:Name="CityTextBox" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="2" Grid.Column="1" Margin="8,0,0,8">
+                            <TextBlock Text="Province" Margin="0,0,0,4" />
+                            <TextBox x:Name="ProvinceTextBox" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="3" Grid.Column="0" Margin="0,0,8,8">
+                            <TextBlock Text="Postal Code" Margin="0,0,0,4" />
+                            <TextBox x:Name="PostalCodeTextBox" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="3" Grid.Column="1" Margin="8,0,0,8">
+                            <TextBlock Text="Country" Margin="0,0,0,4" />
+                            <TextBox x:Name="CountryTextBox" />
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid x:Name="TaxPanel" Visibility="Collapsed">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock Grid.Row="0"
+                                   Grid.ColumnSpan="2"
+                                   Text="Tax &amp; Registration"
+                                   FontWeight="Bold"
+                                   FontSize="16"
+                                   Margin="0,0,0,10" />
+
+                        <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,8,8">
+                            <TextBlock Text="CNIC" Margin="0,0,0,4" />
+                            <TextBox x:Name="CnicTextBox" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="1" Grid.Column="1" Margin="8,0,0,8">
+                            <TextBlock Text="NTN Number" Margin="0,0,0,4" />
+                            <TextBox x:Name="NtnTextBox" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,8,8">
+                            <TextBlock Text="GST Number" Margin="0,0,0,4" />
+                            <TextBox x:Name="GstTextBox" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="2" Grid.Column="1" Margin="8,0,0,8">
+                            <TextBlock Text="Tax Filer Status" Margin="0,0,0,4" />
+                            <CheckBox x:Name="IsTaxFilerCheckBox" Content="Is Tax Filer" />
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid x:Name="FinancialPanel" Visibility="Collapsed">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock Grid.Row="0"
+                                   Grid.ColumnSpan="2"
+                                   Text="Financial Information"
+                                   FontWeight="Bold"
+                                   FontSize="16"
+                                   Margin="0,0,0,10" />
+
+                        <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,8,8">
+                            <TextBlock Text="Opening Balance" Margin="0,0,0,4" />
+                            <TextBox x:Name="OpeningBalanceTextBox" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="1" Grid.Column="1" Margin="8,0,0,8">
+                            <TextBlock Text="Payment Term (Days)" Margin="0,0,0,4" />
+                            <TextBox x:Name="PaymentTermTextBox" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,8,8">
+                            <TextBlock Text="Credit Limit" Margin="0,0,0,4" />
+                            <TextBox x:Name="CreditLimitTextBox" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="2" Grid.Column="1" Margin="8,0,0,8">
+                            <TextBlock Text="Discount (%)" Margin="0,0,0,4" />
+                            <TextBox x:Name="DiscountTextBox" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="3" Grid.Column="0" Margin="0,0,8,8">
+                            <TextBlock Text="Client Manager" Margin="0,0,0,4" />
+                            <TextBox x:Name="ClientManagerTextBox" />
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid x:Name="OtherPanel" Visibility="Collapsed">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock Grid.Row="0"
+                                   Text="Other Settings"
+                                   FontWeight="Bold"
+                                   FontSize="16"
+                                   Margin="0,0,0,10" />
+
+                        <StackPanel Grid.Row="1" Margin="0,0,0,8">
+                            <TextBlock Text="Notes" Margin="0,0,0,4" />
+                            <TextBox x:Name="NotesTextBox"
+                                     Height="100"
+                                     AcceptsReturn="True"
+                                     TextWrapping="Wrap"
+                                     VerticalScrollBarVisibility="Auto" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="2" Margin="0,0,0,8">
+                            <TextBlock Text="Status *" Margin="0,0,0,4" />
+                            <ComboBox x:Name="StatusCombo">
+                                <ComboBoxItem Content="Active" />
+                                <ComboBoxItem Content="Inactive" />
+                            </ComboBox>
+                        </StackPanel>
+                    </Grid>
+                </Grid>
+            </ScrollViewer>
+        </Border>
+
+        <StackPanel Grid.Row="3"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right"
+                    Margin="0,10,0,0">
+            <Button x:Name="PreviousButton"
+                    Content="Previous"
+                    Width="90"
+                    Margin="0,0,8,0"
+                    Click="PreviousButton_OnClick" />
+            <Button x:Name="NextButton"
+                    Content="Next"
+                    Style="{StaticResource PrimaryActionButtonStyle}"
+                    Width="90"
+                    Margin="0,0,8,0"
+                    Click="NextButton_OnClick" />
+            <Button x:Name="SaveButton"
+                    Content="Save Contact"
+                    Style="{StaticResource SuccessActionButtonStyle}"
+                    Width="110"
+                    Margin="0,0,8,0"
+                    Click="SaveButton_OnClick" />
+            <Button Content="Cancel"
+                    Width="90"
+                    Click="CancelButton_OnClick" />
+        </StackPanel>
+    </Grid>
+</Window>

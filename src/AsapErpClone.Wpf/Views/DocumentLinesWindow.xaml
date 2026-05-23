@@ -1,0 +1,69 @@
+<Window x:Class="AsapErpClone.Wpf.Views.DocumentLinesWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Document Line Items"
+        Height="620"
+        Width="980"
+        MinHeight="560"
+        MinWidth="860"
+        WindowStartupLocation="CenterOwner">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <TextBlock x:Name="HeaderText"
+                   FontSize="20"
+                   FontWeight="Bold"
+                   Margin="0,0,0,4" />
+
+        <TextBlock x:Name="HintText"
+                   Grid.Row="1"
+                   Margin="0,0,0,8"
+                   Foreground="#555555"
+                   TextWrapping="Wrap"
+                   Text="Add one row per product. Use line fields for conversion, tax, discount, batch, and expiry details." />
+
+        <Grid Grid.Row="2">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <ToolBar Grid.Row="0" Margin="0,0,0,6">
+                <Button Content="Add Line"
+                        Click="AddLineButton_OnClick"
+                        Margin="4,0" />
+                <Button Content="Remove Line"
+                        Click="RemoveLineButton_OnClick"
+                        Margin="4,0" />
+            </ToolBar>
+
+            <DataGrid x:Name="LinesGrid"
+                      Grid.Row="1"
+                      AutoGenerateColumns="False"
+                      CanUserAddRows="False"
+                      CanUserDeleteRows="False"
+                      HorizontalScrollBarVisibility="Auto"
+                      CellEditEnding="LinesGrid_OnCellEditEnding"
+                      Margin="0,0,0,8">
+            </DataGrid>
+        </Grid>
+
+        <StackPanel Grid.Row="3"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right">
+            <Button Content="Cancel"
+                    Width="90"
+                    Margin="0,0,8,0"
+                    Click="CancelButton_OnClick" />
+            <Button Content="Save Lines"
+                    Width="100"
+                    IsDefault="True"
+                    Click="SaveButton_OnClick" />
+        </StackPanel>
+    </Grid>
+</Window>

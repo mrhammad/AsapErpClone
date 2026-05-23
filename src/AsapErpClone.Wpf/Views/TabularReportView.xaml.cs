@@ -1,0 +1,529 @@
+using System.Globalization;
+using System.Printing;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Documents;
+using System.Windows.Media;
+using AsapErpClone.Wpf.Models;
+using AsapErpClone.Wpf.Services;
+using Microsoft.Win32;
+
+namespace AsapErpClone.Wpf.Views;
+
+public partial class TabularReportView : UserControl
+{
+    private TabularReportConfiguration? _configuration;
+    private readonly List<ReportTableRow> _allRows = [];
+    private string _viewMode = string.Empty;
+    private DateRangeFilter _filter = new();
+    private int _currentPage = 1;
+    private int _pageSize = 25;
+    private ComboBox? _optionOneCombo;
+    private ComboBox? _optionTwoCombo;
+    private DatePicker? _fromDatePicker;
+    private DatePicker? _toDatePicker;
+    private DatePicker? _asOfDatePicker;
+
+    public TabularReportView()
+    {
+        InitializeComponent();
+        PageSizeCombo.ItemsSource = new[] { "10", "25", "50", "100" };
+        PageSizeCombo.SelectedItem = "25";
+    }
+
+    public void Configure(TabularReportConfiguration configuration)
+    {
+        _configuration = configuration;
+        _viewMode = string.IsNullOrWhiteSpace(configuration.DefaultViewMode) ? "Summary" : configuration.DefaultViewMode;
+        _currentPage = 1;
+        GridSearchTextBox.Text = string.Empty;
+        BuildViewModeButtons();
+        BuildQuickActionButtons();
+        BuildFilterFields();
+        LoadReport();
+    }
+
+    public void RefreshReport() => LoadReport();
+
+    private void BuildViewModeButtons()
+    {
+        ViewModePanel.Children.Clear();
+        if (_configuration?.ViewModes is not { Count: > 0 })
+        {
+            ViewModePanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        ViewModePanel.Visibility = Visibility.Visible;
+        foreach (var mode in _configuration.ViewModes)
+        {
+            var button = new Button
+            {
+                Content = mode.Label,
+                Width = 130,
+                Margin = new Thickness(0, 0, 8, 0),
+                Tag = mode.Key
+            };
+            button.Click += ViewModeButton_OnClick;
+            ViewModePanel.Children.Add(button);
+        }
+
+        HighlightViewButtons();
+    }
+
+    private void BuildQuickActionButtons()
+    {
+        QuickActionPanel.Children.Clear();
+        if (_configuration?.QuickActions is not { Count: > 0 })
+        {
+            QuickActionPanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        QuickActionPanel.Visibility = Visibility.Visible;
+        foreach (var action in _configuration.QuickActions)
+        {
+            var button = new Button
+            {
+                Content = action.Label,
+                Width = 130,
+                Margin = new Thickness(0, 0, 8, 0),
+                Tag = action.Key
+            };
+            button.Click += QuickActionButton_OnClick;
+            QuickActionPanel.Children.Add(button);
+        }
+    }
+
+    private void BuildFilterFields()
+    {
+        FilterFieldsPanel.Children.Clear();
+        _optionOneCombo = null;
+        _optionTwoCombo = null;
+        _fromDatePicker = null;
+        _toDatePicker = null;
+        _asOfDatePicker = null;
+
+        if (_configuration is null)
+        {
+            return;
+        }
+
+        if (_configuration.ShowOptionOne)
+        {
+            AddFilterCombo(_configuration.OptionOneLabel, _configuration.OptionOneItems, out _optionOneCombo);
+        }
+
+        if (_configuration.ShowOptionTwo)
+        {
+            AddFilterCombo(_configuration.OptionTwoLabel, _configuration.OptionTwoItems, out _optionTwoCombo);
+        }
+
+        if (_configuration.ShowDateRange)
+        {
+            AddDatePicker("From Date", out _fromDatePicker);
+            AddDatePicker("To Date", out _toDatePicker);
+        }
+
+        if (_configuration.ShowAsOfDate)
+        {
+            AddDatePicker("As of Date", out _asOfDatePicker);
+            _asOfDatePicker!.SelectedDate = DateTime.Today;
+        }
+    }
+
+    private void AddFilterCombo(string label, IReadOnlyList<string> items, out ComboBox comboBox)
+    {
+        var panel = new StackPanel { Width = 220, Margin = new Thickness(0, 0, 16, 8) };
+        panel.Children.Add(new TextBlock { Text = label, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) });
+        comboBox = new ComboBox { MinHeight = 34, ItemsSource = items };
+        if (items.Count > 0)
+        {
+            comboBox.SelectedIndex = 0;
+        }
+
+        panel.Children.Add(comboBox);
+        FilterFieldsPanel.Children.Add(panel);
+    }
+
+    private void AddDatePicker(string label, out DatePicker datePicker)
+    {
+        var panel = new StackPanel { Width = 180, Margin = new Thickness(0, 0, 16, 8) };
+        panel.Children.Add(new TextBlock { Text = label, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) });
+        datePicker = new DatePicker();
+        panel.Children.Add(datePicker);
+        FilterFieldsPanel.Children.Add(panel);
+    }
+
+    private void ViewModeButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string mode })
+        {
+            _viewMode = mode;
+            HighlightViewButtons();
+            LoadReport();
+        }
+    }
+
+    private void QuickActionButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string mode })
+        {
+            _viewMode = mode;
+            HighlightViewButtons();
+            LoadReport();
+        }
+    }
+
+    private void HighlightViewButtons()
+    {
+        foreach (var child in ViewModePanel.Children.OfType<Button>())
+        {
+            var active = string.Equals(child.Tag?.ToString(), _viewMode, StringComparison.OrdinalIgnoreCase);
+            if (active)
+            {
+                child.Background = new SolidColorBrush(Color.FromRgb(37, 99, 235));
+                child.Foreground = Brushes.White;
+                child.BorderBrush = new SolidColorBrush(Color.FromRgb(29, 78, 216));
+            }
+            else
+            {
+                child.ClearValue(BackgroundProperty);
+                child.ClearValue(ForegroundProperty);
+                child.ClearValue(BorderBrushProperty);
+            }
+        }
+
+        foreach (var child in QuickActionPanel.Children.OfType<Button>())
+        {
+            var active = string.Equals(child.Tag?.ToString(), _viewMode, StringComparison.OrdinalIgnoreCase);
+            child.FontWeight = active ? FontWeights.Bold : FontWeights.Normal;
+        }
+    }
+
+    private void ApplyFiltersButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        _currentPage = 1;
+        LoadReport();
+    }
+
+    private void ResetFiltersButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (_optionOneCombo is not null)
+        {
+            _optionOneCombo.SelectedIndex = 0;
+        }
+
+        if (_optionTwoCombo is not null)
+        {
+            _optionTwoCombo.SelectedIndex = 0;
+        }
+
+        _fromDatePicker?.SetValue(DatePicker.SelectedDateProperty, null);
+        _toDatePicker?.SetValue(DatePicker.SelectedDateProperty, null);
+        _asOfDatePicker!.SelectedDate = DateTime.Today;
+        GridSearchTextBox.Text = string.Empty;
+        _currentPage = 1;
+        LoadReport();
+    }
+
+    private void GridSearchTextBox_OnTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_configuration is null)
+        {
+            return;
+        }
+
+        _filter.GridSearch = GridSearchTextBox.Text;
+        _currentPage = 1;
+        BindCurrentPage();
+    }
+
+    private void PageSizeCombo_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (PageSizeCombo.SelectedItem is string pageSizeText &&
+            int.TryParse(pageSizeText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var pageSize))
+        {
+            _pageSize = pageSize;
+            _currentPage = 1;
+            BindCurrentPage();
+        }
+    }
+
+    private void PreviousPageButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (_currentPage > 1)
+        {
+            _currentPage--;
+            BindCurrentPage();
+        }
+    }
+
+    private void NextPageButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        var totalPages = GetTotalPages();
+        if (_currentPage < totalPages)
+        {
+            _currentPage++;
+            BindCurrentPage();
+        }
+    }
+
+    private void ToggleFiltersButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        var show = FiltersPanel.Visibility != Visibility.Visible;
+        FiltersPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        ToggleFiltersButton.Content = show ? "Hide" : "Show";
+    }
+
+    private void ExportButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        var table = BuildFullTable();
+        if (table.Rows.Count == 0)
+        {
+            MessageBox.Show(Window.GetWindow(this), "No data to export.", _configuration?.ReportTitle ?? "Report", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var menu = new ContextMenu();
+        var csvItem = new MenuItem { Header = "Export as CSV" };
+        csvItem.Click += (_, _) => ExportTable(table, isPdf: false);
+        var pdfItem = new MenuItem { Header = "Export as PDF" };
+        pdfItem.Click += (_, _) => ExportTable(table, isPdf: true);
+        menu.Items.Add(csvItem);
+        menu.Items.Add(pdfItem);
+        menu.PlacementTarget = ExportButton;
+        menu.IsOpen = true;
+    }
+
+    private void ExportTable(ReportTableResult table, bool isPdf)
+    {
+        var dialog = new SaveFileDialog
+        {
+            Title = isPdf ? "Export PDF" : "Export CSV",
+            Filter = isPdf ? "PDF files (*.pdf)|*.pdf" : "CSV files (*.csv)|*.csv",
+            FileName = $"{_configuration?.ReportTitle?.Replace(' ', '-') ?? "report"}-{DateTime.Now:yyyyMMdd-HHmmss}.{(isPdf ? "pdf" : "csv")}"
+        };
+
+        if (dialog.ShowDialog(Window.GetWindow(this)) != true)
+        {
+            return;
+        }
+
+        try
+        {
+            if (isPdf)
+            {
+                ReportTableExportService.ExportPdf(dialog.FileName, _configuration?.ReportTitle ?? "Report", table);
+            }
+            else
+            {
+                ReportTableExportService.ExportCsv(dialog.FileName, _configuration?.ReportTitle ?? "Report", table);
+            }
+
+            MessageBox.Show(Window.GetWindow(this), $"Exported to:\n{dialog.FileName}", "Export", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(Window.GetWindow(this), ex.Message, "Export Error", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void PrintButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        var table = BuildFullTable();
+        if (table.Rows.Count == 0)
+        {
+            MessageBox.Show(Window.GetWindow(this), "No data to print.", _configuration?.ReportTitle ?? "Report", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var document = BuildPrintDocument(table);
+        var dialog = new PrintDialog();
+        if (dialog.ShowDialog() != true)
+        {
+            return;
+        }
+
+        document.PageHeight = dialog.PrintableAreaHeight;
+        document.PageWidth = dialog.PrintableAreaWidth;
+        document.PagePadding = new Thickness(48);
+        document.ColumnWidth = dialog.PrintableAreaWidth;
+        dialog.PrintDocument(((IDocumentPaginatorSource)document).DocumentPaginator, _configuration?.ReportTitle ?? "Report");
+    }
+
+    private void ReportGrid_OnMouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (ReportGrid.SelectedItem is not ReportTableRow row || _configuration?.OnRowActivate is null)
+        {
+            return;
+        }
+
+        _configuration.OnRowActivate(row, ReadFilter());
+    }
+
+    private void LoadReport()
+    {
+        if (_configuration is null)
+        {
+            return;
+        }
+
+        _filter = ReadFilter();
+        var table = _configuration.BuildReport(_filter, _viewMode);
+        ListTitleText.Text = table.ListTitle;
+        ConfigureGridColumnsInstance(table.Columns);
+        _allRows.Clear();
+        _allRows.AddRange(table.Rows);
+        ReportSummaryText.Text = table.FooterSummary;
+        BindCurrentPage();
+    }
+
+    private ReportTableResult BuildFullTable()
+    {
+        if (_configuration is null)
+        {
+            return new ReportTableResult();
+        }
+
+        return _configuration.BuildReport(ReadFilter(), _viewMode);
+    }
+
+    private DateRangeFilter ReadFilter() => new()
+    {
+        FromDate = _fromDatePicker?.SelectedDate,
+        ToDate = _toDatePicker?.SelectedDate,
+        GridSearch = GridSearchTextBox.Text,
+        OptionOne = _optionOneCombo?.SelectedItem?.ToString() ?? "All",
+        OptionTwo = _optionTwoCombo?.SelectedItem?.ToString() ?? "All",
+        OptionThree = _asOfDatePicker?.SelectedDate?.ToString("yyyy-MM-dd") ?? string.Empty
+    };
+
+    private void BindCurrentPage()
+    {
+        var search = _filter.GridSearch?.Trim() ?? string.Empty;
+        var rows = string.IsNullOrWhiteSpace(search)
+            ? _allRows
+            : ReportDataHelper.ApplySearch(_allRows, search);
+
+        var totalPages = Math.Max(1, (int)Math.Ceiling(rows.Count / (double)_pageSize));
+        if (_currentPage > totalPages)
+        {
+            _currentPage = totalPages;
+        }
+
+        ReportGrid.ItemsSource = rows
+            .Skip((_currentPage - 1) * _pageSize)
+            .Take(_pageSize)
+            .ToList();
+
+        PageInfoText.Text = $"Page {_currentPage} of {totalPages}";
+        PreviousPageButton.IsEnabled = _currentPage > 1;
+        NextPageButton.IsEnabled = _currentPage < totalPages;
+    }
+
+    private int GetTotalPages()
+    {
+        var count = string.IsNullOrWhiteSpace(_filter.GridSearch)
+            ? _allRows.Count
+            : ReportDataHelper.ApplySearch(_allRows, _filter.GridSearch).Count;
+        return Math.Max(1, (int)Math.Ceiling(count / (double)_pageSize));
+    }
+
+    private void ConfigureGridColumnsInstance(IReadOnlyList<ReportColumnDefinition> columns)
+    {
+        ReportGrid.Columns.Clear();
+        foreach (var column in columns)
+        {
+            ReportGrid.Columns.Add(new DataGridTextColumn
+            {
+                Header = column.Header,
+                Binding = new Binding(column.BindingPath)
+                {
+                    StringFormat = column.StringFormat
+                },
+                Width = column.IsStarWidth
+                    ? new DataGridLength(1, DataGridLengthUnitType.Star)
+                    : double.IsNaN(column.Width)
+                        ? DataGridLength.Auto
+                        : new DataGridLength(column.Width)
+            });
+        }
+    }
+
+    private FlowDocument BuildPrintDocument(ReportTableResult table)
+    {
+        var document = new FlowDocument { FontFamily = new FontFamily("Segoe UI"), FontSize = 12 };
+        document.Blocks.Add(new Paragraph(new Run(_configuration?.ReportTitle ?? "Report"))
+        {
+            FontSize = 18,
+            FontWeight = FontWeights.Bold
+        });
+        document.Blocks.Add(new Paragraph(new Run(table.FilterSummary)) { Foreground = Brushes.DimGray });
+
+        var grid = new Table { CellSpacing = 0 };
+        foreach (var _ in table.Columns)
+        {
+            grid.Columns.Add(new TableColumn());
+        }
+
+        var headerGroup = new TableRowGroup();
+        var headerRow = new TableRow { Background = Brushes.Black, Foreground = Brushes.White, FontWeight = FontWeights.Bold };
+        foreach (var column in table.Columns)
+        {
+            headerRow.Cells.Add(new TableCell(new Paragraph(new Run(column.Header))) { Padding = new Thickness(6) });
+        }
+
+        headerGroup.Rows.Add(headerRow);
+        grid.RowGroups.Add(headerGroup);
+
+        var body = new TableRowGroup();
+        foreach (var row in table.Rows)
+        {
+            var tableRow = new TableRow();
+            foreach (var column in table.Columns)
+            {
+                tableRow.Cells.Add(new TableCell(new Paragraph(new Run(row.GetValue(column.BindingPath)))) { Padding = new Thickness(6) });
+            }
+
+            body.Rows.Add(tableRow);
+        }
+
+        grid.RowGroups.Add(body);
+        document.Blocks.Add(grid);
+        return document;
+    }
+}
+
+public sealed class TabularReportConfiguration
+{
+    public string ReportTitle { get; init; } = "Report";
+
+    public string DefaultViewMode { get; init; } = "Summary";
+
+    public IReadOnlyList<(string Key, string Label)> ViewModes { get; init; } = [];
+
+    public IReadOnlyList<(string Key, string Label)> QuickActions { get; init; } = [];
+
+    public bool ShowOptionOne { get; init; }
+
+    public string OptionOneLabel { get; init; } = "Option";
+
+    public IReadOnlyList<string> OptionOneItems { get; init; } = [];
+
+    public bool ShowOptionTwo { get; init; }
+
+    public string OptionTwoLabel { get; init; } = "Option";
+
+    public IReadOnlyList<string> OptionTwoItems { get; init; } = [];
+
+    public bool ShowDateRange { get; init; }
+
+    public bool ShowAsOfDate { get; init; }
+
+    public Func<DateRangeFilter, string, ReportTableResult> BuildReport { get; init; } =
+        (_, _) => new ReportTableResult();
+
+    public Action<ReportTableRow, DateRangeFilter>? OnRowActivate { get; init; }
+}

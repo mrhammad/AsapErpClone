@@ -1,0 +1,75 @@
+[
+  {
+    "title": "Dashboard",
+    "moduleId": "dashboard"
+  },
+  {
+    "title": "Contacts",
+    "moduleId": "contacts"
+  },
+  {
+    "title": "Purchases",
+    "children": [
+      { "title": "Purchases", "moduleId": "purchases-list" },
+      { "title": "Purchase Orders", "moduleId": "purchase-orders-list" },
+      { "title": "Purchase Return", "moduleId": "purchase-returns" }
+    ]
+  },
+  {
+    "title": "Sales",
+    "children": [
+      { "title": "Invoices", "moduleId": "sales-list" },
+      { "title": "Sales Orders", "moduleId": "sales-orders" },
+      { "title": "Sales Returns", "moduleId": "sales-returns" },
+      { "title": "Point of Sale (POS)", "moduleId": "sales-pos" }
+    ]
+  },
+  {
+    "title": "Products",
+    "children": [
+      { "title": "All Products", "moduleId": "products-list" },
+      { "title": "Add Product", "moduleId": "products-create" },
+      { "title": "Categories", "moduleId": "product-categories" },
+      { "title": "Brands", "moduleId": "product-brands" },
+      { "title": "Units", "moduleId": "product-units" },
+      { "title": "Import Products", "moduleId": "products-import" },
+      { "title": "Bulk Price Update", "moduleId": "products-bulk-price-update" },
+      { "title": "Print Labels", "moduleId": "products-label-print" }
+    ]
+  },
+  {
+    "title": "Stock",
+    "children": [
+      { "title": "Stock Levels", "moduleId": "stock-levels" },
+      { "title": "Locations", "moduleId": "stock-locations" },
+      { "title": "Stock Adjustments", "moduleId": "stock-adjustments" },
+      { "title": "Stock Transfers", "moduleId": "stock-transfers" }
+    ]
+  },
+  {
+    "title": "Accounting",
+    "children": [
+      { "title": "Chart of Accounts", "moduleId": "accounting-chart-of-accounts" },
+      { "title": "Journal Vouchers", "moduleId": "accounting-journal-vouchers" }
+    ]
+  },
+  {
+    "title": "Reports",
+    "children": [
+      { "title": "Sales Reports", "moduleId": "reports-sales" },
+      { "title": "Purchase Reports", "moduleId": "reports-purchases" },
+      { "title": "Customer Reports", "moduleId": "reports-customers" },
+      { "title": "Supplier Reports", "moduleId": "reports-suppliers" },
+      { "title": "Stock Reports", "moduleId": "reports-stock" },
+      { "title": "Financial Reports", "moduleId": "reports-financial" },
+      { "title": "Product Reports", "moduleId": "reports-products" }
+    ]
+  },
+  {
+    "title": "Settings",
+    "children": [
+      { "title": "Prefix Setup", "moduleId": "settings-prefixes" },
+      { "title": "Users", "moduleId": "admin-users" }
+    ]
+  }
+]

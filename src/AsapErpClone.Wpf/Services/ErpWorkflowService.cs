@@ -1,0 +1,841 @@
+using System.Data;
+using System.Globalization;
+using AsapErpClone.Wpf.Models;
+
+namespace AsapErpClone.Wpf.Services;
+
+public sealed class ErpWorkflowService
+{
+    private static readonly HashSet<string> PurchaseModuleIds = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "purchases-list",
+        "purchases-create"
+    };
+
+    private static readonly HashSet<string> SalesModuleIds = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "sales-list",
+        "sales-create",
+        "sales-pos"
+    };
+
+    private readonly JsonRecordStore _recordStore;
+    private readonly ModuleSchemaCatalog _schemaCatalog;
+    private readonly DocumentLineStore _documentLineStore;
+    private readonly DocumentCalculationService _documentCalculationService;
+    private readonly ChartOfAccountValidationService _chartAccountValidation;
+
+    public ErpWorkflowService(
+        JsonRecordStore recordStore,
+        ModuleSchemaCatalog schemaCatalog,
+        DocumentLineStore documentLineStore,
+        DocumentCalculationService documentCalculationService)
+    {
+        _recordStore = recordStore;
+        _schemaCatalog = schemaCatalog;
+        _documentLineStore = documentLineStore;
+        _documentCalculationService = documentCalculationService;
+        _chartAccountValidation = new ChartOfAccountValidationService(recordStore, schemaCatalog);
+    }
+
+    public bool CanPost(string moduleId) =>
+        PurchaseModuleIds.Contains(moduleId) || SalesModuleIds.Contains(moduleId);
+
+    public PostingResult Post(ModuleSchema sourceSchema, DataTable sourceTable, DataRow sourceRow)
+    {
+        if (PurchaseModuleIds.Contains(sourceSchema.Id))
+        {
+            return PostPurchase(sourceSchema, sourceTable, sourceRow);
+        }
+
+        if (SalesModuleIds.Contains(sourceSchema.Id))
+        {
+            return PostSale(sourceSchema, sourceTable, sourceRow);
+        }
+
+        throw new InvalidOperationException($"Posting workflow is not configured for module '{sourceSchema.Id}'.");
+    }
+
+    public void ApplyStockAdjustment(
+        string adjustmentNo,
+        string location,
+        string adjustmentType,
+        IReadOnlyList<StockAdjustmentLine> lines,
+        DateTime adjustmentDate)
+    {
+        if (string.IsNullOrWhiteSpace(adjustmentNo))
+        {
+            throw new InvalidOperationException("Adjustment number is required.");
+        }
+
+        if (string.IsNullOrWhiteSpace(location))
+        {
+            throw new InvalidOperationException("Location is required for stock adjustment.");
+        }
+
+        if (lines.Count == 0)
+        {
+            throw new InvalidOperationException("At least one adjustment line is required.");
+        }
+
+        foreach (var line in lines)
+        {
+            if (line.AdjustedQuantity < 0)
+            {
+                throw new InvalidOperationException($"Adjusted quantity cannot be negative for product '{line.ProductName}'.");
+            }
+
+            var sku = string.IsNullOrWhiteSpace(line.Sku) ? line.ProductName : line.Sku;
+            SetStockQuantity(
+                sku,
+                string.IsNullOrWhiteSpace(line.ProductName) ? sku : line.ProductName,
+                location,
+                line.AdjustedQuantity,
+                adjustmentDate);
+        }
+    }
+
+    public void ApplyStockTransfer(
+        string transferNo,
+        string fromLocation,
+        string toLocation,
+        IReadOnlyList<StockTransferLine> lines,
+        DateTime transferDate)
+    {
+        if (string.IsNullOrWhiteSpace(transferNo))
+        {
+            throw new InvalidOperationException("Transfer number is required.");
+        }
+
+        if (string.IsNullOrWhiteSpace(fromLocation) || string.IsNullOrWhiteSpace(toLocation))
+        {
+            throw new InvalidOperationException("Both source and destination locations are required.");
+        }
+
+        if (fromLocation.Equals(toLocation, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("From and To location cannot be the same.");
+        }
+
+        if (lines.Count == 0)
+        {
+            throw new InvalidOperationException("At least one transfer line is required.");
+        }
+
+        foreach (var line in lines)
+        {
+            if (line.TransferQuantity <= 0)
+            {
+                throw new InvalidOperationException($"Transfer quantity must be greater than zero for product '{line.ProductName}'.");
+            }
+
+            var sku = string.IsNullOrWhiteSpace(line.Sku) ? line.ProductName : line.Sku;
+            var productName = string.IsNullOrWhiteSpace(line.ProductName) ? sku : line.ProductName;
+
+            ApplyStockChange(sku, productName, fromLocation, line.TransferQuantity, isInbound: false, transferDate);
+            ApplyStockChange(sku, productName, toLocation, line.TransferQuantity, isInbound: true, transferDate);
+        }
+    }
+
+    private PostingResult PostPurchase(ModuleSchema sourceSchema, DataTable sourceTable, DataRow sourceRow)
+    {
+        EnsureNotPosted(sourceRow);
+
+        var purchaseNo = ReadValue(sourceRow, "purchaseNo");
+        var supplier = ReadValue(sourceRow, "supplier");
+        var warehouse = ReadValue(sourceRow, "warehouse", "Main Warehouse");
+        var quantity = ReadDecimal(sourceRow, "quantity", 1);
+        var total = ReadDecimal(sourceRow, "grandTotal", 0);
+        var taxPercent = ReadDecimal(sourceRow, "taxPercent", 0);
+        var discount = ReadDecimal(sourceRow, "discount", 0);
+        var purchaseDate = ReadDate(sourceRow, "purchaseDate");
+
+        if (string.IsNullOrWhiteSpace(purchaseNo))
+        {
+            throw new InvalidOperationException("Purchase No is required before posting.");
+        }
+
+        if (string.IsNullOrWhiteSpace(supplier))
+        {
+            throw new InvalidOperationException("Supplier is required before posting.");
+        }
+
+        var detailLines = _documentLineStore.Load("purchase-lines.json", purchaseNo);
+        var stockChanges = new List<string>();
+        if (detailLines.Count > 0)
+        {
+            var totals = _documentCalculationService.Calculate(detailLines, taxPercent, discount);
+            total = totals.Total;
+            quantity = totals.TotalQuantity;
+
+            if (sourceRow.Table.Columns.Contains("subtotal"))
+            {
+                sourceRow["subtotal"] = totals.Subtotal.ToString("0.00", CultureInfo.InvariantCulture);
+            }
+
+            if (sourceRow.Table.Columns.Contains("taxAmount"))
+            {
+                sourceRow["taxAmount"] = totals.TaxAmount.ToString("0.00", CultureInfo.InvariantCulture);
+            }
+
+            if (sourceRow.Table.Columns.Contains("grandTotal"))
+            {
+                sourceRow["grandTotal"] = totals.Total.ToString("0.00", CultureInfo.InvariantCulture);
+            }
+
+            if (sourceRow.Table.Columns.Contains("quantity"))
+            {
+                sourceRow["quantity"] = totals.TotalQuantity.ToString("0.##", CultureInfo.InvariantCulture);
+            }
+
+            if (sourceRow.Table.Columns.Contains("lineItemsCount"))
+            {
+                sourceRow["lineItemsCount"] = detailLines.Count.ToString(CultureInfo.InvariantCulture);
+            }
+
+            foreach (var line in detailLines)
+            {
+                if (line.Quantity <= 0)
+                {
+                    continue;
+                }
+
+                stockChanges.Add(ApplyStockChange(
+                    line.Sku,
+                    string.IsNullOrWhiteSpace(line.ProductName) ? line.Sku : line.ProductName,
+                    string.IsNullOrWhiteSpace(line.Warehouse) ? warehouse : line.Warehouse,
+                    line.Quantity,
+                    isInbound: true));
+            }
+        }
+        else
+        {
+            var sku = ReadValue(sourceRow, "sku", purchaseNo);
+            var productName = ReadValue(sourceRow, "productName", sku);
+            if (quantity <= 0)
+            {
+                throw new InvalidOperationException("Quantity must be greater than zero to post purchase.");
+            }
+
+            stockChanges.Add(ApplyStockChange(sku, productName, warehouse, quantity, isInbound: true));
+        }
+
+        if (total <= 0)
+        {
+            throw new InvalidOperationException("Grand Total must be greater than zero to post purchase.");
+        }
+
+        var contactSummary = ApplyContactBalanceChange(supplier, "Supplier", total);
+        var inventoryAccount = _chartAccountValidation.ResolvePostingAccount("Inventory", "Asset");
+        var payableAccount = _chartAccountValidation.ResolvePostingAccount("Accounts Payable", "Liability");
+
+        var voucherNo = AppendJournalVoucher(
+            referencePrefix: "PUR",
+            referenceNumber: purchaseNo,
+            postingDate: purchaseDate,
+            debitAccount: inventoryAccount.AccountName,
+            creditAccount: payableAccount.AccountName,
+            amount: total,
+            narration: $"Auto-posted purchase {purchaseNo}",
+            sourceModule: sourceSchema.Id);
+
+        MarkAsPosted(sourceRow, voucherNo);
+        _recordStore.Save(sourceSchema, sourceTable);
+
+        return new PostingResult
+        {
+            Summary = $"Purchase {purchaseNo} posted successfully.",
+            Details =
+            [
+                $"Stock updated with {stockChanges.Count} line(s).",
+                $"Supplier balance updated: {contactSummary}",
+                $"Journal voucher created: {voucherNo}"
+            ]
+        };
+    }
+
+    private PostingResult PostSale(ModuleSchema sourceSchema, DataTable sourceTable, DataRow sourceRow)
+    {
+        EnsureNotPosted(sourceRow);
+
+        var invoiceNo = ReadValue(sourceRow, "invoiceNo");
+        var customer = ReadValue(sourceRow, "customer");
+        var warehouse = ReadValue(sourceRow, "warehouse", "Main Warehouse");
+        var quantity = ReadDecimal(sourceRow, "quantity", 1);
+        var invoiceTotal = ReadDecimal(sourceRow, "invoiceTotal", 0);
+        var invoiceDate = ReadDate(sourceRow, "invoiceDate");
+        var costAmount = ReadDecimal(sourceRow, "costAmount", 0);
+        var taxPercent = ReadDecimal(sourceRow, "taxPercent", 0);
+        var discount = ReadDecimal(sourceRow, "discount", 0);
+
+        if (string.IsNullOrWhiteSpace(invoiceNo))
+        {
+            throw new InvalidOperationException("Invoice No is required before posting.");
+        }
+
+        if (string.IsNullOrWhiteSpace(customer))
+        {
+            throw new InvalidOperationException("Customer is required before posting.");
+        }
+
+        var detailLines = _documentLineStore.Load("sales-lines.json", invoiceNo);
+        var stockChanges = new List<string>();
+        if (detailLines.Count > 0)
+        {
+            var totals = _documentCalculationService.Calculate(detailLines, taxPercent, discount);
+            invoiceTotal = totals.Total;
+            quantity = totals.TotalQuantity;
+            costAmount = totals.CostTotal;
+
+            if (sourceRow.Table.Columns.Contains("subtotal"))
+            {
+                sourceRow["subtotal"] = totals.Subtotal.ToString("0.00", CultureInfo.InvariantCulture);
+            }
+
+            if (sourceRow.Table.Columns.Contains("taxAmount"))
+            {
+                sourceRow["taxAmount"] = totals.TaxAmount.ToString("0.00", CultureInfo.InvariantCulture);
+            }
+
+            if (sourceRow.Table.Columns.Contains("invoiceTotal"))
+            {
+                sourceRow["invoiceTotal"] = totals.Total.ToString("0.00", CultureInfo.InvariantCulture);
+            }
+
+            if (sourceRow.Table.Columns.Contains("quantity"))
+            {
+                sourceRow["quantity"] = totals.TotalQuantity.ToString("0.##", CultureInfo.InvariantCulture);
+            }
+
+            if (sourceRow.Table.Columns.Contains("costAmount"))
+            {
+                sourceRow["costAmount"] = totals.CostTotal.ToString("0.00", CultureInfo.InvariantCulture);
+            }
+
+            if (sourceRow.Table.Columns.Contains("lineItemsCount"))
+            {
+                sourceRow["lineItemsCount"] = detailLines.Count.ToString(CultureInfo.InvariantCulture);
+            }
+
+            foreach (var line in detailLines)
+            {
+                if (line.Quantity <= 0)
+                {
+                    continue;
+                }
+
+                stockChanges.Add(ApplyStockChange(
+                    line.Sku,
+                    string.IsNullOrWhiteSpace(line.ProductName) ? line.Sku : line.ProductName,
+                    string.IsNullOrWhiteSpace(line.Warehouse) ? warehouse : line.Warehouse,
+                    line.Quantity,
+                    isInbound: false));
+            }
+        }
+        else
+        {
+            var sku = ReadValue(sourceRow, "sku", invoiceNo);
+            var productName = ReadValue(sourceRow, "productName", sku);
+            if (quantity <= 0)
+            {
+                throw new InvalidOperationException("Quantity must be greater than zero to post sale.");
+            }
+
+            stockChanges.Add(ApplyStockChange(sku, productName, warehouse, quantity, isInbound: false));
+        }
+
+        if (invoiceTotal <= 0)
+        {
+            throw new InvalidOperationException("Invoice Total must be greater than zero to post sale.");
+        }
+
+        var contactSummary = ApplyContactBalanceChange(customer, "Customer", invoiceTotal);
+
+        var receivableAccount = _chartAccountValidation.ResolvePostingAccount("Accounts Receivable", "Asset");
+        var salesRevenueAccount = _chartAccountValidation.ResolvePostingAccount("Sales Revenue", "Revenue");
+
+        var invoiceVoucherNo = AppendJournalVoucher(
+            referencePrefix: "SAL",
+            referenceNumber: invoiceNo,
+            postingDate: invoiceDate,
+            debitAccount: receivableAccount.AccountName,
+            creditAccount: salesRevenueAccount.AccountName,
+            amount: invoiceTotal,
+            narration: $"Auto-posted sales invoice {invoiceNo}",
+            sourceModule: sourceSchema.Id);
+
+        string? cogsVoucherNo = null;
+        if (costAmount > 0)
+        {
+            var cogsAccount = _chartAccountValidation.ResolvePostingAccount("Cost of Goods Sold", "Expense");
+            var inventoryAccount = _chartAccountValidation.ResolvePostingAccount("Inventory", "Asset");
+
+            cogsVoucherNo = AppendJournalVoucher(
+                referencePrefix: "COGS",
+                referenceNumber: invoiceNo,
+                postingDate: invoiceDate,
+                debitAccount: cogsAccount.AccountName,
+                creditAccount: inventoryAccount.AccountName,
+                amount: costAmount,
+                narration: $"COGS entry for sales invoice {invoiceNo}",
+                sourceModule: sourceSchema.Id);
+        }
+
+        MarkAsPosted(sourceRow, invoiceVoucherNo);
+        _recordStore.Save(sourceSchema, sourceTable);
+
+        var details = new List<string>
+        {
+            $"Stock updated with {stockChanges.Count} line(s).",
+            $"Customer balance updated: {contactSummary}",
+            $"Journal voucher created: {invoiceVoucherNo}"
+        };
+
+        if (!string.IsNullOrWhiteSpace(cogsVoucherNo))
+        {
+            details.Add($"COGS voucher created: {cogsVoucherNo}");
+        }
+
+        return new PostingResult
+        {
+            Summary = $"Sales invoice {invoiceNo} posted successfully.",
+            Details = details
+        };
+    }
+
+    private string ApplyStockChange(
+        string sku,
+        string productName,
+        string location,
+        decimal quantity,
+        bool isInbound,
+        DateTime? updateDate = null)
+    {
+        var stockSchema = _schemaCatalog.GetSchemaOrDefault("stock-levels", "Stock Levels");
+        var stockTable = _recordStore.Load(stockSchema);
+        var product = ResolveProductSnapshot(sku, productName);
+
+        var row = FindRow(
+            stockTable,
+            ("sku", sku),
+            ("location", location));
+
+        if (row is null)
+        {
+            if (!isInbound)
+            {
+                throw new InvalidOperationException(
+                    $"No stock found for SKU '{sku}' at location '{location}'. Purchase or adjust stock first.");
+            }
+
+            row = stockTable.NewRow();
+            row["sku"] = sku;
+            row["productName"] = productName;
+            row["location"] = location;
+            row["quantity"] = "0";
+            if (stockTable.Columns.Contains("minimumLevel"))
+            {
+                row["minimumLevel"] = product.MinimumLevel.ToString("0.##", CultureInfo.InvariantCulture);
+            }
+
+            if (stockTable.Columns.Contains("status"))
+            {
+                row["status"] = "Normal";
+            }
+
+            if (stockTable.Columns.Contains("category"))
+            {
+                row["category"] = product.Category;
+            }
+
+            if (stockTable.Columns.Contains("unit"))
+            {
+                row["unit"] = product.Unit;
+            }
+
+            if (stockTable.Columns.Contains("costPrice"))
+            {
+                row["costPrice"] = product.CostPrice.ToString("0.00", CultureInfo.InvariantCulture);
+            }
+
+            if (stockTable.Columns.Contains("value"))
+            {
+                row["value"] = "0.00";
+            }
+
+            if (stockTable.Columns.Contains("lastUpdated"))
+            {
+                row["lastUpdated"] = (updateDate ?? DateTime.Now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            }
+
+            stockTable.Rows.Add(row);
+        }
+
+        var currentQuantity = ReadDecimal(row, "quantity", 0);
+        var nextQuantity = isInbound ? currentQuantity + quantity : currentQuantity - quantity;
+
+        if (nextQuantity < 0)
+        {
+            throw new InvalidOperationException(
+                $"Insufficient stock for SKU '{sku}' at '{location}'. Available: {currentQuantity:0.##}, requested: {quantity:0.##}.");
+        }
+
+        row["productName"] = string.IsNullOrWhiteSpace(productName) ? row["productName"] : productName;
+        row["quantity"] = nextQuantity.ToString("0.##", CultureInfo.InvariantCulture);
+        if (stockTable.Columns.Contains("category") && string.IsNullOrWhiteSpace(ReadValue(row, "category")))
+        {
+            row["category"] = product.Category;
+        }
+
+        if (stockTable.Columns.Contains("unit") && string.IsNullOrWhiteSpace(ReadValue(row, "unit")))
+        {
+            row["unit"] = product.Unit;
+        }
+
+        if (stockTable.Columns.Contains("costPrice"))
+        {
+            var existingCost = ReadDecimal(row, "costPrice", 0);
+            var effectiveCost = existingCost > 0 ? existingCost : product.CostPrice;
+            row["costPrice"] = effectiveCost.ToString("0.00", CultureInfo.InvariantCulture);
+            if (stockTable.Columns.Contains("value"))
+            {
+                row["value"] = (nextQuantity * effectiveCost).ToString("0.00", CultureInfo.InvariantCulture);
+            }
+        }
+
+        if (stockTable.Columns.Contains("lastUpdated"))
+        {
+            row["lastUpdated"] = (updateDate ?? DateTime.Now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        }
+
+        var minimum = ReadDecimal(row, "minimumLevel", 0);
+        if (stockTable.Columns.Contains("status"))
+        {
+            row["status"] = ResolveStockStatus(nextQuantity, minimum);
+        }
+
+        _recordStore.Save(stockSchema, stockTable);
+
+        return $"SKU={sku}, Location={location}, {currentQuantity:0.##} -> {nextQuantity:0.##}";
+    }
+
+    private void SetStockQuantity(
+        string sku,
+        string productName,
+        string location,
+        decimal targetQuantity,
+        DateTime? updateDate = null)
+    {
+        if (targetQuantity < 0)
+        {
+            throw new InvalidOperationException("Stock quantity cannot be negative.");
+        }
+
+        var stockSchema = _schemaCatalog.GetSchemaOrDefault("stock-levels", "Stock Levels");
+        var stockTable = _recordStore.Load(stockSchema);
+        var product = ResolveProductSnapshot(sku, productName);
+
+        var row = FindRow(stockTable, ("sku", sku), ("location", location));
+        if (row is null)
+        {
+            row = stockTable.NewRow();
+            row["sku"] = sku;
+            row["productName"] = string.IsNullOrWhiteSpace(productName) ? sku : productName;
+            row["location"] = location;
+            if (stockTable.Columns.Contains("minimumLevel"))
+            {
+                row["minimumLevel"] = product.MinimumLevel.ToString("0.##", CultureInfo.InvariantCulture);
+            }
+
+            stockTable.Rows.Add(row);
+        }
+
+        row["quantity"] = targetQuantity.ToString("0.##", CultureInfo.InvariantCulture);
+        if (stockTable.Columns.Contains("productName"))
+        {
+            row["productName"] = string.IsNullOrWhiteSpace(productName) ? row["productName"] : productName;
+        }
+
+        if (stockTable.Columns.Contains("category"))
+        {
+            row["category"] = product.Category;
+        }
+
+        if (stockTable.Columns.Contains("unit"))
+        {
+            row["unit"] = product.Unit;
+        }
+
+        if (stockTable.Columns.Contains("costPrice"))
+        {
+            var existingCost = ReadDecimal(row, "costPrice", 0);
+            var effectiveCost = existingCost > 0 ? existingCost : product.CostPrice;
+            row["costPrice"] = effectiveCost.ToString("0.00", CultureInfo.InvariantCulture);
+            if (stockTable.Columns.Contains("value"))
+            {
+                row["value"] = (targetQuantity * effectiveCost).ToString("0.00", CultureInfo.InvariantCulture);
+            }
+        }
+
+        if (stockTable.Columns.Contains("lastUpdated"))
+        {
+            row["lastUpdated"] = (updateDate ?? DateTime.Now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        }
+
+        if (stockTable.Columns.Contains("status"))
+        {
+            var minimum = ReadDecimal(row, "minimumLevel", 0);
+            row["status"] = ResolveStockStatus(targetQuantity, minimum);
+        }
+
+        _recordStore.Save(stockSchema, stockTable);
+    }
+
+    private string ApplyContactBalanceChange(string contactName, string contactType, decimal amount)
+    {
+        var contactsSchema = _schemaCatalog.GetSchemaOrDefault("contacts", "Contacts");
+        var contactsTable = _recordStore.Load(contactsSchema);
+
+        var row = FindRow(contactsTable, ("contactName", contactName));
+        if (row is null)
+        {
+            row = contactsTable.NewRow();
+            row["contactCode"] = $"AUTO-{contactsTable.Rows.Count + 1:0000}";
+            row["contactName"] = contactName;
+            if (contactsTable.Columns.Contains("firstName"))
+            {
+                row["firstName"] = contactName;
+            }
+
+            if (contactsTable.Columns.Contains("lastName"))
+            {
+                row["lastName"] = string.Empty;
+            }
+
+            row["contactType"] = contactType;
+            if (contactsTable.Columns.Contains("businessType"))
+            {
+                row["businessType"] = "Business";
+            }
+
+            if (contactsTable.Columns.Contains("manager"))
+            {
+                row["manager"] = "Auto";
+            }
+
+            if (contactsTable.Columns.Contains("filer"))
+            {
+                row["filer"] = "Filer";
+            }
+
+            row["status"] = "Active";
+            row["balance"] = "0.00";
+            contactsTable.Rows.Add(row);
+        }
+
+        var currentBalance = ReadDecimal(row, "balance", 0);
+        var nextBalance = currentBalance + amount;
+        row["balance"] = nextBalance.ToString("0.00", CultureInfo.InvariantCulture);
+        if (contactsTable.Columns.Contains("contactType") && string.IsNullOrWhiteSpace(ReadValue(row, "contactType")))
+        {
+            row["contactType"] = contactType;
+        }
+
+        _recordStore.Save(contactsSchema, contactsTable);
+
+        return $"{contactName}: {currentBalance:0.00} -> {nextBalance:0.00}";
+    }
+
+    private string AppendJournalVoucher(
+        string referencePrefix,
+        string referenceNumber,
+        DateTime postingDate,
+        string debitAccount,
+        string creditAccount,
+        decimal amount,
+        string narration,
+        string sourceModule)
+    {
+        var journalSchema = _schemaCatalog.GetSchemaOrDefault("accounting-journal-vouchers", "Journal Vouchers");
+        var journalTable = _recordStore.Load(journalSchema);
+
+        var voucherNo = $"AUTO-{referencePrefix}-{referenceNumber}";
+        var existingVoucher = FindRow(journalTable, ("voucherNo", voucherNo));
+        if (existingVoucher is not null)
+        {
+            voucherNo = $"AUTO-{referencePrefix}-{referenceNumber}-{DateTime.Now:HHmmss}";
+        }
+
+        var row = journalTable.NewRow();
+        row["voucherNo"] = voucherNo;
+        row["voucherDate"] = postingDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        row["reference"] = referenceNumber;
+        row["debitAccount"] = debitAccount;
+        row["creditAccount"] = creditAccount;
+        row["amount"] = amount.ToString("0.00", CultureInfo.InvariantCulture);
+        row["narration"] = narration;
+        if (journalTable.Columns.Contains("sourceModule"))
+        {
+            row["sourceModule"] = sourceModule;
+        }
+
+        if (journalTable.Columns.Contains("sourceDocument"))
+        {
+            row["sourceDocument"] = referenceNumber;
+        }
+
+        if (journalTable.Columns.Contains("isAutoPosted"))
+        {
+            row["isAutoPosted"] = "true";
+        }
+
+        journalTable.Rows.Add(row);
+        _recordStore.Save(journalSchema, journalTable);
+
+        return voucherNo;
+    }
+
+    private static string ResolveStockStatus(decimal quantity, decimal minimum)
+    {
+        if (quantity <= 0)
+        {
+            return "Out of Stock";
+        }
+
+        if (minimum > 0 && quantity <= minimum)
+        {
+            return "Low";
+        }
+
+        return "Normal";
+    }
+
+    private static void EnsureNotPosted(DataRow row)
+    {
+        var status = ReadValue(row, "postingStatus");
+        if (status.Equals("Posted", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("This transaction is already posted.");
+        }
+    }
+
+    private static void MarkAsPosted(DataRow row, string voucherNo)
+    {
+        if (row.Table.Columns.Contains("postingStatus"))
+        {
+            row["postingStatus"] = "Posted";
+        }
+
+        if (row.Table.Columns.Contains("postedOn"))
+        {
+            row["postedOn"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+        }
+
+        if (row.Table.Columns.Contains("journalReference"))
+        {
+            row["journalReference"] = voucherNo;
+        }
+    }
+
+    private static DataRow? FindRow(DataTable table, params (string Column, string Value)[] predicates)
+    {
+        foreach (DataRow row in table.Rows)
+        {
+            var matched = true;
+            foreach (var (column, value) in predicates)
+            {
+                if (!table.Columns.Contains(column))
+                {
+                    matched = false;
+                    break;
+                }
+
+                var existing = row[column]?.ToString() ?? string.Empty;
+                if (!string.Equals(existing, value, StringComparison.OrdinalIgnoreCase))
+                {
+                    matched = false;
+                    break;
+                }
+            }
+
+            if (matched)
+            {
+                return row;
+            }
+        }
+
+        return null;
+    }
+
+    private static string ReadValue(DataRow row, string column, string fallback = "")
+    {
+        if (!row.Table.Columns.Contains(column))
+        {
+            return fallback;
+        }
+
+        var value = row[column]?.ToString();
+        return string.IsNullOrWhiteSpace(value) ? fallback : value;
+    }
+
+    private static decimal ReadDecimal(DataRow row, string column, decimal fallback)
+    {
+        var value = ReadValue(row, column);
+        return decimal.TryParse(value, NumberStyles.Any, CultureInfo.InvariantCulture, out var amount)
+            ? amount
+            : fallback;
+    }
+
+    private static DateTime ReadDate(DataRow row, string column)
+    {
+        var value = ReadValue(row, column);
+        return DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var date)
+            ? date
+            : DateTime.Today;
+    }
+
+    private ProductSnapshot ResolveProductSnapshot(string sku, string productName)
+    {
+        var productsSchema = _schemaCatalog.GetSchemaOrDefault("products-list", "Products");
+        var productsTable = _recordStore.Load(productsSchema);
+
+        foreach (DataRow row in productsTable.Rows)
+        {
+            var rowSku = ReadValue(row, "sku");
+            var rowName = ReadValue(row, "name");
+            var bySku = !string.IsNullOrWhiteSpace(sku) && rowSku.Equals(sku, StringComparison.OrdinalIgnoreCase);
+            var byName = string.IsNullOrWhiteSpace(sku) &&
+                         !string.IsNullOrWhiteSpace(productName) &&
+                         rowName.Equals(productName, StringComparison.OrdinalIgnoreCase);
+            if (!bySku && !byName)
+            {
+                continue;
+            }
+
+            return new ProductSnapshot
+            {
+                Category = ReadValue(row, "category"),
+                Unit = ReadValue(row, "unit"),
+                CostPrice = ReadDecimal(row, "costPrice", 0),
+                MinimumLevel = ReadDecimal(row, "lowStockAlert", 0)
+            };
+        }
+
+        return new ProductSnapshot();
+    }
+
+    private sealed class ProductSnapshot
+    {
+        public string Category { get; init; } = string.Empty;
+        public string Unit { get; init; } = string.Empty;
+        public decimal CostPrice { get; init; }
+        public decimal MinimumLevel { get; init; }
+    }
+}
+
+public sealed class PostingResult
+{
+    public string Summary { get; init; } = string.Empty;
+
+    public List<string> Details { get; init; } = [];
+}

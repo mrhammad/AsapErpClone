@@ -1,0 +1,148 @@
+<Window x:Class="AsapErpClone.Wpf.Views.SalesReturnWizardWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:converters="clr-namespace:AsapErpClone.Wpf.Converters"
+        Title="Create Sale Return"
+        Width="1180"
+        Height="760"
+        MinWidth="980"
+        MinHeight="620"
+        WindowStartupLocation="CenterOwner">
+    <Window.Resources>
+        <converters:LineAmountConverter x:Key="LineAmountConverter" />
+    </Window.Resources>
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                    <TextBlock x:Name="HeaderTitleText"
+                               Text="Create Sale Return"
+                               FontSize="22"
+                               FontWeight="Bold"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+
+                <Border BorderBrush="#D6DCE2"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="10"
+                        Margin="0,0,0,10">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,8,8">
+                            <TextBlock Text="Return No *" Margin="0,0,0,4" />
+                            <TextBox x:Name="ReturnNoTextBox" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="0" Grid.Column="1" Margin="8,0,0,8">
+                            <TextBlock Text="Return Date *" Margin="0,0,0,4" />
+                            <DatePicker x:Name="ReturnDatePicker" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Margin="0,0,0,8">
+                            <TextBlock Text="Select Invoice *" Margin="0,0,0,4" />
+                            <ComboBox x:Name="InvoiceComboBox"
+                                      DisplayMemberPath="DisplayText"
+                                      IsTextSearchEnabled="True"
+                                      SelectionChanged="InvoiceComboBox_OnSelectionChanged" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="2" Grid.ColumnSpan="2">
+                            <TextBlock Text="Notes" Margin="0,0,0,4" />
+                            <TextBox x:Name="NotesTextBox"
+                                     Height="80"
+                                     AcceptsReturn="True"
+                                     TextWrapping="Wrap"
+                                     VerticalScrollBarVisibility="Auto" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <Border BorderBrush="#D6DCE2"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="10">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Grid.Row="0"
+                                   x:Name="InvoiceSummaryText"
+                                   Text="Select an invoice to load sold items."
+                                   Foreground="#334155"
+                                   Margin="0,0,0,8" />
+
+                        <DataGrid Grid.Row="1"
+                                  x:Name="ReturnItemsGrid"
+                                  AutoGenerateColumns="False"
+                                  CanUserAddRows="False"
+                                  HeadersVisibility="Column"
+                                  MinHeight="220"
+                                  CellEditEnding="ReturnItemsGrid_OnCellEditEnding">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="#" Binding="{Binding LineNo}" Width="54" IsReadOnly="True" />
+                                <DataGridTextColumn Header="Product" Binding="{Binding ProductName}" Width="2*" IsReadOnly="True" />
+                                <DataGridTextColumn Header="SKU" Binding="{Binding Sku}" Width="150" IsReadOnly="True" />
+                                <DataGridTextColumn Header="Sold Qty" Binding="{Binding SoldQty, StringFormat={}{0:0.##}}" Width="110" IsReadOnly="True" />
+                                <DataGridTextColumn Header="Return Qty" Binding="{Binding ReturnQty, UpdateSourceTrigger=PropertyChanged}" Width="120" />
+                                <DataGridTextColumn Header="Rate" Binding="{Binding Rate, UpdateSourceTrigger=PropertyChanged}" Width="120" />
+                                <DataGridTemplateColumn Header="Total" Width="120" IsReadOnly="True">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <TextBlock HorizontalAlignment="Right" FontWeight="SemiBold">
+                                                <TextBlock.Text>
+                                                    <MultiBinding Converter="{StaticResource LineAmountConverter}"
+                                                                  StringFormat="{}{0:0.00}">
+                                                        <Binding Path="ReturnQty" />
+                                                        <Binding Path="Rate" />
+                                                    </MultiBinding>
+                                                </TextBlock.Text>
+                                            </TextBlock>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                            </DataGrid.Columns>
+                        </DataGrid>
+
+                        <TextBlock Grid.Row="2"
+                                   x:Name="ReturnTotalText"
+                                   Text="Return Total: 0.00"
+                                   FontWeight="Bold"
+                                   HorizontalAlignment="Right"
+                                   Margin="0,8,0,0" />
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <StackPanel Grid.Row="1"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right"
+                    Margin="0,12,0,0">
+            <Button Content="Save Return &amp; Process Refund"
+                    Style="{StaticResource PrimaryActionButtonStyle}"
+                    Width="240"
+                    Margin="0,0,8,0"
+                    Click="SaveButton_OnClick" />
+            <Button Content="Cancel"
+                    Width="100"
+                    Click="CancelButton_OnClick" />
+        </StackPanel>
+    </Grid>
+</Window>
