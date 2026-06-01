@@ -203,10 +203,12 @@
         { "key": "supplier", "label": "Supplier", "required": true },
         { "key": "expectedDate", "label": "Expected Date", "type": "date" },
         { "key": "termsDays", "label": "Terms (Days)", "type": "number", "defaultValue": "0" },
-        { "key": "location", "label": "Location", "defaultValue": "Main Warehouse" },
+        { "key": "location", "label": "Location" },
         { "key": "sku", "label": "SKU" },
         { "key": "productName", "label": "Product Name" },
         { "key": "orderedQty", "label": "Ordered Qty", "type": "number", "defaultValue": "0" },
+        { "key": "receivedQty", "label": "Received Qty", "type": "number", "defaultValue": "0" },
+        { "key": "pendingQty", "label": "Pending Qty", "type": "number", "defaultValue": "0" },
         { "key": "lineItemsCount", "label": "Line Items", "type": "number", "defaultValue": "0" },
         { "key": "subtotal", "label": "SubTotal", "type": "currency", "defaultValue": "0" },
         { "key": "taxAmount", "label": "Tax Amount", "type": "currency", "defaultValue": "0" },
@@ -219,7 +221,7 @@
           "key": "poStatus",
           "label": "PO Status",
           "type": "enum",
-          "options": ["Pending", "Approved", "Completed", "Received", "Closed", "Cancelled"],
+          "options": ["Pending", "Partial", "Approved", "Completed", "Received", "Closed", "Cancelled"],
           "defaultValue": "Pending"
         }
       ],
@@ -228,6 +230,7 @@
       "summaryMetrics": [
         { "key": "total", "label": "Total", "type": "count" },
         { "key": "pending", "label": "Pending", "type": "count", "field": "poStatus", "equals": "Pending" },
+        { "key": "partial", "label": "Partial", "type": "count", "field": "poStatus", "equals": "Partial" },
         { "key": "completed", "label": "Completed", "type": "count", "field": "poStatus", "equals": "Completed" },
         { "key": "value", "label": "Value", "type": "sum", "field": "poAmount" }
       ]
@@ -244,10 +247,12 @@
         { "key": "supplier", "label": "Supplier", "required": true },
         { "key": "expectedDate", "label": "Expected Date", "type": "date" },
         { "key": "termsDays", "label": "Terms (Days)", "type": "number", "defaultValue": "0" },
-        { "key": "location", "label": "Location", "defaultValue": "Main Warehouse" },
+        { "key": "location", "label": "Location" },
         { "key": "sku", "label": "SKU" },
         { "key": "productName", "label": "Product Name" },
         { "key": "orderedQty", "label": "Ordered Qty", "type": "number", "defaultValue": "0" },
+        { "key": "receivedQty", "label": "Received Qty", "type": "number", "defaultValue": "0" },
+        { "key": "pendingQty", "label": "Pending Qty", "type": "number", "defaultValue": "0" },
         { "key": "lineItemsCount", "label": "Line Items", "type": "number", "defaultValue": "0" },
         { "key": "subtotal", "label": "SubTotal", "type": "currency", "defaultValue": "0" },
         { "key": "taxAmount", "label": "Tax Amount", "type": "currency", "defaultValue": "0" },
@@ -260,7 +265,7 @@
           "key": "poStatus",
           "label": "PO Status",
           "type": "enum",
-          "options": ["Pending", "Approved", "Completed", "Received", "Closed", "Cancelled"],
+          "options": ["Pending", "Partial", "Approved", "Completed", "Received", "Closed", "Cancelled"],
           "defaultValue": "Pending"
         }
       ],
@@ -269,6 +274,7 @@
       "summaryMetrics": [
         { "key": "total", "label": "Total", "type": "count" },
         { "key": "pending", "label": "Pending", "type": "count", "field": "poStatus", "equals": "Pending" },
+        { "key": "partial", "label": "Partial", "type": "count", "field": "poStatus", "equals": "Partial" },
         { "key": "completed", "label": "Completed", "type": "count", "field": "poStatus", "equals": "Completed" },
         { "key": "value", "label": "Value", "type": "sum", "field": "poAmount" }
       ]
@@ -284,8 +290,30 @@
         { "key": "supplier", "label": "Supplier", "required": true },
         { "key": "referenceBill", "label": "Reference Bill" },
         { "key": "returnAmount", "label": "Return Amount", "type": "currency", "required": true },
+        { "key": "settledAmount", "label": "Settled Amount", "type": "currency", "defaultValue": "0" },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "enum",
+          "options": ["Pending", "Completed"],
+          "defaultValue": "Pending"
+        },
+        {
+          "key": "settlementStatus",
+          "label": "Settlement Status",
+          "type": "enum",
+          "options": ["Pending Settlement", "Partially Settled", "Completed"],
+          "defaultValue": "Pending Settlement"
+        },
+        { "key": "settlementMethod", "label": "Settlement Method" },
+        { "key": "settlementAccount", "label": "Settlement Account" },
+        { "key": "settlementReference", "label": "Settlement Reference" },
+        { "key": "settlementNotes", "label": "Settlement Notes", "type": "textarea" },
+        { "key": "lastSettlementDate", "label": "Last Settlement Date", "type": "date" },
         { "key": "reason", "label": "Reason", "type": "textarea" }
-      ]
+      ],
+      "searchFields": ["returnNo", "supplier", "referenceBill", "status", "settlementStatus"],
+      "filterFields": ["supplier", "status", "returnDate"]
     },
     {
       "id": "sales-list",
@@ -496,6 +524,11 @@
         { "key": "customer", "label": "Customer", "required": true },
         { "key": "invoiceNo", "label": "Invoice No" },
         { "key": "returnAmount", "label": "Return Amount", "type": "currency", "required": true },
+        { "key": "refundMethod", "label": "Refund Method", "defaultValue": "Cash Refund" },
+        { "key": "refundAmount", "label": "Refund Amount", "type": "currency" },
+        { "key": "paymentAccount", "label": "Payment Account" },
+        { "key": "refundReference", "label": "Refund Reference" },
+        { "key": "refundProcessed", "label": "Refund Processed", "type": "bool", "defaultValue": "false" },
         { "key": "reason", "label": "Reason", "type": "textarea" }
       ]
     },
@@ -511,6 +544,12 @@
         { "key": "sku", "label": "SKU", "required": true },
         { "key": "barcode", "label": "Barcode" },
         { "key": "hscCode", "label": "HS Code" },
+        { "key": "fbrDescription", "label": "FBR Description" },
+        { "key": "fbrUom", "label": "UOM" },
+        { "key": "salesType", "label": "Sales Type" },
+        { "key": "fbrRate", "label": "Rate", "type": "number", "defaultValue": "0" },
+        { "key": "srpScheduleNo", "label": "SRP / Schedule No." },
+        { "key": "sroSerialItemNo", "label": "SRO Serial Item No." },
         { "key": "category", "label": "Category", "required": true },
         { "key": "unit", "label": "Unit of Measure", "required": true },
         { "key": "brand", "label": "Brand" },
@@ -523,20 +562,22 @@
         { "key": "taxStructure", "label": "Tax Structure", "type": "enum", "options": ["None", "GST 5%", "GST 10%", "GST 15%", "Custom"], "defaultValue": "None" },
         { "key": "manualTaxRate", "label": "Manual Tax Rate %", "type": "number", "defaultValue": "0" },
         { "key": "taxType", "label": "Tax Type", "type": "enum", "options": ["Exclusive", "Inclusive"], "defaultValue": "Exclusive" },
-        { "key": "location", "label": "Location", "defaultValue": "Main Warehouse" },
-        { "key": "stock", "label": "Initial Stock", "type": "number", "defaultValue": "0" },
+        { "key": "location", "label": "Locations" },
+        { "key": "productLocations", "label": "Product Locations" },
+        { "key": "stock", "label": "Stock (Live Total)", "type": "number", "defaultValue": "0" },
         { "key": "lowStockAlert", "label": "Low Stock Alert", "type": "number", "defaultValue": "0" },
         { "key": "binLocation", "label": "Bin Location" },
         { "key": "weight", "label": "Weight", "type": "number", "defaultValue": "0" },
         { "key": "packSize", "label": "Pack Size" },
         { "key": "warrantyPeriod", "label": "Warranty Period" },
         { "key": "expiryWarningDays", "label": "Expiry Warning Days", "type": "number", "defaultValue": "0" },
-        { "key": "imagePath", "label": "Image Path" },
+        { "key": "imagePath", "label": "Image File Name" },
+        { "key": "imageData", "label": "Image Data" },
         { "key": "status", "label": "Status", "type": "enum", "options": ["Active", "Inactive"], "defaultValue": "Active" },
         { "key": "description", "label": "Description", "type": "textarea" },
         { "key": "internalNotes", "label": "Internal Notes", "type": "textarea" }
       ],
-      "searchFields": ["sku", "name", "barcode", "category", "brand"],
+      "searchFields": ["sku", "name", "barcode", "hscCode", "fbrDescription", "category", "brand", "location"],
       "filterFields": ["category", "brand", "unit", "status"],
       "summaryMetrics": [
         { "key": "total", "label": "Total", "type": "count" },
@@ -556,6 +597,12 @@
         { "key": "sku", "label": "SKU", "required": true },
         { "key": "barcode", "label": "Barcode" },
         { "key": "hscCode", "label": "HS Code" },
+        { "key": "fbrDescription", "label": "FBR Description" },
+        { "key": "fbrUom", "label": "UOM" },
+        { "key": "salesType", "label": "Sales Type" },
+        { "key": "fbrRate", "label": "Rate", "type": "number", "defaultValue": "0" },
+        { "key": "srpScheduleNo", "label": "SRP / Schedule No." },
+        { "key": "sroSerialItemNo", "label": "SRO Serial Item No." },
         { "key": "category", "label": "Category", "required": true },
         { "key": "unit", "label": "Unit of Measure", "required": true },
         { "key": "brand", "label": "Brand" },
@@ -568,20 +615,22 @@
         { "key": "taxStructure", "label": "Tax Structure", "type": "enum", "options": ["None", "GST 5%", "GST 10%", "GST 15%", "Custom"], "defaultValue": "None" },
         { "key": "manualTaxRate", "label": "Manual Tax Rate %", "type": "number", "defaultValue": "0" },
         { "key": "taxType", "label": "Tax Type", "type": "enum", "options": ["Exclusive", "Inclusive"], "defaultValue": "Exclusive" },
-        { "key": "location", "label": "Location", "defaultValue": "Main Warehouse" },
-        { "key": "stock", "label": "Initial Stock", "type": "number", "defaultValue": "0" },
+        { "key": "location", "label": "Locations" },
+        { "key": "productLocations", "label": "Product Locations" },
+        { "key": "stock", "label": "Stock (Live Total)", "type": "number", "defaultValue": "0" },
         { "key": "lowStockAlert", "label": "Low Stock Alert", "type": "number", "defaultValue": "0" },
         { "key": "binLocation", "label": "Bin Location" },
         { "key": "weight", "label": "Weight", "type": "number", "defaultValue": "0" },
         { "key": "packSize", "label": "Pack Size" },
         { "key": "warrantyPeriod", "label": "Warranty Period" },
         { "key": "expiryWarningDays", "label": "Expiry Warning Days", "type": "number", "defaultValue": "0" },
-        { "key": "imagePath", "label": "Image Path" },
+        { "key": "imagePath", "label": "Image File Name" },
+        { "key": "imageData", "label": "Image Data" },
         { "key": "status", "label": "Status", "type": "enum", "options": ["Active", "Inactive"], "defaultValue": "Active" },
         { "key": "description", "label": "Description", "type": "textarea" },
         { "key": "internalNotes", "label": "Internal Notes", "type": "textarea" }
       ],
-      "searchFields": ["sku", "name", "barcode", "category", "brand"],
+      "searchFields": ["sku", "name", "barcode", "hscCode", "fbrDescription", "category", "brand", "location"],
       "filterFields": ["category", "brand", "unit", "status"],
       "summaryMetrics": [
         { "key": "total", "label": "Total", "type": "count" },
@@ -663,7 +712,7 @@
     {
       "id": "stock-levels",
       "title": "Stock Levels",
-      "description": "Current quantity by location. Updated automatically by posted purchase and sales transactions.",
+      "description": "Authoritative inventory by SKU and location. Updated by products, sales, purchases, POS, adjustments, and transfers; synced to product stock totals.",
       "storageFile": "stock-levels.json",
       "fields": [
         { "key": "sku", "label": "SKU", "required": true },
@@ -821,6 +870,62 @@
       ]
     },
     {
+      "id": "reports-ageing-balances",
+      "title": "Ageing Balances Report",
+      "description": "Receivable and payable ageing with invoice-level detail and location filters.",
+      "storageFile": "reports-ageing-balances.json",
+      "fields": [{ "key": "reportName", "label": "Report Name" }]
+    },
+    {
+      "id": "reports-stock-detail",
+      "title": "Stock Report",
+      "description": "Stock movement summary by SKU and location.",
+      "storageFile": "reports-stock-detail.json",
+      "fields": [{ "key": "reportName", "label": "Report Name" }]
+    },
+    {
+      "id": "reports-sales-representative",
+      "title": "Sales Representative Report",
+      "description": "Sales activity by representative, manager, and location.",
+      "storageFile": "reports-sales-representative.json",
+      "fields": [{ "key": "reportName", "label": "Report Name" }]
+    },
+    {
+      "id": "reports-sell-payment",
+      "title": "Sell Payment Report",
+      "description": "Customer payment collection report.",
+      "storageFile": "reports-sell-payment.json",
+      "fields": [{ "key": "reportName", "label": "Report Name" }]
+    },
+    {
+      "id": "reports-payable-receivable",
+      "title": "Payable / Receivable Detail",
+      "description": "Outstanding invoices and opening balances by party.",
+      "storageFile": "reports-payable-receivable.json",
+      "fields": [{ "key": "reportName", "label": "Report Name" }]
+    },
+    {
+      "id": "reports-cash-flow",
+      "title": "Cash Flow Report",
+      "description": "Cash and bank movement from journal vouchers.",
+      "storageFile": "reports-cash-flow.json",
+      "fields": [{ "key": "reportName", "label": "Report Name" }]
+    },
+    {
+      "id": "reports-product-sales",
+      "title": "Product Sales Report",
+      "description": "Line-level product sales analysis.",
+      "storageFile": "reports-product-sales.json",
+      "fields": [{ "key": "reportName", "label": "Report Name" }]
+    },
+    {
+      "id": "reports-product-purchase",
+      "title": "Product Purchase Report",
+      "description": "Line-level product purchase analysis.",
+      "storageFile": "reports-product-purchase.json",
+      "fields": [{ "key": "reportName", "label": "Report Name" }]
+    },
+    {
       "id": "reports-sales",
       "title": "Sales Reports",
       "description": "Saved sales report presets and outputs.",
@@ -842,6 +947,24 @@
       "fields": [
         { "key": "customerPrefix", "label": "Customer Prefix", "required": true, "defaultValue": "Cust" },
         { "key": "supplierPrefix", "label": "Supplier Prefix", "required": true, "defaultValue": "Sup" }
+      ]
+    },
+    {
+      "id": "settings-sales-persons",
+      "title": "Sales Persons",
+      "description": "Sales representatives used on sales orders.",
+      "storageFile": "sales-persons.json",
+      "fields": [
+        { "key": "name", "label": "Name", "required": true },
+        { "key": "phone", "label": "Phone" },
+        { "key": "email", "label": "Email" },
+        { "key": "status", "label": "Status", "type": "enum", "options": ["Active", "Inactive"], "defaultValue": "Active" }
+      ],
+      "searchFields": ["name", "phone", "email"],
+      "filterFields": ["status"],
+      "summaryMetrics": [
+        { "key": "total", "label": "Total", "type": "count" },
+        { "key": "active", "label": "Active", "type": "count", "field": "status", "equals": "Active" }
       ]
     },
     {

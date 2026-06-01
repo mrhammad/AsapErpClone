@@ -4,7 +4,7 @@
         xmlns:converters="clr-namespace:AsapErpClone.Wpf.Converters"
         Title="Create Purchase Return"
         Width="1180"
-        Height="760"
+        Height="860"
         MinWidth="980"
         MinHeight="620"
         WindowStartupLocation="CenterOwner">
@@ -126,6 +126,105 @@
                                    Margin="0,8,0,0" />
                     </Grid>
                 </Border>
+
+                <Border BorderBrush="#BFDBFE"
+                        BorderThickness="1"
+                        Background="#F8FAFC"
+                        CornerRadius="8"
+                        Padding="12"
+                        Margin="0,10,0,0">
+                    <StackPanel>
+                        <CheckBox x:Name="RecordSettlementCheckBox"
+                                  Content="Record Settlement"
+                                  FontWeight="SemiBold"
+                                  Margin="0,0,0,10"
+                                  Checked="RecordSettlementCheckBox_OnChanged"
+                                  Unchecked="RecordSettlementCheckBox_OnChanged" />
+
+                        <StackPanel x:Name="SettlementPanel"
+                                    IsEnabled="False">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,8,10">
+                                    <TextBlock Text="SETTLEMENT METHOD"
+                                               FontSize="11"
+                                               FontWeight="Bold"
+                                               Foreground="#64748B"
+                                               Margin="0,0,0,4" />
+                                    <ComboBox x:Name="SettlementMethodComboBox"
+                                              MinHeight="34">
+                                        <ComboBoxItem Content="Cash Received" />
+                                        <ComboBoxItem Content="Bank Transfer" />
+                                        <ComboBoxItem Content="Cheque" />
+                                        <ComboBoxItem Content="Mobile Wallet" />
+                                        <ComboBoxItem Content="Other" />
+                                    </ComboBox>
+                                </StackPanel>
+
+                                <StackPanel Grid.Row="0" Grid.Column="1" Margin="8,0,0,10">
+                                    <TextBlock Text="PAYMENT ACCOUNT"
+                                               FontSize="11"
+                                               FontWeight="Bold"
+                                               Foreground="#64748B"
+                                               Margin="0,0,0,4" />
+                                    <ComboBox x:Name="SettlementAccountComboBox"
+                                              MinHeight="34"
+                                              IsEditable="True"
+                                              IsTextSearchEnabled="True" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,8,4">
+                                    <TextBlock Text="AMOUNT TO SETTLE"
+                                               FontSize="11"
+                                               FontWeight="Bold"
+                                               Foreground="#64748B"
+                                               Margin="0,0,0,4" />
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="Rs."
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,8,0"
+                                                   FontWeight="SemiBold" />
+                                        <TextBox x:Name="SettlementAmountTextBox"
+                                                 MinHeight="34"
+                                                 TextChanged="SettlementAmountTextBox_OnTextChanged" />
+                                    </Grid>
+                                    <TextBlock x:Name="PendingBalanceText"
+                                               Margin="0,6,0,0"
+                                               FontSize="12"
+                                               Foreground="#64748B"
+                                               Text="Pending balance for this return: Rs. 0.00" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Row="2" Grid.ColumnSpan="2">
+                                    <TextBlock Text="REFERENCE / COMMENTS"
+                                               FontSize="11"
+                                               FontWeight="Bold"
+                                               Foreground="#64748B"
+                                               Margin="0,0,0,4" />
+                                    <TextBox x:Name="SettlementReferenceTextBox"
+                                             MinHeight="72"
+                                             AcceptsReturn="True"
+                                             TextWrapping="Wrap"
+                                             VerticalScrollBarVisibility="Auto"
+                                             ToolTip="Cheque number, transaction ID, etc." />
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
             </StackPanel>
         </ScrollViewer>
 
@@ -133,7 +232,8 @@
                     Orientation="Horizontal"
                     HorizontalAlignment="Right"
                     Margin="0,12,0,0">
-            <Button Content="Save Return &amp; Process Refund"
+            <Button x:Name="SaveButton"
+                    Content="Save Return &amp; Process Refund"
                     Style="{StaticResource PrimaryActionButtonStyle}"
                     Width="240"
                     Margin="0,0,8,0"

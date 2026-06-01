@@ -99,8 +99,10 @@
                                 <DataGridTextColumn Header="#" Binding="{Binding LineNo}" Width="54" IsReadOnly="True" />
                                 <DataGridTextColumn Header="Product" Binding="{Binding ProductName}" Width="2*" IsReadOnly="True" />
                                 <DataGridTextColumn Header="SKU" Binding="{Binding Sku}" Width="150" IsReadOnly="True" />
-                                <DataGridTextColumn Header="Sold Qty" Binding="{Binding SoldQty, StringFormat={}{0:0.##}}" Width="110" IsReadOnly="True" />
-                                <DataGridTextColumn Header="Return Qty" Binding="{Binding ReturnQty, UpdateSourceTrigger=PropertyChanged}" Width="120" />
+                                <DataGridTextColumn Header="Sold Qty" Binding="{Binding SoldQty, StringFormat={}{0:0.##}}" Width="90" IsReadOnly="True" />
+                                <DataGridTextColumn Header="Returned" Binding="{Binding AlreadyReturnedQty, StringFormat={}{0:0.##}}" Width="90" IsReadOnly="True" />
+                                <DataGridTextColumn Header="Available" Binding="{Binding RemainingQty, StringFormat={}{0:0.##}}" Width="90" IsReadOnly="True" />
+                                <DataGridTextColumn Header="Return Qty" Binding="{Binding ReturnQty, UpdateSourceTrigger=PropertyChanged}" Width="100" />
                                 <DataGridTextColumn Header="Rate" Binding="{Binding Rate, UpdateSourceTrigger=PropertyChanged}" Width="120" />
                                 <DataGridTemplateColumn Header="Total" Width="120" IsReadOnly="True">
                                     <DataGridTemplateColumn.CellTemplate>
@@ -127,6 +129,82 @@
                                    HorizontalAlignment="Right"
                                    Margin="0,8,0,0" />
                     </Grid>
+                </Border>
+
+                <Border BorderBrush="#D6DCE2"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Margin="0,10,0,0">
+                    <StackPanel>
+                        <Border Background="White"
+                                CornerRadius="8,8,0,0"
+                                Padding="10,10,8,8">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="&#xE8C8;"
+                                           FontFamily="Segoe MDL2 Assets"
+                                           FontSize="16"
+                                           Foreground="#334155"
+                                           VerticalAlignment="Center"
+                                           Margin="0,0,8,0" />
+                                <TextBlock Text="Process Refund"
+                                           FontWeight="Bold"
+                                           FontSize="16"
+                                           Foreground="#0F172A" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Background="#F8FAFC"
+                                CornerRadius="0,0,8,8"
+                                Padding="10"
+                                BorderBrush="#E2E8F0"
+                                BorderThickness="0,1,0,0">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                        <TextBlock Text="Refund Method" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                        <ComboBox x:Name="RefundMethodComboBox" MinHeight="32">
+                                            <ComboBoxItem Content="Cash Refund" />
+                                            <ComboBoxItem Content="Bank Transfer" />
+                                            <ComboBoxItem Content="Mobile Wallet" />
+                                            <ComboBoxItem Content="Card" />
+                                            <ComboBoxItem Content="Cheque" />
+                                            <ComboBoxItem Content="Credit Note" />
+                                            <ComboBoxItem Content="Other" />
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Margin="8,0,8,0">
+                                        <TextBlock Text="Refund Amount" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                        <TextBox x:Name="RefundAmountTextBox"
+                                                 MinHeight="32"
+                                                 TextChanged="RefundAmountTextBox_OnTextChanged" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Margin="8,0,8,0">
+                                        <TextBlock Text="Payment Account" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                        <ComboBox x:Name="RefundPaymentAccountComboBox" MinHeight="32" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="3" Margin="8,0,0,0">
+                                        <TextBlock Text="Reference" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                        <TextBox x:Name="RefundReferenceTextBox"
+                                                 MinHeight="32" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <Button x:Name="ProcessRefundButton"
+                                        Content="Process Refund"
+                                        Style="{StaticResource SuccessActionButtonStyle}"
+                                        HorizontalAlignment="Left"
+                                        Width="180"
+                                        Click="ProcessRefundButton_OnClick" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
                 </Border>
             </StackPanel>
         </ScrollViewer>

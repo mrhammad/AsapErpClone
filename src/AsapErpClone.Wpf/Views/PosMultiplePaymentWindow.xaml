@@ -1,0 +1,77 @@
+<Window x:Class="AsapErpClone.Wpf.Views.PosMultiplePaymentWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Multiple Payment"
+        Width="520"
+        Height="420"
+        MinWidth="480"
+        MinHeight="360"
+        WindowStartupLocation="CenterOwner">
+    <Border Margin="16" Padding="16" Background="White" BorderBrush="#D6DCE2" BorderThickness="1" CornerRadius="8">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <TextBlock Text="Multiple Payment" FontSize="20" FontWeight="Bold" Margin="0,0,0,12" />
+
+            <Grid Grid.Row="1" Margin="0,0,0,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="Total payable" FontWeight="SemiBold" />
+                    <TextBlock x:Name="TotalDueTextBlock" FontWeight="Bold" FontSize="16" />
+                </StackPanel>
+                <StackPanel Grid.Column="1">
+                    <TextBlock Text="Total paid" FontWeight="SemiBold" />
+                    <TextBlock x:Name="TotalPaidTextBlock" FontWeight="Bold" FontSize="16" Foreground="#16A34A" />
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="Balance" FontWeight="SemiBold" />
+                    <TextBlock x:Name="BalanceTextBlock" FontWeight="Bold" FontSize="16" Foreground="#DC2626" />
+                </StackPanel>
+            </Grid>
+
+            <DataGrid x:Name="PaymentsGrid"
+                      Grid.Row="2"
+                      AutoGenerateColumns="False"
+                      CanUserAddRows="False"
+                      HeadersVisibility="Column"
+                      CellEditEnding="PaymentsGrid_OnCellEditEnding"
+                      Margin="0,0,0,8">
+                <DataGrid.Columns>
+                    <DataGridComboBoxColumn x:Name="MethodColumn"
+                                            Header="Method"
+                                            Width="*"
+                                            SelectedItemBinding="{Binding Method, UpdateSourceTrigger=PropertyChanged}" />
+                    <DataGridTextColumn Header="Amount"
+                                        Binding="{Binding Amount, UpdateSourceTrigger=PropertyChanged}"
+                                        Width="120" />
+                </DataGrid.Columns>
+            </DataGrid>
+
+            <Button Grid.Row="3"
+                    Content="+ Add Payment"
+                    HorizontalAlignment="Left"
+                    Width="120"
+                    Margin="0,0,0,10"
+                    Click="AddPaymentButton_OnClick" />
+
+            <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="Cancel" Width="90" Margin="0,0,8,0" IsCancel="True" Click="CancelButton_OnClick" />
+                <Button Content="Complete"
+                        Width="110"
+                        Style="{StaticResource PrimaryActionButtonStyle}"
+                        IsDefault="True"
+                        Click="CompleteButton_OnClick" />
+            </StackPanel>
+        </Grid>
+    </Border>
+</Window>

@@ -13,6 +13,9 @@ public partial class PurchaseOrderWizardWindow : Window
     private readonly DocumentLineStore _lineStore;
     private readonly DocumentCalculationService _calculationService;
     private readonly JsonRecordStore _recordStore;
+    private readonly LocationLookupService _locationLookup;
+    private readonly PurchaseOrderFulfillmentService _purchaseOrderFulfillment;
+    private readonly PurchaseRecordService _purchaseRecordService;
     private List<DocumentLine> _lines = [];
     private readonly Dictionary<string, ProductCatalogItem> _productLookup = new(StringComparer.OrdinalIgnoreCase);
     private List<string> _productOptions = [];
@@ -32,6 +35,10 @@ public partial class PurchaseOrderWizardWindow : Window
         _lineStore = lineStore;
         _calculationService = calculationService;
         _recordStore = new JsonRecordStore("AsapErpClone");
+        _locationLookup = new LocationLookupService(_recordStore);
+        var schemaCatalog = new ConfigurationService(AppContext.BaseDirectory).LoadSchemaCatalog();
+        _purchaseOrderFulfillment = new PurchaseOrderFulfillmentService(_recordStore, _lineStore, schemaCatalog);
+        _purchaseRecordService = new PurchaseRecordService(_recordStore, _lineStore, schemaCatalog);
 
         HeaderTitleText.Text = _isReadOnly
             ? "View Purchase Order"
@@ -39,6 +46,7 @@ public partial class PurchaseOrderWizardWindow : Window
         SaveButton.Content = isEditMode ? "Update Purchase Order" : "Create Purchase Order";
         LoadSupplierOptions();
         LoadProductOptions();
+        LoadLocationOptions();
         if (_isEditMode)
         {
             ApplyDefaults();
@@ -94,8 +102,11 @@ public partial class PurchaseOrderWizardWindow : Window
         TermsDaysTextBox.Text = "0";
         ShippingChargesTextBox.Text = "0";
         DiscountTextBox.Text = "0";
-        LocationComboBox.Text = "Main Warehouse";
+        LocationComboBox.Text = _locationLookup.ResolveDefaultLocation();
     }
+
+    private void LoadLocationOptions() =>
+        _locationLookup.BindLocationComboBox(LocationComboBox, LocationComboBox.Text);
 
     private void LoadValues(IDictionary<string, string> values)
     {
@@ -105,22 +116,48 @@ public partial class PurchaseOrderWizardWindow : Window
         PoDatePicker.SelectedDate = ParseDate(GetValue(values, "poDate")) ?? DateTime.Today;
         ExpectedDeliveryPicker.SelectedDate = ParseDate(GetValue(values, "expectedDate"));
         TermsDaysTextBox.Text = GetValue(values, "termsDays", "0");
-        LocationComboBox.Text = GetValue(values, "location", "Main Warehouse");
+        LocationComboBox.Text = _locationLookup.ResolveDefaultLocation(GetValue(values, "location"));
         NotesTextBox.Text = GetValue(values, "notes");
         ShippingChargesTextBox.Text = GetValue(values, "shipping", "0");
         DiscountTextBox.Text = GetValue(values, "discount", "0");
         _poStatus = GetValue(values, "poStatus", "Pending");
         _convertedPurchaseNo = GetValue(values, "convertedPurchaseNo");
+        RefreshFulfillmentState();
     }
 
-    private bool IsPurchaseOrderConverted() =>
-        !string.IsNullOrWhiteSpace(_convertedPurchaseNo) ||
-        _poStatus.Equals("Completed", StringComparison.OrdinalIgnoreCase);
+    private void RefreshFulfillmentState()
+    {
+        var poNo = PoNoTextBox.Text.Trim();
+        if (string.IsNullOrWhiteSpace(poNo))
+        {
+            return;
+        }
+
+        var summary = _purchaseOrderFulfillment.GetFulfillment(poNo);
+        _poStatus = summary.Status;
+        if (summary.RelatedPurchases.Count > 0)
+        {
+            _convertedPurchaseNo = string.Join(
+                ", ",
+                summary.RelatedPurchases.Select(item => item.PurchaseNo));
+        }
+    }
+
+    private bool IsPurchaseOrderFullyReceived()
+    {
+        var poNo = PoNoTextBox.Text.Trim();
+        if (string.IsNullOrWhiteSpace(poNo))
+        {
+            return _poStatus.Equals("Completed", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return _purchaseOrderFulfillment.GetFulfillment(poNo).IsFullyReceived;
+    }
 
     private void UpdateConvertButtonVisibility()
     {
         ConvertToPurchaseButton.Visibility =
-            _isEditMode && !_isReadOnly && !IsPurchaseOrderConverted()
+            _isEditMode && !_isReadOnly && !IsPurchaseOrderFullyReceived()
                 ? Visibility.Visible
                 : Visibility.Collapsed;
     }
@@ -555,12 +592,16 @@ public partial class PurchaseOrderWizardWindow : Window
         Values["shipping"] = shipping.ToString("0.00", CultureInfo.InvariantCulture);
         Values["discount"] = discount.ToString("0.00", CultureInfo.InvariantCulture);
         Values["poAmount"] = total.ToString("0.00", CultureInfo.InvariantCulture);
-        Values["poStatus"] = IsPurchaseOrderConverted()
-            ? "Completed"
+        _lineStore.Save("purchase-order-lines.json", poNo, _lines);
+        var fulfillment = _purchaseOrderFulfillment.GetFulfillment(poNo);
+        Values["receivedQty"] = fulfillment.ReceivedQty.ToString("0.##", CultureInfo.InvariantCulture);
+        Values["pendingQty"] = fulfillment.PendingQty.ToString("0.##", CultureInfo.InvariantCulture);
+        Values["poStatus"] = fulfillment.RelatedPurchases.Count > 0
+            ? fulfillment.Status
             : _isEditMode
                 ? _poStatus
                 : "Pending";
-        if (IsPurchaseOrderConverted())
+        if (!string.IsNullOrWhiteSpace(_convertedPurchaseNo))
         {
             Values["convertedPurchaseNo"] = _convertedPurchaseNo;
         }
@@ -574,14 +615,13 @@ public partial class PurchaseOrderWizardWindow : Window
             Values["productName"] = first.ProductName;
         }
 
-        _lineStore.Save("purchase-order-lines.json", poNo, _lines);
         DialogResult = true;
         Close();
     }
 
     private void ConvertToPurchaseButton_OnClick(object sender, RoutedEventArgs e)
     {
-        if (_isReadOnly || IsPurchaseOrderConverted())
+        if (_isReadOnly || IsPurchaseOrderFullyReceived())
         {
             return;
         }
@@ -610,8 +650,20 @@ public partial class PurchaseOrderWizardWindow : Window
             return;
         }
 
-        var purchaseNo = GenerateNextPurchaseNo();
-        var purchaseLines = _lines
+        var purchaseNo = _purchaseRecordService.GenerateNextPurchaseNo();
+        var remainingLines = _purchaseOrderFulfillment.GetRemainingLinesForConversion(poNo, purchaseNo);
+        if (remainingLines.Count == 0)
+        {
+            MessageBox.Show(
+                this,
+                $"Purchase Order {poNo} has no remaining quantity to receive.",
+                "Convert to Purchase",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        var purchaseLines = remainingLines
             .Select((line, index) => CloneLine(line, purchaseNo, index + 1))
             .ToList();
 
@@ -643,109 +695,28 @@ public partial class PurchaseOrderWizardWindow : Window
         }
 
         var savedPurchaseNo = SaveConvertedPurchaseRecord(wizard.Values, purchaseNo);
-        MarkOrderAsConverted(poNo, savedPurchaseNo);
-        _poStatus = "Completed";
-        _convertedPurchaseNo = savedPurchaseNo;
+        SyncPurchaseOrderAfterReceipt(poNo, savedPurchaseNo);
         UpdateConvertButtonVisibility();
+        var fulfillment = _purchaseOrderFulfillment.GetFulfillment(poNo);
+        var statusMessage = fulfillment.IsFullyReceived
+            ? $"Purchase {savedPurchaseNo} was created from PO {poNo}. The purchase order is now fully received."
+            : $"Purchase {savedPurchaseNo} was created from PO {poNo}. {fulfillment.PendingQty:0.##} quantity is still pending on this PO.";
         MessageBox.Show(
             this,
-            $"Purchase {savedPurchaseNo} was created from PO {poNo}.",
+            statusMessage,
             "Converted to Purchase",
             MessageBoxButton.OK,
             MessageBoxImage.Information);
     }
 
-    private string GenerateNextPurchaseNo()
+    private void SyncPurchaseOrderAfterReceipt(string poNo, string purchaseNo)
     {
-        var purchases = _recordStore.Load(BuildPurchaseSchema());
-        var max = 0;
-        foreach (DataRow row in purchases.Rows)
-        {
-            var raw = purchases.Columns.Contains("purchaseNo")
-                ? row["purchaseNo"]?.ToString() ?? string.Empty
-                : string.Empty;
-            var digits = new string(raw.Reverse().TakeWhile(char.IsDigit).Reverse().ToArray());
-            if (int.TryParse(digits, NumberStyles.Any, CultureInfo.InvariantCulture, out var value))
-            {
-                max = Math.Max(max, value);
-            }
-        }
-
-        return $"PUR-{DateTime.Today:yyyy}-{(max + 1):0000}";
+        _purchaseOrderFulfillment.SyncPurchaseOrderStatus(poNo, purchaseNo);
+        RefreshFulfillmentState();
     }
 
-    private void MarkOrderAsConverted(string poNo, string purchaseNo)
-    {
-        var schema = BuildPurchaseOrdersSchema();
-        var table = _recordStore.Load(schema);
-        var row = table.Rows.Cast<DataRow>()
-            .FirstOrDefault(item =>
-                item.Table.Columns.Contains("poNo") &&
-                string.Equals(item["poNo"]?.ToString(), poNo, StringComparison.OrdinalIgnoreCase));
-        if (row is null)
-        {
-            return;
-        }
-
-        if (table.Columns.Contains("poStatus"))
-        {
-            row["poStatus"] = "Completed";
-        }
-
-        if (table.Columns.Contains("convertedPurchaseNo"))
-        {
-            row["convertedPurchaseNo"] = purchaseNo;
-        }
-
-        if (table.Columns.Contains("notes"))
-        {
-            var note = $"Converted to purchase {purchaseNo} on {DateTime.Today:yyyy-MM-dd}.";
-            var existing = row["notes"]?.ToString() ?? string.Empty;
-            row["notes"] = string.IsNullOrWhiteSpace(existing)
-                ? note
-                : $"{existing}{Environment.NewLine}{note}";
-        }
-
-        _recordStore.Save(schema, table);
-        _poStatus = "Completed";
-        _convertedPurchaseNo = purchaseNo;
-    }
-
-    private string SaveConvertedPurchaseRecord(IDictionary<string, string?> values, string fallbackPurchaseNo)
-    {
-        var schemaCatalog = new ConfigurationService(AppContext.BaseDirectory).LoadSchemaCatalog();
-        var purchasesSchema = schemaCatalog.GetSchemaOrDefault("purchases-list", "Purchases");
-        var purchasesTable = _recordStore.Load(purchasesSchema);
-
-        var purchaseNo = values.TryGetValue("purchaseNo", out var purchaseNoValue)
-            ? purchaseNoValue?.Trim() ?? fallbackPurchaseNo
-            : fallbackPurchaseNo;
-        if (string.IsNullOrWhiteSpace(purchaseNo))
-        {
-            purchaseNo = fallbackPurchaseNo;
-        }
-
-        var row = purchasesTable.Rows.Cast<DataRow>()
-            .FirstOrDefault(item =>
-                item.Table.Columns.Contains("purchaseNo") &&
-                string.Equals(item["purchaseNo"]?.ToString()?.Trim(), purchaseNo, StringComparison.OrdinalIgnoreCase));
-
-        row ??= purchasesTable.NewRow();
-        foreach (var field in purchasesSchema.Fields)
-        {
-            row[field.Key] = values.TryGetValue(field.Key, out var fieldValue)
-                ? fieldValue ?? string.Empty
-                : string.Empty;
-        }
-
-        if (row.RowState == DataRowState.Detached)
-        {
-            purchasesTable.Rows.Add(row);
-        }
-
-        _recordStore.Save(purchasesSchema, purchasesTable);
-        return purchaseNo;
-    }
+    private string SaveConvertedPurchaseRecord(IDictionary<string, string?> values, string fallbackPurchaseNo) =>
+        _purchaseRecordService.SaveNewPurchaseHeader(values, fallbackPurchaseNo);
 
     private static DocumentLine CloneLine(DocumentLine source, string purchaseNo, int lineNo)
     {

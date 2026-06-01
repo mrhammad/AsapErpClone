@@ -194,7 +194,7 @@ public partial class DocumentLinesWindow : Window
         row["hsCode"] = string.Empty;
         row["unitName"] = string.Empty;
         row["expiryDate"] = string.Empty;
-        row["warehouse"] = "Main Warehouse";
+        row["warehouse"] = string.Empty;
         row["exclTaxAmount"] = "0.00";
         row["gstAmount"] = "0.00";
         row["amount"] = "0.00";

@@ -15,18 +15,9 @@ public sealed class StockReportService
         _schemaCatalog = schemaCatalog;
     }
 
-    public IReadOnlyList<string> LoadLocationOptions()
-    {
-        var table = LoadStockTable();
-        var locations = table.Rows.Cast<DataRow>()
-            .Select(row => ReportDataHelper.ReadText(row, "location"))
-            .Where(location => !string.IsNullOrWhiteSpace(location))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(location => location, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        locations.Insert(0, "All Locations");
-        return locations;
-    }
+    public IReadOnlyList<string> LoadLocationOptions() =>
+        new LocationLookupService(_recordStore, _schemaCatalog)
+            .LoadFilterOptions(includeAllOption: true);
 
     public IReadOnlyList<string> LoadCategoryOptions()
     {

@@ -3,234 +3,590 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:converters="clr-namespace:AsapErpClone.Wpf.Converters"
         Title="Point of Sale (POS)"
-        Width="1280"
-        Height="820"
-        MinWidth="1080"
-        MinHeight="700"
+        Width="1360"
+        Height="860"
+        MinWidth="1180"
+        MinHeight="720"
         WindowState="Maximized"
         WindowStartupLocation="CenterOwner"
         Loaded="Window_OnLoaded"
         PreviewKeyDown="Window_OnPreviewKeyDown">
     <Window.Resources>
         <converters:PosLineTotalConverter x:Key="PosLineTotalConverter" />
+        <Style x:Key="PosActionButtonStyle" TargetType="Button">
+            <Setter Property="Padding" Value="10,6" />
+            <Setter Property="MinWidth" Value="90" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="4"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="PosShortcutHintStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="Foreground" Value="#64748B" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="Margin" Value="0,2,0,0" />
+        </Style>
+        <Style x:Key="PosProductTileStyle" TargetType="Button">
+            <Setter Property="Margin" Value="4" />
+            <Setter Property="Padding" Value="10,8" />
+            <Setter Property="Width" Value="228" />
+            <Setter Property="MinHeight" Value="104" />
+            <Setter Property="Background" Value="White" />
+            <Setter Property="BorderBrush" Value="#CBD5E1" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#F8FAFC" />
+                    <Setter Property="BorderBrush" Value="#94A3B8" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
     </Window.Resources>
-    <Grid Margin="12">
+
+    <Grid Background="#EEF2F7">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
+        <!-- Top bar -->
         <Border Grid.Row="0"
-                BorderBrush="#CBD5E1"
-                BorderThickness="1"
-                CornerRadius="8"
                 Background="White"
-                Padding="12"
-                Margin="0,0,0,10">
+                BorderBrush="#CBD5E1"
+                BorderThickness="0,0,0,1"
+                Padding="12,8">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="Location:"
+                               FontWeight="SemiBold"
+                               Margin="0,0,6,0" />
+                    <ComboBox x:Name="WarehouseComboBox"
+                              Width="220"
+                              Height="34"
+                              IsEditable="True" />
+                    <TextBlock x:Name="OpeningCashTextBlock"
+                               Margin="16,0,0,0"
+                               Foreground="#475569"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+
+                <Border Grid.Column="1"
+                        Background="#4F46E5"
+                        CornerRadius="6"
+                        Padding="12,6"
+                        Margin="0,0,12,0"
+                        VerticalAlignment="Center">
+                    <TextBlock x:Name="ClockTextBlock"
+                               Foreground="White"
+                               FontWeight="SemiBold" />
+                </Border>
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal">
+                    <CheckBox x:Name="AutoPostCheckBox"
+                              Content="Auto Post"
+                              IsChecked="True"
+                              VerticalAlignment="Center"
+                              Margin="0,0,12,0" />
+                    <Button Width="88"
+                            Click="CloseButton_OnClick"
+                            ToolTip="Close POS (Esc)">
+                        <StackPanel>
+                            <TextBlock Text="Close"
+                                       HorizontalAlignment="Center"
+                                       FontWeight="SemiBold" />
+                            <TextBlock Text="Esc"
+                                       Style="{StaticResource PosShortcutHintStyle}" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Main -->
+        <Grid Grid.Row="1" Margin="10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.15*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Left: cart -->
+            <Border Grid.Column="0"
+                    Background="White"
+                    BorderBrush="#CBD5E1"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="10"
+                    Margin="0,0,8,0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0" Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,6,0">
+                            <TextBlock FontWeight="SemiBold" Margin="0,0,0,4">
+                                <Run Text="Customer" />
+                                <Run Text=" (F3)" Foreground="#64748B" FontSize="11" />
+                            </TextBlock>
+                            <ComboBox x:Name="CustomerComboBox" IsEditable="True" Height="34" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Margin="6,0,0,0">
+                            <TextBlock FontWeight="SemiBold" Margin="0,0,0,4">
+                                <Run Text="Sales Person" />
+                                <Run Text=" (F7)" Foreground="#64748B" FontSize="11" />
+                            </TextBlock>
+                            <ComboBox x:Name="SalesPersonComboBox" Height="34" />
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid Grid.Row="1" Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="ProductSearchTextBox"
+                                 Height="36"
+                                 VerticalContentAlignment="Center"
+                                 KeyDown="ProductSearchTextBox_OnKeyDown"
+                                 ToolTip="Scan barcode / enter SKU or product name, then press Enter. Press F2 anytime to focus search." />
+                        <TextBlock IsHitTestVisible="False"
+                                   Text="Scan barcode / SKU / product name — F2 to focus"
+                                   Foreground="#94A3B8"
+                                   Margin="10,0,0,0"
+                                   VerticalAlignment="Center">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Text, ElementName=ProductSearchTextBox}" Value="">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <Button Grid.Column="1"
+                                Content="+"
+                                Width="36"
+                                Height="36"
+                                Margin="6,0,0,0"
+                                Click="FocusProductSearchButton_OnClick" />
+                    </Grid>
+
+                    <DataGrid Grid.Row="2"
+                              x:Name="CartGrid"
+                              AutoGenerateColumns="False"
+                              CanUserAddRows="False"
+                              SelectionMode="Single"
+                              HeadersVisibility="Column"
+                              CellEditEnding="CartGrid_OnCellEditEnding"
+                              CurrentCellChanged="CartGrid_OnCurrentCellChanged">
+                        <DataGrid.ColumnHeaderStyle>
+                            <Style TargetType="DataGridColumnHeader">
+                                <Setter Property="Background" Value="#1E3A5F" />
+                                <Setter Property="Foreground" Value="White" />
+                                <Setter Property="FontWeight" Value="Bold" />
+                                <Setter Property="Padding" Value="8,6" />
+                                <Setter Property="BorderBrush" Value="#1E3A5F" />
+                            </Style>
+                        </DataGrid.ColumnHeaderStyle>
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Product" Binding="{Binding ProductName}" Width="2*" IsReadOnly="True" />
+                            <DataGridTextColumn Header="SKU" Binding="{Binding Sku}" Width="90" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Qty" Binding="{Binding Quantity, UpdateSourceTrigger=PropertyChanged}" Width="70" />
+                            <DataGridTextColumn Header="Price" Binding="{Binding UnitPrice, UpdateSourceTrigger=PropertyChanged}" Width="90" />
+                            <DataGridTextColumn Header="Tax"
+                                                Binding="{Binding GstRate, UpdateSourceTrigger=PropertyChanged, StringFormat={}{0:0.##}}"
+                                                Width="55" />
+                            <DataGridTemplateColumn Header="Subtotal" Width="100" IsReadOnly="True">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBlock HorizontalAlignment="Right" FontWeight="SemiBold">
+                                            <TextBlock.Text>
+                                                <MultiBinding Converter="{StaticResource PosLineTotalConverter}" StringFormat="{}{0:0.00}">
+                                                    <Binding Path="Quantity" />
+                                                    <Binding Path="UnitPrice" />
+                                                    <Binding Path="GstRate" />
+                                                </MultiBinding>
+                                            </TextBlock.Text>
+                                        </TextBlock>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTemplateColumn Header="" Width="44">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Button Content="&#xE74D;"
+                                                FontFamily="Segoe MDL2 Assets"
+                                                Width="28"
+                                                Height="24"
+                                                Padding="0"
+                                                Foreground="#DC2626"
+                                                Background="Transparent"
+                                                BorderThickness="0"
+                                                Click="RemoveCartLineButton_OnClick" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                    <Border Grid.Row="3"
+                            Background="#F8FAFC"
+                            BorderBrush="#E2E8F0"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="10"
+                            Margin="0,8,0,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="120" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Items" />
+                            <TextBlock x:Name="ItemsCountTextBlock" Grid.Row="0" Grid.Column="1" HorizontalAlignment="Right" />
+
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Subtotal" Margin="0,4,0,0" />
+                            <TextBlock x:Name="SubtotalTextBlock" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Right" Margin="0,4,0,0" />
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Margin="0,4,0,0">
+                                <Run Text="Discount (-)" />
+                                <Run Text=" F5" Foreground="#64748B" FontSize="11" />
+                            </TextBlock>
+                            <TextBox x:Name="DiscountTextBox"
+                                     Grid.Row="2"
+                                     Grid.Column="1"
+                                     Text="0"
+                                     Height="28"
+                                     Margin="0,4,0,0"
+                                     TextChanged="TotalsInput_OnTextChanged" />
+
+                            <TextBlock Grid.Row="3" Grid.Column="0" Text="Order Tax (+)" Margin="0,4,0,0" />
+                            <TextBlock x:Name="TaxTextBlock" Grid.Row="3" Grid.Column="1" HorizontalAlignment="Right" Margin="0,4,0,0" />
+
+                            <TextBlock Grid.Row="4" Grid.Column="0" Text="Shipping (+)" Margin="0,4,0,0" />
+                            <TextBox x:Name="ShippingTextBox"
+                                     Grid.Row="4"
+                                     Grid.Column="1"
+                                     Text="0"
+                                     Height="28"
+                                     Margin="0,4,0,0"
+                                     TextChanged="TotalsInput_OnTextChanged" />
+
+                            <Border Grid.Row="5"
+                                    Grid.ColumnSpan="2"
+                                    Background="#16A34A"
+                                    CornerRadius="4"
+                                    Padding="8,6"
+                                    Margin="0,8,0,0">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="TOTAL PAYABLE"
+                                               Foreground="White"
+                                               FontWeight="Bold"
+                                               VerticalAlignment="Center" />
+                                    <TextBlock x:Name="NetTotalTextBlock"
+                                               Grid.Column="1"
+                                               Foreground="White"
+                                               FontWeight="Bold"
+                                               FontSize="18" />
+                                </Grid>
+                            </Border>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- Right: products -->
+            <Border Grid.Column="1"
+                    Background="White"
+                    BorderBrush="#CBD5E1"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="10"
+                    Margin="8,0,0,0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
+                        <RadioButton x:Name="CategoryFilterRadio"
+                                     Content="Category"
+                                     GroupName="ProductFilter"
+                                     IsChecked="True"
+                                     Margin="0,0,12,0"
+                                     Checked="ProductFilterRadio_OnChecked" />
+                        <RadioButton x:Name="BrandFilterRadio"
+                                     Content="Brands"
+                                     GroupName="ProductFilter"
+                                     Margin="0,0,12,0"
+                                     Checked="ProductFilterRadio_OnChecked" />
+                        <RadioButton x:Name="AllProductsFilterRadio"
+                                     Content="All Products"
+                                     GroupName="ProductFilter"
+                                     Checked="ProductFilterRadio_OnChecked" />
+                    </StackPanel>
+
+                    <ComboBox x:Name="ProductFilterComboBox"
+                              Grid.Row="1"
+                              Height="34"
+                              Margin="0,0,0,8"
+                              SelectionChanged="ProductFilterComboBox_OnSelectionChanged" />
+
+                    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                        <ItemsControl x:Name="ProductTilesItemsControl">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Style="{StaticResource PosProductTileStyle}"
+                                            Click="ProductTileButton_OnClick"
+                                            Tag="{Binding}">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="64" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <Border Width="56"
+                                                    Height="56"
+                                                    Background="#F1F5F9"
+                                                    BorderBrush="#E2E8F0"
+                                                    BorderThickness="1"
+                                                    CornerRadius="4"
+                                                    VerticalAlignment="Top">
+                                                <Grid>
+                                                    <Image Source="{Binding Thumbnail}"
+                                                           Stretch="Uniform"
+                                                           Margin="4"
+                                                           HorizontalAlignment="Center"
+                                                           VerticalAlignment="Center">
+                                                        <Image.Style>
+                                                            <Style TargetType="Image">
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding HasThumbnail}" Value="False">
+                                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Image.Style>
+                                                    </Image>
+                                                    <TextBlock Text="&#xEB9F;"
+                                                               FontFamily="Segoe MDL2 Assets"
+                                                               FontSize="22"
+                                                               Foreground="#94A3B8"
+                                                               HorizontalAlignment="Center"
+                                                               VerticalAlignment="Center">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding HasThumbnail}" Value="False">
+                                                                        <Setter Property="Visibility" Value="Visible" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                </Grid>
+                                            </Border>
+
+                                            <StackPanel Grid.Column="1"
+                                                        Margin="10,0,0,0"
+                                                        VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Name}"
+                                                           FontWeight="SemiBold"
+                                                           TextWrapping="Wrap"
+                                                           MaxHeight="36"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding Sku}"
+                                                           Foreground="#64748B"
+                                                           FontSize="11"
+                                                           Margin="0,3,0,0" />
+                                                <TextBlock Text="{Binding StockText}"
+                                                           Foreground="#16A34A"
+                                                           FontSize="11"
+                                                           Margin="0,3,0,0"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding PriceText}"
+                                                           FontWeight="Bold"
+                                                           Margin="0,4,0,0" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Bottom bar -->
+        <Border Grid.Row="2"
+                Background="White"
+                BorderBrush="#CBD5E1"
+                BorderThickness="0,1,0,0"
+                Padding="10,8">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="2.2*" />
-                    <ColumnDefinition Width="1.5*" />
-                    <ColumnDefinition Width="1.2*" />
-                    <ColumnDefinition Width="1.2*" />
-                    <ColumnDefinition Width="1*" />
-                </Grid.ColumnDefinitions>
-
-                <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,10,8">
-                    <TextBlock Text="Scan Barcode (F2)" Margin="0,0,0,4" FontWeight="SemiBold" />
-                    <TextBox x:Name="BarcodeTextBox"
-                             FontSize="20"
-                             Height="44"
-                             VerticalContentAlignment="Center"
-                             KeyDown="BarcodeTextBox_OnKeyDown" />
-                </StackPanel>
-
-                <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,10,8">
-                    <TextBlock Text="Customer (F3)" Margin="0,0,0,4" FontWeight="SemiBold" />
-                    <ComboBox x:Name="CustomerComboBox"
-                              IsEditable="True"
-                              Height="44" />
-                </StackPanel>
-
-                <StackPanel Grid.Row="0" Grid.Column="2" Margin="0,0,10,8">
-                    <TextBlock Text="Warehouse" Margin="0,0,0,4" FontWeight="SemiBold" />
-                    <ComboBox x:Name="WarehouseComboBox" Height="44">
-                        <ComboBoxItem Content="Main Warehouse" />
-                        <ComboBoxItem Content="Branch Warehouse" />
-                    </ComboBox>
-                </StackPanel>
-
-                <StackPanel Grid.Row="0" Grid.Column="3" Margin="0,0,10,8">
-                    <TextBlock Text="Payment Method" Margin="0,0,0,4" FontWeight="SemiBold" />
-                    <ComboBox x:Name="PaymentMethodComboBox" Height="44">
-                        <ComboBoxItem Content="Cash" />
-                        <ComboBoxItem Content="Card" />
-                        <ComboBoxItem Content="Bank Transfer" />
-                        <ComboBoxItem Content="Other" />
-                    </ComboBox>
-                </StackPanel>
-
-                <StackPanel Grid.Row="0" Grid.Column="4" Margin="0,0,0,8">
-                    <TextBlock Text="Auto Post" Margin="0,0,0,8" FontWeight="SemiBold" />
-                    <CheckBox x:Name="AutoPostCheckBox"
-                              Content="Create JV + Stock"
-                              IsChecked="True"
-                              VerticalAlignment="Center" />
-                </StackPanel>
-
-                <TextBlock Grid.Row="1"
-                           Grid.ColumnSpan="5"
-                           Foreground="#334155"
-                           TextWrapping="Wrap"
-                           Text="Shortcuts: F2 Scan | F3 Customer | F4 Received Amount | Delete Remove Line | Ctrl+N New Cart | F8 Checkout | Shift+F8 Checkout + Print | F9 Print Last Bill | Esc Close" />
-            </Grid>
-        </Border>
-
-        <Grid Grid.Row="1">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="3.1*" />
-                <ColumnDefinition Width="1.45*" />
-            </Grid.ColumnDefinitions>
-
-            <Border Grid.Column="0"
-                    BorderBrush="#CBD5E1"
-                    BorderThickness="1"
-                    CornerRadius="8"
-                    Background="White"
-                    Padding="10"
-                    Margin="0,0,10,0">
-                <DataGrid x:Name="CartGrid"
-                          AutoGenerateColumns="False"
-                          CanUserAddRows="False"
-                          SelectionMode="Single"
-                          CellEditEnding="CartGrid_OnCellEditEnding"
-                          CurrentCellChanged="CartGrid_OnCurrentCellChanged">
-                    <DataGrid.Columns>
-                        <DataGridTextColumn Header="#" Binding="{Binding LineNo}" Width="52" IsReadOnly="True" />
-                        <DataGridTextColumn Header="SKU" Binding="{Binding Sku}" Width="120" IsReadOnly="True" />
-                        <DataGridTextColumn Header="Product" Binding="{Binding ProductName}" Width="2*" IsReadOnly="True" />
-                        <DataGridTextColumn Header="Qty" Binding="{Binding Quantity, UpdateSourceTrigger=PropertyChanged}" Width="80" />
-                        <DataGridTextColumn Header="Rate" Binding="{Binding UnitPrice, UpdateSourceTrigger=PropertyChanged}" Width="110" />
-                        <DataGridTextColumn Header="Tax %" Binding="{Binding GstRate, UpdateSourceTrigger=PropertyChanged}" Width="85" />
-                        <DataGridTemplateColumn Header="Line Total" Width="120" IsReadOnly="True">
-                            <DataGridTemplateColumn.CellTemplate>
-                                <DataTemplate>
-                                    <TextBlock HorizontalAlignment="Right" FontWeight="SemiBold">
-                                        <TextBlock.Text>
-                                            <MultiBinding Converter="{StaticResource PosLineTotalConverter}" StringFormat="{}{0:0.00}">
-                                                <Binding Path="Quantity" />
-                                                <Binding Path="UnitPrice" />
-                                                <Binding Path="GstRate" />
-                                            </MultiBinding>
-                                        </TextBlock.Text>
-                                    </TextBlock>
-                                </DataTemplate>
-                            </DataGridTemplateColumn.CellTemplate>
-                        </DataGridTemplateColumn>
-                    </DataGrid.Columns>
-                </DataGrid>
-            </Border>
-
-            <Border Grid.Column="1"
-                    BorderBrush="#CBD5E1"
-                    BorderThickness="1"
-                    CornerRadius="8"
-                    Background="White"
-                    Padding="12">
-                <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                    </Grid.RowDefinitions>
+                <Grid Grid.Row="0">
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="130" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <TextBlock Grid.Row="0" Grid.ColumnSpan="2" Text="Cart Summary" FontSize="18" FontWeight="Bold" Margin="0,0,0,10" />
+                    <Button Style="{StaticResource PosActionButtonStyle}"
+                            Foreground="#DC2626"
+                            BorderBrush="#DC2626"
+                            Click="CloseButton_OnClick"
+                            ToolTip="Close POS (Esc)">
+                        <StackPanel>
+                            <TextBlock Text="Cancel"
+                                       HorizontalAlignment="Center"
+                                       FontWeight="SemiBold" />
+                            <TextBlock Text="Esc"
+                                       Style="{StaticResource PosShortcutHintStyle}" />
+                        </StackPanel>
+                    </Button>
 
-                    <TextBlock Grid.Row="1" Grid.Column="0" Text="Subtotal" VerticalAlignment="Center" />
-                    <TextBlock x:Name="SubtotalTextBlock" Grid.Row="1" Grid.Column="1" Text="0.00" HorizontalAlignment="Right" FontWeight="SemiBold" />
+                    <StackPanel Grid.Column="1"
+                                Orientation="Horizontal"
+                                HorizontalAlignment="Center">
+                        <Button Style="{StaticResource PosActionButtonStyle}"
+                                Margin="4,0"
+                                Click="HoldButton_OnClick"
+                                ToolTip="Hold current sale (F4). When cart is empty, open held sales.">
+                            <StackPanel>
+                                <TextBlock Text="Hold"
+                                           HorizontalAlignment="Center"
+                                           FontWeight="SemiBold" />
+                                <TextBlock Text="F4"
+                                           Style="{StaticResource PosShortcutHintStyle}" />
+                            </StackPanel>
+                        </Button>
+                        <Button Margin="4,0"
+                                MinWidth="100"
+                                Padding="10,6"
+                                Style="{StaticResource PrimaryActionButtonStyle}"
+                                Click="MultipleButton_OnClick"
+                                ToolTip="Checkout with multiple payment methods (F6)">
+                            <StackPanel>
+                                <TextBlock Text="Multiple"
+                                           HorizontalAlignment="Center"
+                                           FontWeight="SemiBold" />
+                                <TextBlock Text="F6"
+                                           FontSize="10"
+                                           HorizontalAlignment="Center"
+                                           Foreground="#BFDBFE"
+                                           Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Button>
+                        <Button Margin="4,0"
+                                MinWidth="100"
+                                Padding="10,6"
+                                Style="{StaticResource SuccessActionButtonStyle}"
+                                Click="PayButton_OnClick"
+                                ToolTip="Checkout and take payment (F8)">
+                            <StackPanel>
+                                <TextBlock Text="Pay"
+                                           HorizontalAlignment="Center"
+                                           FontWeight="SemiBold" />
+                                <TextBlock Text="F8"
+                                           FontSize="10"
+                                           HorizontalAlignment="Center"
+                                           Foreground="#BBF7D0"
+                                           Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
 
-                    <TextBlock Grid.Row="2" Grid.Column="0" Text="Tax" VerticalAlignment="Center" />
-                    <TextBlock x:Name="TaxTextBlock" Grid.Row="2" Grid.Column="1" Text="0.00" HorizontalAlignment="Right" FontWeight="SemiBold" />
-
-                    <TextBlock Grid.Row="3" Grid.Column="0" Text="Discount" VerticalAlignment="Center" />
-                    <TextBox x:Name="DiscountTextBox"
-                             Grid.Row="3"
-                             Grid.Column="1"
-                             Text="0"
-                             TextChanged="TotalsInput_OnTextChanged" />
-
-                    <Separator Grid.Row="4" Grid.ColumnSpan="2" Margin="0,8" />
-
-                    <TextBlock Grid.Row="5" Grid.Column="0" Text="Net Total" VerticalAlignment="Center" FontWeight="Bold" />
-                    <TextBlock x:Name="NetTotalTextBlock" Grid.Row="5" Grid.Column="1" Text="0.00" HorizontalAlignment="Right" FontWeight="Bold" Foreground="#1D4ED8" />
-
-                    <TextBlock Grid.Row="6" Grid.Column="0" Text="Received (F4)" VerticalAlignment="Center" />
-                    <TextBox x:Name="ReceivedTextBox"
-                             Grid.Row="6"
-                             Grid.Column="1"
-                             Text="0"
-                             TextChanged="TotalsInput_OnTextChanged" />
-
-                    <TextBlock Grid.Row="7" Grid.Column="0" Text="Change" VerticalAlignment="Center" />
-                    <TextBlock x:Name="ChangeTextBlock" Grid.Row="7" Grid.Column="1" Text="0.00" HorizontalAlignment="Right" FontWeight="SemiBold" />
-
-                    <Button Grid.Row="8"
-                            Grid.ColumnSpan="2"
-                            Content="Remove Selected (Delete)"
-                            Margin="0,10,0,0"
-                            Click="RemoveSelectedButton_OnClick" />
-                    <Button Grid.Row="9"
-                            Grid.ColumnSpan="2"
-                            Content="Checkout (F8)"
-                            Margin="0,8,0,0"
-                            Style="{StaticResource SuccessActionButtonStyle}"
-                            Click="CheckoutButton_OnClick" />
-                    <Button Grid.Row="10"
-                            Grid.ColumnSpan="2"
-                            Content="Checkout + Print (Shift+F8)"
-                            Margin="0,8,0,0"
-                            Style="{StaticResource PrimaryActionButtonStyle}"
-                            Click="CheckoutAndPrintButton_OnClick" />
-                    <Button Grid.Row="11"
-                            Grid.ColumnSpan="2"
-                            Content="Print Last Bill (F9)"
-                            Margin="0,8,0,0"
-                            Click="PrintLastButton_OnClick" />
+                    <TextBlock x:Name="StatusTextBlock"
+                               Grid.Column="2"
+                               VerticalAlignment="Center"
+                               Foreground="#475569"
+                               Text="Ready." />
                 </Grid>
-            </Border>
-        </Grid>
 
-        <DockPanel Grid.Row="2" Margin="0,10,0,0">
-            <TextBlock x:Name="StatusTextBlock"
-                       DockPanel.Dock="Left"
-                       VerticalAlignment="Center"
-                       Foreground="#334155"
-                       Text="Ready. Scan barcode to add products." />
-            <Button Content="New Cart (Ctrl+N)"
-                    DockPanel.Dock="Right"
-                    Margin="8,0,0,0"
-                    Click="NewCartButton_OnClick" />
-            <Button Content="Close (Esc)"
-                    DockPanel.Dock="Right"
-                    Click="CloseButton_OnClick" />
-        </DockPanel>
+                <Border Grid.Row="1"
+                        Background="#F8FAFC"
+                        BorderBrush="#E2E8F0"
+                        BorderThickness="1"
+                        CornerRadius="4"
+                        Padding="8,5"
+                        Margin="0,8,0,0">
+                    <TextBlock x:Name="ShortcutsLegendTextBlock"
+                               TextWrapping="Wrap"
+                               FontSize="11"
+                               Foreground="#475569"
+                               TextAlignment="Center" />
+                </Border>
+            </Grid>
+        </Border>
     </Grid>
 </Window>

@@ -109,19 +109,13 @@
                         </StackPanel>
                         <StackPanel Grid.Row="1" Grid.Column="5" Margin="8,0,0,8">
                             <TextBlock Text="Location" Margin="0,0,0,4" />
-                            <ComboBox x:Name="LocationComboBox" IsEditable="True">
-                                <ComboBoxItem Content="Main Warehouse" />
-                                <ComboBoxItem Content="Branch Warehouse" />
-                            </ComboBox>
+                            <ComboBox x:Name="LocationComboBox"
+                                      IsEditable="True" />
                         </StackPanel>
 
                         <StackPanel Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,0,8,8">
                             <TextBlock Text="Sales Person" Margin="0,0,0,4" />
-                            <ComboBox x:Name="SalesPersonComboBox" IsEditable="True">
-                                <ComboBoxItem Content="Default Sales Person" />
-                                <ComboBoxItem Content="Sales Team A" />
-                                <ComboBoxItem Content="Sales Team B" />
-                            </ComboBox>
+                            <ComboBox x:Name="SalesPersonComboBox" />
                         </StackPanel>
                     </Grid>
                 </Border>

@@ -74,13 +74,9 @@
                             <TextBlock Text="Product Name *" Margin="0,0,0,4" />
                             <TextBox x:Name="ProductNameTextBox" />
                         </StackPanel>
-                        <StackPanel Grid.Row="2" Grid.Column="1" Margin="8,0,8,8">
+                        <StackPanel Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Margin="8,0,0,8">
                             <TextBlock Text="Barcode" Margin="0,0,0,4" />
                             <TextBox x:Name="BarcodeTextBox" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="2" Grid.Column="2" Margin="8,0,0,8">
-                            <TextBlock Text="HS Code" Margin="0,0,0,4" />
-                            <TextBox x:Name="HsCodeTextBox" />
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -110,27 +106,15 @@
 
                         <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,8,8">
                             <TextBlock Text="Category *" Margin="0,0,0,4" />
-                            <ComboBox x:Name="CategoryCombo" IsEditable="True">
-                                <ComboBoxItem Content="General" />
-                                <ComboBoxItem Content="Electronics" />
-                                <ComboBoxItem Content="Grocery" />
-                                <ComboBoxItem Content="Spare Parts" />
-                            </ComboBox>
+                            <ComboBox x:Name="CategoryCombo" />
                         </StackPanel>
                         <StackPanel Grid.Row="1" Grid.Column="1" Margin="8,0,8,8">
                             <TextBlock Text="Unit of Measure *" Margin="0,0,0,4" />
-                            <ComboBox x:Name="UnitCombo" IsEditable="True">
-                                <ComboBoxItem Content="PCS" />
-                                <ComboBoxItem Content="BOX" />
-                                <ComboBoxItem Content="KG" />
-                                <ComboBoxItem Content="LTR" />
-                            </ComboBox>
+                            <ComboBox x:Name="UnitCombo" />
                         </StackPanel>
                         <StackPanel Grid.Row="1" Grid.Column="2" Margin="8,0,0,8">
                             <TextBlock Text="Brand" Margin="0,0,0,4" />
-                            <ComboBox x:Name="BrandCombo" IsEditable="True">
-                                <ComboBoxItem Content="In-House" />
-                            </ComboBox>
+                            <ComboBox x:Name="BrandCombo" />
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -244,6 +228,7 @@
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -254,28 +239,125 @@
 
                         <TextBlock Grid.Row="0"
                                    Grid.ColumnSpan="4"
-                                   Text="Inventory &amp; Logistics"
+                                   Text="Digital Invoicing"
                                    FontWeight="Bold"
                                    FontSize="16"
                                    Margin="0,0,0,8" />
 
                         <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,8,8">
-                            <TextBlock Text="Location" Margin="0,0,0,4" />
-                            <TextBox x:Name="LocationTextBox" />
+                            <TextBlock Text="HS Code" Margin="0,0,0,4" />
+                            <TextBox x:Name="HsCodeTextBox" />
                         </StackPanel>
-                        <StackPanel Grid.Row="1" Grid.Column="1" Margin="8,0,8,8">
-                            <TextBlock Text="Initial Stock" Margin="0,0,0,4" />
-                            <TextBox x:Name="StockTextBox" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="1" Grid.Column="2" Margin="8,0,8,8">
-                            <TextBlock Text="Low Stock Alert" Margin="0,0,0,4" />
-                            <TextBox x:Name="LowStockAlertTextBox" />
+                        <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Margin="8,0,8,8">
+                            <TextBlock Text="Description" Margin="0,0,0,4" />
+                            <TextBox x:Name="FbrDescriptionTextBox" />
                         </StackPanel>
                         <StackPanel Grid.Row="1" Grid.Column="3" Margin="8,0,0,8">
-                            <TextBlock Text="Bin Location" Margin="0,0,0,4" />
-                            <TextBox x:Name="BinLocationTextBox" />
+                            <TextBlock Text="UOM" Margin="0,0,0,4" />
+                            <TextBox x:Name="FbrUomTextBox" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,8,0">
+                            <TextBlock Text="Sales Type" Margin="0,0,0,4" />
+                            <ComboBox x:Name="SalesTypeCombo" IsEditable="True">
+                                <ComboBoxItem Content="Goods at standard rate" />
+                                <ComboBoxItem Content="Goods at zero rate" />
+                                <ComboBoxItem Content="Exempt goods" />
+                                <ComboBoxItem Content="Services" />
+                                <ComboBoxItem Content="Special procedures" />
+                            </ComboBox>
+                        </StackPanel>
+                        <StackPanel Grid.Row="2" Grid.Column="1" Margin="8,0,8,0">
+                            <TextBlock Text="Rate" Margin="0,0,0,4" />
+                            <TextBox x:Name="FbrRateTextBox" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="2" Grid.Column="2" Margin="8,0,8,0">
+                            <TextBlock Text="SRP / Schedule No." Margin="0,0,0,4" />
+                            <TextBox x:Name="SrpScheduleNoTextBox" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="2" Grid.Column="3" Margin="8,0,0,0">
+                            <TextBlock Text="SRO serial Item No." Margin="0,0,0,4" />
+                            <TextBox x:Name="SroSerialItemNoTextBox" />
                         </StackPanel>
                     </Grid>
+                </Border>
+
+                <Border x:Name="InventorySectionBorder"
+                        BorderBrush="#D6DCE2"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="10"
+                        Margin="0,0,0,10">
+                    <StackPanel>
+                        <TextBlock Text="Inventory &amp; Logistics"
+                                   FontWeight="Bold"
+                                   FontSize="16"
+                                   Margin="0,0,0,8" />
+
+                        <TextBlock Text="Locations *"
+                                   Margin="0,0,0,4" />
+                        <Grid Margin="0,0,0,8">
+                            <Button x:Name="LocationSelectButton"
+                                    Height="30"
+                                    HorizontalContentAlignment="Left"
+                                    Padding="8,4"
+                                    Click="LocationSelectButton_OnClick" />
+                            <Popup x:Name="LocationSelectPopup"
+                                   Placement="Bottom"
+                                   PlacementTarget="{Binding ElementName=LocationSelectButton}"
+                                   StaysOpen="True"
+                                   AllowsTransparency="True">
+                                <Border Background="White"
+                                        BorderBrush="#D6DCE2"
+                                        BorderThickness="1"
+                                        CornerRadius="6"
+                                        Padding="8"
+                                        MinWidth="220"
+                                        MaxHeight="220">
+                                    <DockPanel>
+                                        <Button DockPanel.Dock="Bottom"
+                                                Content="Done"
+                                                Width="72"
+                                                Margin="0,8,0,0"
+                                                HorizontalAlignment="Right"
+                                                Click="LocationSelectDoneButton_OnClick" />
+                                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                            <StackPanel x:Name="LocationCheckboxPanel" />
+                                        </ScrollViewer>
+                                    </DockPanel>
+                                </Border>
+                            </Popup>
+                        </Grid>
+
+                        <TextBlock Text="Set stock, alerts, and bin for each selected location."
+                                   Foreground="#64748B"
+                                   FontSize="12"
+                                   Margin="0,0,0,6" />
+                        <DataGrid x:Name="LocationInventoryGrid"
+                                  AutoGenerateColumns="False"
+                                  CanUserAddRows="False"
+                                  CanUserDeleteRows="False"
+                                  HeadersVisibility="Column"
+                                  MinHeight="120"
+                                  MaxHeight="220"
+                                  Margin="0,0,0,0">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Location"
+                                                    Binding="{Binding Location}"
+                                                    IsReadOnly="True"
+                                                    Width="*" />
+                                <DataGridTextColumn Header="Initial Stock"
+                                                    Binding="{Binding Stock, StringFormat={}{0:0.##}}"
+                                                    Width="110" />
+                                <DataGridTextColumn Header="Low Stock Alert"
+                                                    Binding="{Binding LowStockAlert}"
+                                                    Width="120" />
+                                <DataGridTextColumn Header="Bin Location"
+                                                    Binding="{Binding BinLocation}"
+                                                    Width="*" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </StackPanel>
                 </Border>
 
                 <Border BorderBrush="#D6DCE2"
@@ -353,13 +435,38 @@
                                FontSize="15"
                                FontWeight="Bold"
                                Margin="0,0,0,8" />
-                    <TextBlock Text="Image Path"
-                               Margin="0,0,0,4" />
-                    <TextBox x:Name="ImagePathTextBox"
-                             Margin="0,0,0,8" />
-                    <Button Content="Choose Image"
-                            Width="140"
-                            Click="ChooseImageButton_OnClick" />
+                    <Border x:Name="ProductImagePreviewBorder"
+                            Height="160"
+                            Margin="0,0,0,8"
+                            Background="#F8FAFC"
+                            BorderBrush="#D6DCE2"
+                            BorderThickness="1"
+                            CornerRadius="6">
+                        <Grid>
+                            <TextBlock x:Name="ProductImagePlaceholderText"
+                                       Text="No image selected"
+                                       Foreground="#94A3B8"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center" />
+                            <Image x:Name="ProductImagePreview"
+                                   Stretch="Uniform"
+                                   Margin="6" />
+                        </Grid>
+                    </Border>
+                    <TextBlock x:Name="ProductImageFileNameText"
+                               TextWrapping="Wrap"
+                               Foreground="#64748B"
+                               FontSize="12"
+                               Margin="0,0,0,8" />
+                    <WrapPanel>
+                        <Button Content="Choose Image"
+                                Width="120"
+                                Margin="0,0,8,0"
+                                Click="ChooseImageButton_OnClick" />
+                        <Button Content="Remove"
+                                Width="80"
+                                Click="ClearImageButton_OnClick" />
+                    </WrapPanel>
                 </StackPanel>
             </Border>
 

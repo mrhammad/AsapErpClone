@@ -35,6 +35,24 @@ public sealed class ReportTableRow
 
     public string Col9 { get; set; } = string.Empty;
 
+    public string Col10 { get; set; } = string.Empty;
+
+    public string Col11 { get; set; } = string.Empty;
+
+    public string Col12 { get; set; } = string.Empty;
+
+    public string Col13 { get; set; } = string.Empty;
+
+    public string Col14 { get; set; } = string.Empty;
+
+    public string Col15 { get; set; } = string.Empty;
+
+    public string Col16 { get; set; } = string.Empty;
+
+    public bool IsGroupHeader { get; set; }
+
+    public bool IsFooterTotalRow { get; set; }
+
     public object? Tag { get; set; }
 
     public string GetValue(string bindingPath) => bindingPath switch
@@ -49,6 +67,13 @@ public sealed class ReportTableRow
         nameof(Col7) => Col7,
         nameof(Col8) => Col8,
         nameof(Col9) => Col9,
+        nameof(Col10) => Col10,
+        nameof(Col11) => Col11,
+        nameof(Col12) => Col12,
+        nameof(Col13) => Col13,
+        nameof(Col14) => Col14,
+        nameof(Col15) => Col15,
+        nameof(Col16) => Col16,
         _ => string.Empty
     };
 }
@@ -64,10 +89,23 @@ public sealed class ReportTableResult
     public IReadOnlyList<ReportTableRow> Rows { get; init; } = [];
 
     public string FooterSummary { get; init; } = string.Empty;
+
+    public IReadOnlyList<ReportSummaryCard> SummaryCards { get; init; } = [];
+
+    public ReportTableRow? FooterTotalsRow { get; init; }
+}
+
+public sealed class ReportSummaryCard
+{
+    public string Label { get; init; } = string.Empty;
+
+    public string Value { get; init; } = string.Empty;
 }
 
 public sealed class DateRangeFilter
 {
+    public string DatePreset { get; set; } = "Custom";
+
     public DateTime? FromDate { get; set; }
 
     public DateTime? ToDate { get; set; }
@@ -79,4 +117,8 @@ public sealed class DateRangeFilter
     public string OptionTwo { get; set; } = "All";
 
     public string OptionThree { get; set; } = "All";
+
+    public string OptionFour { get; set; } = "All";
+
+    public string OptionFive { get; set; } = "All";
 }

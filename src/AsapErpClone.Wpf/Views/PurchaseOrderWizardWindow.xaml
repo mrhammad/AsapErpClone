@@ -121,10 +121,8 @@
                         </StackPanel>
                         <StackPanel Grid.Row="1" Grid.Column="6" Margin="8,0,0,8">
                             <TextBlock Text="Location" Margin="0,0,0,4" />
-                            <ComboBox x:Name="LocationComboBox" IsEditable="True">
-                                <ComboBoxItem Content="Main Warehouse" />
-                                <ComboBoxItem Content="Branch Warehouse" />
-                            </ComboBox>
+                            <ComboBox x:Name="LocationComboBox"
+                                      IsEditable="True" />
                         </StackPanel>
                     </Grid>
                 </Border>

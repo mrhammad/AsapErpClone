@@ -1,6 +1,7 @@
 <Window x:Class="AsapErpClone.Wpf.Views.LoginWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:AsapErpClone.Wpf.Controls"
         Title="ASAP ERP - Sign In"
         Height="560"
         Width="440"
@@ -15,12 +16,10 @@
                 BorderBrush="{StaticResource BorderBrushSoft}"
                 BorderThickness="1">
             <StackPanel VerticalAlignment="Center">
-                <Image Source="pack://application:,,,/Assets/asap-erp-logo.png"
-                       Height="108"
-                       Stretch="Uniform"
-                       HorizontalAlignment="Center"
-                       Margin="0,0,0,8"
-                       RenderOptions.BitmapScalingMode="HighQuality" />
+                <controls:BrandingLogoView Placement="Login"
+                                           LogoHeight="112"
+                                           MaxLogoWidth="320"
+                                           Margin="0,0,0,8" />
                 <TextBlock Text="Sign in to continue"
                            Margin="0,0,0,24"
                            FontSize="14"

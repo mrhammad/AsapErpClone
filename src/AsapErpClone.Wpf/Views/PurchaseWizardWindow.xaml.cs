@@ -12,6 +12,9 @@ public partial class PurchaseWizardWindow : Window
     private readonly DocumentLineStore _lineStore;
     private readonly DocumentCalculationService _calculationService;
     private readonly JsonRecordStore _recordStore;
+    private readonly LocationLookupService _locationLookup;
+    private readonly PurchaseOrderFulfillmentService _purchaseOrderFulfillment;
+    private readonly PurchaseRecordService _purchaseRecordService;
     private readonly ModuleSchema _purchaseOrdersSchema = BuildPurchaseOrdersSchema();
     private List<DocumentLine> _lines = [];
     private readonly Dictionary<string, ProductCatalogItem> _productLookup = new(StringComparer.OrdinalIgnoreCase);
@@ -35,10 +38,15 @@ public partial class PurchaseWizardWindow : Window
         _lineStore = lineStore;
         _calculationService = calculationService;
         _recordStore = new JsonRecordStore("AsapErpClone");
+        _locationLookup = new LocationLookupService(_recordStore);
+        var schemaCatalog = new ConfigurationService(AppContext.BaseDirectory).LoadSchemaCatalog();
+        _purchaseOrderFulfillment = new PurchaseOrderFulfillmentService(_recordStore, _lineStore, schemaCatalog);
+        _purchaseRecordService = new PurchaseRecordService(_recordStore, schemaCatalog);
 
         HeaderTitleText.Text = isEditMode ? "Purchases Edit" : "Purchases Create";
         LoadSupplierOptions();
         LoadProductOptions();
+        LoadLocationOptions();
         if (_isEditMode)
         {
             ApplyDefaults();
@@ -100,7 +108,7 @@ public partial class PurchaseWizardWindow : Window
     {
         PurchaseDatePicker.SelectedDate = DateTime.Today;
         StatusCombo.SelectedIndex = 0;
-        LocationTextBox.Text = "Main Warehouse";
+        LocationComboBox.Text = _locationLookup.ResolveDefaultLocation();
         TermDaysTextBox.Text = "0";
         _isPaymentInitializing = true;
         AddPaymentCheckBox.IsChecked = true;
@@ -129,7 +137,7 @@ public partial class PurchaseWizardWindow : Window
         ReferenceInvoiceTextBox.Text = GetValue(values, "referenceInvoiceNo");
         PurchaseDatePicker.SelectedDate = ParseDate(GetValue(values, "purchaseDate")) ?? DateTime.Today;
         TermDaysTextBox.Text = GetValue(values, "termDays", "0");
-        LocationTextBox.Text = GetValue(values, "warehouse", "Main Warehouse");
+        LocationComboBox.Text = _locationLookup.ResolveDefaultLocation(GetValue(values, "warehouse"));
         PurchaseOrderNoTextBox.Text = GetValue(values, "purchaseOrderNo");
         SelectComboByText(StatusCombo, GetValue(values, "status", "Draft"));
 
@@ -163,6 +171,9 @@ public partial class PurchaseWizardWindow : Window
 
         NotesTextBox.Text = GetValue(values, "notes");
     }
+
+    private void LoadLocationOptions() =>
+        _locationLookup.BindLocationComboBox(LocationComboBox, LocationComboBox.Text);
 
     private void LoadSupplierOptions()
     {
@@ -407,52 +418,25 @@ public partial class PurchaseWizardWindow : Window
 
     private void ConvertPurchaseOrderToPurchase(PendingPurchaseOrderItem order)
     {
-        var purchaseNo = PurchaseNoTextBox.Text.Trim();
-        if (string.IsNullOrWhiteSpace(purchaseNo))
+        var purchaseNo = _purchaseRecordService.GenerateNextPurchaseNo();
+        PurchaseNoTextBox.Text = purchaseNo;
+
+        var remainingLines = _purchaseOrderFulfillment.GetRemainingLinesForConversion(order.PoNo, purchaseNo);
+        if (remainingLines.Count == 0)
         {
-            MessageBox.Show(this, "Purchase No is required before converting purchase order.", "Convert to Purchase", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(
+                this,
+                $"Purchase Order {order.PoNo} has no remaining quantity to receive.",
+                "Convert to Purchase",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
             return;
         }
 
-        if (_lines.Count > 0)
-        {
-            var confirm = MessageBox.Show(
-                this,
-                "Current purchase already has line items. Replace them with converted purchase order details?",
-                "Convert to Purchase",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Question);
-            if (confirm != MessageBoxResult.Yes)
-            {
-                return;
-            }
-        }
+        _lines = remainingLines
+            .Select((line, index) => CloneLineForPurchase(line, purchaseNo, index + 1))
+            .ToList();
 
-        var poLines = _lineStore.Load("purchase-order-lines.json", order.PoNo);
-        if (poLines.Count > 0)
-        {
-            _lines = poLines
-                .Select((line, index) => CloneLineForPurchase(line, purchaseNo, index + 1))
-                .ToList();
-        }
-        else
-        {
-            _lines =
-            [
-                new DocumentLine
-                {
-                    DocumentNo = purchaseNo,
-                    LineNo = 1,
-                    Sku = order.PoNo,
-                    ProductName = $"PO {order.PoNo} Conversion",
-                    Quantity = 1,
-                    UnitPrice = order.Amount,
-                    UnitCost = order.Amount
-                }
-            ];
-        }
-
-        _lineStore.Save("purchase-lines.json", purchaseNo, _lines);
         RefreshPurchaseItemsGrid();
 
         _convertedPoNo = order.PoNo;
@@ -460,7 +444,8 @@ public partial class PurchaseWizardWindow : Window
         PurchaseOrderNoTextBox.Text = order.PoNo;
         ReferenceInvoiceTextBox.Text = string.IsNullOrWhiteSpace(order.ReferenceNo) ? order.PoNo : order.ReferenceNo;
         TermDaysTextBox.Text = string.IsNullOrWhiteSpace(order.TermsDays) ? "0" : order.TermsDays;
-        LocationTextBox.Text = string.IsNullOrWhiteSpace(order.Location) ? "Main Warehouse" : order.Location;
+        LocationComboBox.Text = _locationLookup.ResolveDefaultLocation(
+            string.IsNullOrWhiteSpace(order.Location) ? null : order.Location);
         DiscountTextBox.Text = order.Discount.ToString("0.00", CultureInfo.InvariantCulture);
         ShippingChargesTextBox.Text = order.Shipping.ToString("0.00", CultureInfo.InvariantCulture);
         NotesTextBox.Text = order.Notes;
@@ -512,39 +497,20 @@ public partial class PurchaseWizardWindow : Window
         };
     }
 
-    private void MarkPurchaseOrderAsCompleted(string purchaseNo)
+    private void SyncLinkedPurchaseOrderStatus(string purchaseNo)
     {
-        if (string.IsNullOrWhiteSpace(_convertedPoNo))
+        var poNo = PurchaseOrderNoTextBox.Text.Trim();
+        if (string.IsNullOrWhiteSpace(poNo))
+        {
+            poNo = _convertedPoNo;
+        }
+
+        if (string.IsNullOrWhiteSpace(poNo))
         {
             return;
         }
 
-        var purchaseOrders = _recordStore.Load(_purchaseOrdersSchema);
-        var matchingPo = purchaseOrders.Rows.Cast<DataRow>()
-            .FirstOrDefault(row =>
-                row.Table.Columns.Contains("poNo") &&
-                string.Equals(row["poNo"]?.ToString(), _convertedPoNo, StringComparison.OrdinalIgnoreCase));
-        if (matchingPo is null)
-        {
-            return;
-        }
-
-        if (purchaseOrders.Columns.Contains("poStatus"))
-        {
-            matchingPo["poStatus"] = "Completed";
-        }
-
-        if (purchaseOrders.Columns.Contains("convertedPurchaseNo"))
-        {
-            matchingPo["convertedPurchaseNo"] = purchaseNo;
-        }
-
-        if (purchaseOrders.Columns.Contains("supplier") && string.IsNullOrWhiteSpace(matchingPo["supplier"]?.ToString()))
-        {
-            matchingPo["supplier"] = SupplierComboBox.Text.Trim();
-        }
-
-        _recordStore.Save(_purchaseOrdersSchema, purchaseOrders);
+        _purchaseOrderFulfillment.SyncPurchaseOrderStatus(poNo, purchaseNo);
     }
 
     private static bool IsSupplierContact(DataRow row)
@@ -704,7 +670,7 @@ public partial class PurchaseWizardWindow : Window
             UnitPrice = 0,
             UnitCost = 0,
             UnitName = "Pcs",
-            Warehouse = LocationTextBox.Text.Trim()
+            Warehouse = LocationComboBox.Text.Trim()
         });
         RefreshPurchaseItemsGrid();
         UpdateLineSummary();
@@ -936,9 +902,20 @@ public partial class PurchaseWizardWindow : Window
 
     private void SaveButton_OnClick(object sender, RoutedEventArgs e)
     {
-        var purchaseNo = PurchaseNoTextBox.Text.Trim();
         var supplier = SupplierComboBox.Text.Trim();
-        var location = LocationTextBox.Text.Trim();
+        var location = LocationComboBox.Text.Trim();
+        var purchaseNo = _isEditMode
+            ? PurchaseNoTextBox.Text.Trim()
+            : _purchaseRecordService.EnsureNewPurchaseNo(PurchaseNoTextBox.Text.Trim());
+        if (!_isEditMode)
+        {
+            PurchaseNoTextBox.Text = purchaseNo;
+            foreach (var line in _lines)
+            {
+                line.DocumentNo = purchaseNo;
+            }
+        }
+
         if (string.IsNullOrWhiteSpace(purchaseNo))
         {
             MessageBox.Show(this, "Purchase No is required.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -984,7 +961,9 @@ public partial class PurchaseWizardWindow : Window
         Values["purchaseNo"] = purchaseNo;
         Values["supplier"] = supplier;
         Values["referenceInvoiceNo"] = ReferenceInvoiceTextBox.Text.Trim();
-        Values["purchaseDate"] = (PurchaseDatePicker.SelectedDate ?? DateTime.Today).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        Values["purchaseDate"] = TransactionDateTimeHelper.ToStorageFromDatePicker(
+            PurchaseDatePicker.SelectedDate,
+            TransactionDateTimeHelper.TryParseNullable(GetValue(Values, "purchaseDate")));
         Values["termDays"] = TermDaysTextBox.Text.Trim();
         Values["warehouse"] = location;
         Values["purchaseOrderNo"] = PurchaseOrderNoTextBox.Text.Trim();
@@ -1023,7 +1002,9 @@ public partial class PurchaseWizardWindow : Window
             ? string.IsNullOrWhiteSpace(PaymentReferenceNoTextBox.Text) ? purchaseNo : PaymentReferenceNoTextBox.Text.Trim()
             : string.Empty;
         var paymentDate = addPayment
-            ? (PaymentDatePicker.SelectedDate ?? PurchaseDatePicker.SelectedDate ?? DateTime.Today).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            ? TransactionDateTimeHelper.ToStorageFromDatePicker(
+                PaymentDatePicker.SelectedDate ?? PurchaseDatePicker.SelectedDate,
+                TransactionDateTimeHelper.TryParseNullable(GetValue(Values, "paymentDate")))
             : string.Empty;
 
         Values["addPayment"] = addPayment ? "true" : "false";
@@ -1061,7 +1042,7 @@ public partial class PurchaseWizardWindow : Window
         }
 
         _lineStore.Save("purchase-lines.json", purchaseNo, _lines);
-        MarkPurchaseOrderAsCompleted(purchaseNo);
+        SyncLinkedPurchaseOrderStatus(purchaseNo);
 
         var successMessage = _isEditMode
             ? $"Purchase {purchaseNo} updated successfully. It is available in All Purchases list."

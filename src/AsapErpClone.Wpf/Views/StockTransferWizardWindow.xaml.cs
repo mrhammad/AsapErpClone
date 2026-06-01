@@ -63,13 +63,15 @@ public partial class StockTransferWizardWindow : Window
 
         TransferDatePicker.SelectedDate ??= DateTime.Today;
         ShippingChargesTextBox.Text = string.IsNullOrWhiteSpace(ShippingChargesTextBox.Text) ? "0" : ShippingChargesTextBox.Text;
-        FromLocationComboBox.Text = string.IsNullOrWhiteSpace(FromLocationComboBox.Text) ? "Main Warehouse" : FromLocationComboBox.Text;
+        FromLocationComboBox.Text = new LocationLookupService(_recordStore)
+            .ResolveDefaultLocation(FromLocationComboBox.Text);
     }
 
     private void LoadValues(IDictionary<string, string> values)
     {
         TransferNoTextBox.Text = GetValue(values, "transferNo");
-        FromLocationComboBox.Text = GetValue(values, "fromLocation", "Main Warehouse");
+        FromLocationComboBox.Text = new LocationLookupService(_recordStore)
+            .ResolveDefaultLocation(GetValue(values, "fromLocation"));
         ToLocationComboBox.Text = GetValue(values, "toLocation");
         TransferDatePicker.SelectedDate = ParseDate(GetValue(values, "transferDate")) ?? DateTime.Today;
         ExpectedDatePicker.SelectedDate = ParseDate(GetValue(values, "expectedDate"));
@@ -90,34 +92,10 @@ public partial class StockTransferWizardWindow : Window
 
     private void LoadLocationOptions()
     {
-        var options = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "Main Warehouse",
-            "Branch Warehouse"
-        };
-
-        try
-        {
-            var stockTable = _recordStore.Load(BuildStockSchema());
-            foreach (DataRow row in stockTable.Rows)
-            {
-                var location = row.Table.Columns.Contains("location")
-                    ? row["location"]?.ToString()?.Trim() ?? string.Empty
-                    : string.Empty;
-                if (!string.IsNullOrWhiteSpace(location))
-                {
-                    options.Add(location);
-                }
-            }
-        }
-        catch
-        {
-            // Keep static fallback options.
-        }
-
-        var allLocations = options.OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ToList();
-        FromLocationComboBox.ItemsSource = allLocations;
-        ToLocationComboBox.ItemsSource = allLocations;
+        var lookup = new LocationLookupService(_recordStore);
+        var locations = lookup.LoadActiveLocationNames();
+        FromLocationComboBox.ItemsSource = locations;
+        ToLocationComboBox.ItemsSource = locations;
     }
 
     private void LoadProductOptions()

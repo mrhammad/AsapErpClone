@@ -122,7 +122,8 @@
                         </StackPanel>
                         <StackPanel Grid.Row="2" Grid.Column="2" Margin="8,0,0,8">
                             <TextBlock Text="Location *" Margin="0,0,0,4" />
-                            <TextBox x:Name="LocationTextBox" />
+                            <ComboBox x:Name="LocationComboBox"
+                                      IsEditable="True" />
                         </StackPanel>
 
                         <StackPanel Grid.Row="3" Grid.Column="0" Margin="0,0,8,8">

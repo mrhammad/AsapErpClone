@@ -13,6 +13,7 @@ public partial class SalesWizardWindow : Window
     private readonly DocumentLineStore _lineStore;
     private readonly DocumentCalculationService _calculationService;
     private readonly JsonRecordStore _recordStore;
+    private readonly LocationLookupService _locationLookup;
     private readonly Dictionary<string, ProductCatalogItem> _productLookup = new(StringComparer.OrdinalIgnoreCase);
 
     private ObservableCollection<DocumentLine> _lines = new();
@@ -34,10 +35,12 @@ public partial class SalesWizardWindow : Window
         _lineStore = lineStore;
         _calculationService = calculationService;
         _recordStore = new JsonRecordStore("AsapErpClone");
+        _locationLookup = new LocationLookupService(_recordStore);
 
         HeaderTitleText.Text = isEditMode ? "Sales Edit" : "Sales Create";
         LoadCustomerOptions();
         LoadProductOptions();
+        LoadLocationOptions();
         if (_isEditMode)
         {
             ApplyDefaults();
@@ -101,7 +104,7 @@ public partial class SalesWizardWindow : Window
         }
 
         InvoiceDatePicker.SelectedDate = DateTime.Today;
-        LocationTextBox.Text = "Main Warehouse";
+        LocationComboBox.Text = _locationLookup.ResolveDefaultLocation();
         TermDaysTextBox.Text = "0";
         ShippingChargesTextBox.Text = "0";
         DiscountTextBox.Text = "0";
@@ -124,7 +127,7 @@ public partial class SalesWizardWindow : Window
         CustomerPoTextBox.Text = GetValue(values, "socPoNo");
         InvoiceDatePicker.SelectedDate = ParseDate(GetValue(values, "invoiceDate")) ?? DateTime.Today;
         TermDaysTextBox.Text = GetValue(values, "termDays", "0");
-        LocationTextBox.Text = GetValue(values, "warehouse", "Main Warehouse");
+        LocationComboBox.Text = _locationLookup.ResolveDefaultLocation(GetValue(values, "warehouse"));
         _savedStatus = GetValue(values, "status", "Draft");
 
         ShippingChargesTextBox.Text = GetValue(values, "shippingCharges", "0");
@@ -149,6 +152,9 @@ public partial class SalesWizardWindow : Window
         UpdatePaymentInputState();
         NotesTextBox.Text = GetValue(values, "notes");
     }
+
+    private void LoadLocationOptions() =>
+        _locationLookup.BindLocationComboBox(LocationComboBox, LocationComboBox.Text);
 
     private void LoadCustomerOptions()
     {
@@ -380,7 +386,7 @@ public partial class SalesWizardWindow : Window
             UnitPrice = 0,
             UnitCost = 0,
             UnitName = "Pcs",
-            Warehouse = LocationTextBox.Text.Trim()
+            Warehouse = LocationComboBox.Text.Trim()
         });
 
         UpdateLineSummary();
@@ -595,7 +601,7 @@ public partial class SalesWizardWindow : Window
     {
         var invoiceNo = InvoiceNoTextBox.Text.Trim();
         var customer = CustomerComboBox.Text.Trim();
-        var location = LocationTextBox.Text.Trim();
+        var location = LocationComboBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(invoiceNo))
         {
             MessageBox.Show(this, "Invoice No is required.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
@@ -639,7 +645,9 @@ public partial class SalesWizardWindow : Window
         Values["invoiceNo"] = invoiceNo;
         Values["customer"] = customer;
         Values["socPoNo"] = CustomerPoTextBox.Text.Trim();
-        Values["invoiceDate"] = (InvoiceDatePicker.SelectedDate ?? DateTime.Today).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        Values["invoiceDate"] = TransactionDateTimeHelper.ToStorageFromDatePicker(
+            InvoiceDatePicker.SelectedDate,
+            TransactionDateTimeHelper.TryParseNullable(GetValue(Values, "invoiceDate")));
         Values["termDays"] = TermDaysTextBox.Text.Trim();
         Values["warehouse"] = location;
         Values["status"] = string.IsNullOrWhiteSpace(_savedStatus) ? "Draft" : _savedStatus;
@@ -670,7 +678,9 @@ public partial class SalesWizardWindow : Window
             ? string.IsNullOrWhiteSpace(PaymentReferenceNoTextBox.Text) ? invoiceNo : PaymentReferenceNoTextBox.Text.Trim()
             : string.Empty;
         var paymentDate = addPayment
-            ? (PaymentDatePicker.SelectedDate ?? InvoiceDatePicker.SelectedDate ?? DateTime.Today).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            ? TransactionDateTimeHelper.ToStorageFromDatePicker(
+                PaymentDatePicker.SelectedDate ?? InvoiceDatePicker.SelectedDate,
+                TransactionDateTimeHelper.TryParseNullable(GetValue(Values, "paymentDate")))
             : string.Empty;
 
         Values["addPayment"] = addPayment ? "true" : "false";

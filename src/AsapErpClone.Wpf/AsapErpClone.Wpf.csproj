@@ -10,7 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Resource Include="Assets\asap-erp-logo.png" />
+    <Resource Include="Assets\asap-technology-logo.png" />
   </ItemGroup>
 
   <ItemGroup>

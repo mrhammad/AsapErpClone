@@ -24,6 +24,9 @@ public sealed class ErpWorkflowService
     private readonly DocumentLineStore _documentLineStore;
     private readonly DocumentCalculationService _documentCalculationService;
     private readonly ChartOfAccountValidationService _chartAccountValidation;
+    private readonly ChartOfAccountPostingSetupService _postingSetup;
+    private readonly PaymentJournalService _paymentJournal;
+    private readonly ProductLocationInventoryService _productLocationInventory;
 
     public ErpWorkflowService(
         JsonRecordStore recordStore,
@@ -36,6 +39,51 @@ public sealed class ErpWorkflowService
         _documentLineStore = documentLineStore;
         _documentCalculationService = documentCalculationService;
         _chartAccountValidation = new ChartOfAccountValidationService(recordStore, schemaCatalog);
+        _postingSetup = new ChartOfAccountPostingSetupService(recordStore, schemaCatalog);
+        _paymentJournal = new PaymentJournalService(recordStore, schemaCatalog, _chartAccountValidation);
+        _productLocationInventory = new ProductLocationInventoryService(recordStore, schemaCatalog);
+    }
+
+    public string? RecordSalePayment(
+        DataRow invoiceRow,
+        ModuleSchema salesSchema,
+        decimal paymentAmount,
+        DateTime paymentDate,
+        string paymentMethod,
+        string paymentAccountLabel)
+    {
+        _postingSetup.EnsureRequiredAccounts();
+        var invoiceNo = ReadValue(invoiceRow, "invoiceNo");
+        var isPosted = ReadValue(invoiceRow, "postingStatus").Equals("Posted", StringComparison.OrdinalIgnoreCase);
+        return _paymentJournal.TryCreateSalePaymentVoucher(
+            invoiceNo,
+            paymentAmount,
+            paymentDate,
+            paymentMethod,
+            paymentAccountLabel,
+            salesSchema.Id,
+            isPosted: isPosted);
+    }
+
+    public string? RecordPurchasePayment(
+        DataRow purchaseRow,
+        ModuleSchema purchaseSchema,
+        decimal paymentAmount,
+        DateTime paymentDate,
+        string paymentMethod,
+        string paymentAccountLabel)
+    {
+        _postingSetup.EnsureRequiredAccounts();
+        var purchaseNo = ReadValue(purchaseRow, "purchaseNo");
+        var isPosted = ReadValue(purchaseRow, "postingStatus").Equals("Posted", StringComparison.OrdinalIgnoreCase);
+        return _paymentJournal.TryCreatePurchasePaymentVoucher(
+            purchaseNo,
+            paymentAmount,
+            paymentDate,
+            paymentMethod,
+            paymentAccountLabel,
+            purchaseSchema.Id,
+            isPosted: isPosted);
     }
 
     public bool CanPost(string moduleId) =>
@@ -43,6 +91,8 @@ public sealed class ErpWorkflowService
 
     public PostingResult Post(ModuleSchema sourceSchema, DataTable sourceTable, DataRow sourceRow)
     {
+        _postingSetup.EnsureRequiredAccounts();
+
         if (PurchaseModuleIds.Contains(sourceSchema.Id))
         {
             return PostPurchase(sourceSchema, sourceTable, sourceRow);
@@ -143,7 +193,7 @@ public sealed class ErpWorkflowService
 
         var purchaseNo = ReadValue(sourceRow, "purchaseNo");
         var supplier = ReadValue(sourceRow, "supplier");
-        var warehouse = ReadValue(sourceRow, "warehouse", "Main Warehouse");
+        var warehouse = ReadValue(sourceRow, "warehouse");
         var quantity = ReadDecimal(sourceRow, "quantity", 1);
         var total = ReadDecimal(sourceRow, "grandTotal", 0);
         var taxPercent = ReadDecimal(sourceRow, "taxPercent", 0);
@@ -242,6 +292,9 @@ public sealed class ErpWorkflowService
         MarkAsPosted(sourceRow, voucherNo);
         _recordStore.Save(sourceSchema, sourceTable);
 
+        new JournalVoucherSyncService(_recordStore, _schemaCatalog)
+            .MarkVouchersPostedForDocument(purchaseNo);
+
         return new PostingResult
         {
             Summary = $"Purchase {purchaseNo} posted successfully.",
@@ -260,7 +313,7 @@ public sealed class ErpWorkflowService
 
         var invoiceNo = ReadValue(sourceRow, "invoiceNo");
         var customer = ReadValue(sourceRow, "customer");
-        var warehouse = ReadValue(sourceRow, "warehouse", "Main Warehouse");
+        var warehouse = ReadValue(sourceRow, "warehouse");
         var quantity = ReadDecimal(sourceRow, "quantity", 1);
         var invoiceTotal = ReadDecimal(sourceRow, "invoiceTotal", 0);
         var invoiceDate = ReadDate(sourceRow, "invoiceDate");
@@ -384,6 +437,9 @@ public sealed class ErpWorkflowService
         MarkAsPosted(sourceRow, invoiceVoucherNo);
         _recordStore.Save(sourceSchema, sourceTable);
 
+        new JournalVoucherSyncService(_recordStore, _schemaCatalog)
+            .MarkVouchersPostedForDocument(invoiceNo);
+
         var details = new List<string>
         {
             $"Stock updated with {stockChanges.Count} line(s).",
@@ -394,6 +450,31 @@ public sealed class ErpWorkflowService
         if (!string.IsNullOrWhiteSpace(cogsVoucherNo))
         {
             details.Add($"COGS voucher created: {cogsVoucherNo}");
+        }
+
+        var paymentAmount = ReadDecimal(sourceRow, "paymentAmount", 0);
+        if (paymentAmount > 0)
+        {
+            var paymentDateRaw = ReadValue(sourceRow, "paymentDate");
+            var paymentDate = DateTime.TryParse(
+                paymentDateRaw,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeLocal,
+                out var parsedPaymentDate)
+                ? parsedPaymentDate
+                : invoiceDate;
+            var paymentVoucherNo = _paymentJournal.TryCreateSalePaymentVoucher(
+                invoiceNo,
+                paymentAmount,
+                paymentDate,
+                ReadValue(sourceRow, "paymentMethod"),
+                ReadValue(sourceRow, "paymentAccount"),
+                sourceSchema.Id,
+                isPosted: true);
+            if (!string.IsNullOrWhiteSpace(paymentVoucherNo))
+            {
+                details.Add($"Payment voucher created: {paymentVoucherNo}");
+            }
         }
 
         return new PostingResult
@@ -515,6 +596,7 @@ public sealed class ErpWorkflowService
         }
 
         _recordStore.Save(stockSchema, stockTable);
+        SyncProductMasterFromStockLevels(sku);
 
         return $"SKU={sku}, Location={location}, {currentQuantity:0.##} -> {nextQuantity:0.##}";
     }
@@ -589,6 +671,24 @@ public sealed class ErpWorkflowService
         }
 
         _recordStore.Save(stockSchema, stockTable);
+        SyncProductMasterFromStockLevels(sku);
+    }
+
+    private void SyncProductMasterFromStockLevels(string sku)
+    {
+        if (string.IsNullOrWhiteSpace(sku))
+        {
+            return;
+        }
+
+        try
+        {
+            _productLocationInventory.RefreshProductsFromStockLevels(sku);
+        }
+        catch
+        {
+            // Product master sync is best-effort; stock levels remain authoritative.
+        }
     }
 
     private string ApplyContactBalanceChange(string contactName, string contactType, decimal amount)

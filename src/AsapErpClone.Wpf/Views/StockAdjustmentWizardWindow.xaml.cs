@@ -66,9 +66,8 @@ public partial class StockAdjustmentWizardWindow : Window
             AdjustmentDatePicker.SelectedDate = DateTime.Today;
         }
 
-        LocationComboBox.Text = string.IsNullOrWhiteSpace(LocationComboBox.Text)
-            ? "Main Warehouse"
-            : LocationComboBox.Text;
+        LocationComboBox.Text = new LocationLookupService(_recordStore)
+            .ResolveDefaultLocation(LocationComboBox.Text);
 
         if (AdjustmentTypeComboBox.SelectedItem is null && AdjustmentTypeComboBox.Items.Count > 0)
         {
@@ -79,7 +78,8 @@ public partial class StockAdjustmentWizardWindow : Window
     private void LoadValues(IDictionary<string, string> values)
     {
         AdjustmentNoTextBox.Text = GetValue(values, "adjustmentNo");
-        LocationComboBox.Text = GetValue(values, "location", "Main Warehouse");
+        LocationComboBox.Text = new LocationLookupService(_recordStore)
+            .ResolveDefaultLocation(GetValue(values, "location"));
         SelectComboByText(AdjustmentTypeComboBox, GetValue(values, "adjustmentType", "Increase"));
         AdjustmentDatePicker.SelectedDate = ParseDate(GetValue(values, "adjustmentDate")) ?? DateTime.Today;
         ReferenceNoTextBox.Text = GetValue(values, "referenceNo");
@@ -99,32 +99,8 @@ public partial class StockAdjustmentWizardWindow : Window
 
     private void LoadLocationOptions()
     {
-        var options = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "Main Warehouse",
-            "Branch Warehouse"
-        };
-
-        try
-        {
-            var stockTable = _recordStore.Load(BuildStockSchema());
-            foreach (DataRow row in stockTable.Rows)
-            {
-                var location = row.Table.Columns.Contains("location")
-                    ? row["location"]?.ToString()?.Trim() ?? string.Empty
-                    : string.Empty;
-                if (!string.IsNullOrWhiteSpace(location))
-                {
-                    options.Add(location);
-                }
-            }
-        }
-        catch
-        {
-            // Keep static fallback options.
-        }
-
-        LocationComboBox.ItemsSource = options.OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ToList();
+        var lookup = new LocationLookupService(_recordStore);
+        lookup.BindLocationComboBox(LocationComboBox, LocationComboBox.Text);
     }
 
     private void LoadProductOptions()

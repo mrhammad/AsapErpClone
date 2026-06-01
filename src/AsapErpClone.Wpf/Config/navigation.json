@@ -31,10 +31,7 @@
       { "title": "Add Product", "moduleId": "products-create" },
       { "title": "Categories", "moduleId": "product-categories" },
       { "title": "Brands", "moduleId": "product-brands" },
-      { "title": "Units", "moduleId": "product-units" },
-      { "title": "Import Products", "moduleId": "products-import" },
-      { "title": "Bulk Price Update", "moduleId": "products-bulk-price-update" },
-      { "title": "Print Labels", "moduleId": "products-label-print" }
+      { "title": "Units", "moduleId": "product-units" }
     ]
   },
   {
@@ -56,19 +53,58 @@
   {
     "title": "Reports",
     "children": [
-      { "title": "Sales Reports", "moduleId": "reports-sales" },
-      { "title": "Purchase Reports", "moduleId": "reports-purchases" },
-      { "title": "Customer Reports", "moduleId": "reports-customers" },
-      { "title": "Supplier Reports", "moduleId": "reports-suppliers" },
-      { "title": "Stock Reports", "moduleId": "reports-stock" },
-      { "title": "Financial Reports", "moduleId": "reports-financial" },
-      { "title": "Product Reports", "moduleId": "reports-products" }
+      {
+        "title": "Financial & Accounting",
+        "children": [
+          { "title": "Ageing Balances", "moduleId": "reports-ageing-balances" },
+          { "title": "Payable / Receivable", "moduleId": "reports-payable-receivable" },
+          { "title": "Cash Flow", "moduleId": "reports-cash-flow" },
+          { "title": "Financial Reports", "moduleId": "reports-financial" }
+        ]
+      },
+      {
+        "title": "Sales & Payments",
+        "children": [
+          { "title": "Sales Reports", "moduleId": "reports-sales" },
+          { "title": "Sales Representative", "moduleId": "reports-sales-representative" },
+          { "title": "Sell Payment Report", "moduleId": "reports-sell-payment" },
+          { "title": "Product Sales Report", "moduleId": "reports-product-sales" }
+        ]
+      },
+      {
+        "title": "Purchases",
+        "children": [
+          { "title": "Purchase Reports", "moduleId": "reports-purchases" },
+          { "title": "Product Purchase Report", "moduleId": "reports-product-purchase" }
+        ]
+      },
+      {
+        "title": "Customers & Suppliers",
+        "children": [
+          { "title": "Customer Reports", "moduleId": "reports-customers" },
+          { "title": "Supplier Reports", "moduleId": "reports-suppliers" }
+        ]
+      },
+      {
+        "title": "Inventory & Stock",
+        "children": [
+          { "title": "Stock Report", "moduleId": "reports-stock-detail" },
+          { "title": "Stock Reports", "moduleId": "reports-stock" }
+        ]
+      },
+      {
+        "title": "Products",
+        "children": [
+          { "title": "Product Reports", "moduleId": "reports-products" }
+        ]
+      }
     ]
   },
   {
     "title": "Settings",
     "children": [
       { "title": "Prefix Setup", "moduleId": "settings-prefixes" },
+      { "title": "Sales Persons", "moduleId": "settings-sales-persons" },
       { "title": "Users", "moduleId": "admin-users" }
     ]
   }

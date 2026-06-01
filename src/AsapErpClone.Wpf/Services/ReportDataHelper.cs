@@ -28,10 +28,12 @@ internal static class ReportDataHelper
     public static DateTime? ReadDate(DataRow row, string column)
     {
         var text = ReadText(row, column);
-        return DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var date)
-            ? date
-            : null;
+        return TransactionDateTimeHelper.TryParse(text, out var date) ? date : null;
     }
+
+    public static DateTime? ReadDateTime(DataRow row, string column) => ReadDate(row, column);
+
+    public static string FormatDateTime(DateTime date) => TransactionDateTimeHelper.FormatDisplay(date);
 
     public static bool IsPosted(DataRow row) =>
         ReadText(row, "postingStatus", "Draft").Equals("Posted", StringComparison.OrdinalIgnoreCase);
@@ -51,14 +53,7 @@ internal static class ReportDataHelper
 
         return Renumber(rows
             .Where(row =>
-                row.Col1.Contains(search, StringComparison.OrdinalIgnoreCase) ||
-                row.Col2.Contains(search, StringComparison.OrdinalIgnoreCase) ||
-                row.Col3.Contains(search, StringComparison.OrdinalIgnoreCase) ||
-                row.Col4.Contains(search, StringComparison.OrdinalIgnoreCase) ||
-                row.Col5.Contains(search, StringComparison.OrdinalIgnoreCase) ||
-                row.Col6.Contains(search, StringComparison.OrdinalIgnoreCase) ||
-                row.Col7.Contains(search, StringComparison.OrdinalIgnoreCase) ||
-                row.Col8.Contains(search, StringComparison.OrdinalIgnoreCase))
+                RowMatchesSearch(row, search))
             .ToList());
     }
 
@@ -71,10 +66,25 @@ internal static class ReportDataHelper
 
     public static string BuildDateFilterSummary(DateRangeFilter filter, params (string Label, string Value)[] extras)
     {
-        var from = filter.FromDate?.ToString("dd-MMM-yyyy", CultureInfo.InvariantCulture) ?? "Any";
-        var to = filter.ToDate?.ToString("dd-MMM-yyyy", CultureInfo.InvariantCulture) ?? "Any";
-        var parts = new List<string> { $"From: {from}", $"To: {to}" };
+        var resolved = ReportFilterHelper.WithResolvedDates(filter);
+        var preset = string.IsNullOrWhiteSpace(filter.DatePreset) ? "Custom" : filter.DatePreset;
+        var from = resolved.FromDate?.ToString("dd-MMM-yyyy", CultureInfo.InvariantCulture) ?? "Any";
+        var to = resolved.ToDate?.ToString("dd-MMM-yyyy", CultureInfo.InvariantCulture) ?? "Any";
+        var parts = new List<string> { $"Period: {preset}", $"From: {from}", $"To: {to}" };
         parts.AddRange(extras.Select(extra => $"{extra.Label}: {extra.Value}"));
         return string.Join(" | ", parts);
+    }
+
+    private static bool RowMatchesSearch(ReportTableRow row, string search)
+    {
+        for (var index = 1; index <= 16; index++)
+        {
+            if (row.GetValue($"Col{index}").Contains(search, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Data;
 using System.Globalization;
 using System.Windows;
+using System.Windows.Controls;
 using AsapErpClone.Wpf.Models;
 using AsapErpClone.Wpf.Services;
 
@@ -13,6 +14,8 @@ public partial class SalesOrderWizardWindow : Window
     private readonly DocumentLineStore _lineStore;
     private readonly DocumentCalculationService _calculationService;
     private readonly JsonRecordStore _recordStore;
+    private readonly LocationLookupService _locationLookup;
+    private readonly SalesPersonLookupService _salesPersonLookup;
     private readonly Dictionary<string, ProductCatalogItem> _productLookup = new(StringComparer.OrdinalIgnoreCase);
     private ObservableCollection<DocumentLine> _lines = new();
     private List<string> _productOptions = [];
@@ -29,10 +32,14 @@ public partial class SalesOrderWizardWindow : Window
         _lineStore = lineStore;
         _calculationService = calculationService;
         _recordStore = new JsonRecordStore("AsapErpClone");
+        _locationLookup = new LocationLookupService(_recordStore);
+        _salesPersonLookup = new SalesPersonLookupService(_recordStore);
 
         HeaderTitleText.Text = isEditMode ? "Edit Sale Order" : "Create Sale Order";
         LoadCustomerOptions();
         LoadProductOptions();
+        LoadLocationOptions();
+        LoadSalesPersonOptions();
         if (_isEditMode)
         {
             ApplyDefaults();
@@ -80,8 +87,8 @@ public partial class SalesOrderWizardWindow : Window
 
         OrderDatePicker.SelectedDate = DateTime.Today;
         ExpectedDeliveryPicker.SelectedDate = DateTime.Today.AddDays(7);
-        LocationComboBox.Text = "Main Warehouse";
-        SalesPersonComboBox.Text = "Default Sales Person";
+        LocationComboBox.Text = _locationLookup.ResolveDefaultLocation();
+        _salesPersonLookup.BindSalesPersonComboBox(SalesPersonComboBox);
         ShippingChargesTextBox.Text = "0";
     }
 
@@ -92,11 +99,24 @@ public partial class SalesOrderWizardWindow : Window
         OrderDatePicker.SelectedDate = ParseDate(GetValue(values, "orderDate")) ?? DateTime.Today;
         ExpectedDeliveryPicker.SelectedDate = ParseDate(GetValue(values, "deliveryDate"));
         CustomerPoTextBox.Text = GetValue(values, "customerPo");
-        LocationComboBox.Text = GetValue(values, "location", "Main Warehouse");
-        SalesPersonComboBox.Text = GetValue(values, "salesPerson");
+        LocationComboBox.Text = _locationLookup.ResolveDefaultLocation(GetValue(values, "location"));
+        _salesPersonLookup.BindSalesPersonComboBox(
+            SalesPersonComboBox,
+            GetValue(values, "salesPerson"));
         ShippingChargesTextBox.Text = GetValue(values, "shippingCharges", "0");
         NotesTextBox.Text = GetValue(values, "notes");
         _orderStatus = GetValue(values, "orderStatus", "Draft");
+    }
+
+    private void LoadLocationOptions() =>
+        _locationLookup.BindLocationComboBox(LocationComboBox, LocationComboBox.Text);
+
+    private void LoadSalesPersonOptions() =>
+        _salesPersonLookup.BindSalesPersonComboBox(SalesPersonComboBox);
+
+    private static string GetSalesPersonValue(ComboBox combo)
+    {
+        return combo.SelectedItem?.ToString()?.Trim() ?? combo.Text.Trim();
     }
 
     private void LoadCustomerOptions()
@@ -417,7 +437,7 @@ public partial class SalesOrderWizardWindow : Window
         var orderNo = OrderNoTextBox.Text.Trim();
         var customer = CustomerComboBox.Text.Trim();
         var location = LocationComboBox.Text.Trim();
-        var salesPerson = SalesPersonComboBox.Text.Trim();
+        var salesPerson = GetSalesPersonValue(SalesPersonComboBox);
         if (string.IsNullOrWhiteSpace(orderNo))
         {
             MessageBox.Show(this, "Order No is required.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);

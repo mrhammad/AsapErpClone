@@ -1,0 +1,56 @@
+<Window x:Class="AsapErpClone.Wpf.Views.PosHeldSalesWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Held Sales"
+        Width="720"
+        Height="420"
+        MinWidth="640"
+        MinHeight="360"
+        WindowStartupLocation="CenterOwner">
+    <Border Margin="16" Padding="16" Background="White" BorderBrush="#D6DCE2" BorderThickness="1" CornerRadius="8">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <TextBlock Text="Held Sales"
+                       FontSize="20"
+                       FontWeight="Bold"
+                       Margin="0,0,0,12" />
+
+            <DataGrid x:Name="HeldSalesGrid"
+                      Grid.Row="1"
+                      AutoGenerateColumns="False"
+                      CanUserAddRows="False"
+                      IsReadOnly="True"
+                      SelectionMode="Single"
+                      HeadersVisibility="Column">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="Hold #" Binding="{Binding HoldId}" Width="100" />
+                    <DataGridTextColumn Header="Held At" Binding="{Binding HeldAtDisplay}" Width="140" />
+                    <DataGridTextColumn Header="Customer" Binding="{Binding Customer}" Width="*" />
+                    <DataGridTextColumn Header="Items" Binding="{Binding ItemCount}" Width="70" />
+                    <DataGridTextColumn Header="Total" Binding="{Binding TotalDisplay}" Width="90" />
+                </DataGrid.Columns>
+            </DataGrid>
+
+            <StackPanel Grid.Row="2"
+                        Orientation="Horizontal"
+                        HorizontalAlignment="Right"
+                        Margin="0,12,0,0">
+                <Button Content="Delete"
+                        Width="90"
+                        Margin="0,0,8,0"
+                        Click="DeleteButton_OnClick" />
+                <Button Content="Cancel" Width="90" Margin="0,0,8,0" IsCancel="True" Click="CancelButton_OnClick" />
+                <Button Content="Restore"
+                        Width="100"
+                        Style="{StaticResource PrimaryActionButtonStyle}"
+                        IsDefault="True"
+                        Click="RestoreButton_OnClick" />
+            </StackPanel>
+        </Grid>
+    </Border>
+</Window>

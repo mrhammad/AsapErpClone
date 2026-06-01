@@ -5,6 +5,14 @@
              Background="Transparent">
     <Grid>
         <views:SalesReportsView x:Name="SalesReportView" Visibility="Collapsed" />
+        <views:TabularReportView x:Name="AgeingBalanceReportView" Visibility="Collapsed" />
+        <views:TabularReportView x:Name="StockDetailReportView" Visibility="Collapsed" />
+        <views:TabularReportView x:Name="SalesRepresentativeReportView" Visibility="Collapsed" />
+        <views:TabularReportView x:Name="SellPaymentReportView" Visibility="Collapsed" />
+        <views:TabularReportView x:Name="PayableReceivableReportView" Visibility="Collapsed" />
+        <views:TabularReportView x:Name="CashFlowReportView" Visibility="Collapsed" />
+        <views:TabularReportView x:Name="ProductSalesReportView" Visibility="Collapsed" />
+        <views:TabularReportView x:Name="ProductPurchaseReportView" Visibility="Collapsed" />
         <views:TabularReportView x:Name="PurchaseReportView" Visibility="Collapsed" />
         <views:TabularReportView x:Name="CustomerReportView" Visibility="Collapsed" />
         <views:TabularReportView x:Name="SupplierReportView" Visibility="Collapsed" />

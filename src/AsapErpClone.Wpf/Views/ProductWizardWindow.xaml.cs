@@ -1,6 +1,10 @@
+using System.Collections.ObjectModel;
 using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using AsapErpClone.Wpf.Models;
+using AsapErpClone.Wpf.Services;
 using Microsoft.Win32;
 
 namespace AsapErpClone.Wpf.Views;
@@ -8,14 +12,30 @@ namespace AsapErpClone.Wpf.Views;
 public partial class ProductWizardWindow : Window
 {
     private readonly bool _isEditMode;
+    private readonly LocationLookupService _locationLookup;
+    private readonly ProductMasterLookupService _productMasterLookup;
+    private readonly ProductLocationInventoryService _productLocationInventory;
+    private readonly ObservableCollection<ProductLocationInventoryRow> _locationInventoryRows = [];
+    private readonly Dictionary<string, CheckBox> _locationCheckboxes = new(StringComparer.OrdinalIgnoreCase);
+    private string _imageDataBase64 = string.Empty;
+    private string _imageFileName = string.Empty;
 
     public ProductWizardWindow(bool isEditMode, IDictionary<string, string>? initialValues = null)
     {
         InitializeComponent();
         _isEditMode = isEditMode;
+        var recordStore = new JsonRecordStore("AsapErpClone");
+        _locationLookup = new LocationLookupService(recordStore);
+        _productMasterLookup = new ProductMasterLookupService(recordStore);
+        _productLocationInventory = new ProductLocationInventoryService(recordStore);
         HeaderTitleText.Text = isEditMode ? "Edit Product" : "Create New Product";
         SaveButton.Content = isEditMode ? "Update Product" : "Create Product";
 
+        LocationInventoryGrid.ItemsSource = _locationInventoryRows;
+        StockTypeCombo.SelectionChanged += (_, _) => UpdateInventorySectionVisibility();
+        BuildLocationCheckboxes();
+        LoadClassificationOptions();
+        UnitCombo.SelectionChanged += UnitCombo_OnSelectionChanged;
         ApplyDefaults();
         if (initialValues is not null)
         {
@@ -27,13 +47,20 @@ public partial class ProductWizardWindow : Window
 
     public Dictionary<string, string?> Values { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    private void LoadClassificationOptions()
+    {
+        _productMasterLookup.BindCategoryComboBox(CategoryCombo);
+        _productMasterLookup.BindUnitComboBox(UnitCombo);
+        _productMasterLookup.BindBrandComboBox(BrandCombo);
+    }
+
     private void ApplyDefaults()
     {
         SelectComboByText(ProductTypeCombo, "Single");
         SelectComboByText(StockTypeCombo, "Stock Item");
-        SelectComboByText(CategoryCombo, "General");
-        SelectComboByText(UnitCombo, "PCS");
-        SelectComboByText(BrandCombo, "In-House");
+        SelectComboByText(CategoryCombo, _productMasterLookup.ResolveDefaultCategory());
+        SelectComboByText(UnitCombo, _productMasterLookup.ResolveDefaultUnit());
+        SelectComboByText(BrandCombo, _productMasterLookup.ResolveDefaultBrand());
         SelectComboByText(TaxStructureCombo, "None");
         SelectComboByText(TaxTypeCombo, "Exclusive");
         ActiveRadio.IsChecked = true;
@@ -43,11 +70,12 @@ public partial class ProductWizardWindow : Window
         MaxDiscountTextBox.Text = "0";
         PurchaseDiscountTextBox.Text = "0";
         ManualTaxRateTextBox.Text = "0";
-        LocationTextBox.Text = "Main Warehouse";
-        StockTextBox.Text = "0";
-        LowStockAlertTextBox.Text = "0";
+        FbrRateTextBox.Text = "0";
         ExpiryWarningDaysTextBox.Text = "0";
         WeightTextBox.Text = "0";
+        SelectComboByText(SalesTypeCombo, "Goods at standard rate");
+        SyncFbrUomFromUnitIfEmpty();
+        SelectDefaultLocations();
     }
 
     private void LoadValues(IDictionary<string, string> values)
@@ -58,9 +86,15 @@ public partial class ProductWizardWindow : Window
         SkuTextBox.Text = GetValue(values, "sku");
         BarcodeTextBox.Text = GetValue(values, "barcode");
         HsCodeTextBox.Text = GetValue(values, "hscCode");
-        SelectComboByText(CategoryCombo, GetValue(values, "category", "General"));
-        SelectComboByText(UnitCombo, GetValue(values, "unit", "PCS"));
-        SelectComboByText(BrandCombo, GetValue(values, "brand", "In-House"));
+        FbrDescriptionTextBox.Text = GetValue(values, "fbrDescription");
+        FbrUomTextBox.Text = GetValue(values, "fbrUom", GetValue(values, "unit"));
+        SelectComboByText(SalesTypeCombo, GetValue(values, "salesType", "Goods at standard rate"));
+        FbrRateTextBox.Text = GetValue(values, "fbrRate", "0");
+        SrpScheduleNoTextBox.Text = GetValue(values, "srpScheduleNo");
+        SroSerialItemNoTextBox.Text = GetValue(values, "sroSerialItemNo");
+        SelectComboByText(CategoryCombo, GetValue(values, "category", _productMasterLookup.ResolveDefaultCategory()));
+        SelectComboByText(UnitCombo, GetValue(values, "unit", _productMasterLookup.ResolveDefaultUnit()));
+        SelectComboByText(BrandCombo, GetValue(values, "brand", _productMasterLookup.ResolveDefaultBrand()));
 
         CostPriceTextBox.Text = GetValue(values, "costPrice", "0");
         SalePriceTextBox.Text = GetValue(values, "salePrice", "0");
@@ -73,11 +107,8 @@ public partial class ProductWizardWindow : Window
         ManualTaxRateTextBox.Text = GetValue(values, "manualTaxRate", "0");
         SelectComboByText(TaxTypeCombo, GetValue(values, "taxType", "Exclusive"));
 
-        LocationTextBox.Text = GetValue(values, "location", "Main Warehouse");
-        StockTextBox.Text = GetValue(values, "stock", "0");
-        LowStockAlertTextBox.Text = GetValue(values, "lowStockAlert", "0");
-        BinLocationTextBox.Text = GetValue(values, "binLocation");
-        ImagePathTextBox.Text = GetValue(values, "imagePath");
+        LoadLocationInventory(values);
+        LoadProductImage(values);
 
         WarrantyPeriodTextBox.Text = GetValue(values, "warrantyPeriod");
         ExpiryWarningDaysTextBox.Text = GetValue(values, "expiryWarningDays", "0");
@@ -102,27 +133,35 @@ public partial class ProductWizardWindow : Window
             return;
         }
 
-        foreach (var item in combo.Items.OfType<ComboBoxItem>())
+        foreach (var item in combo.Items)
         {
-            if (string.Equals(item.Content?.ToString(), value, StringComparison.OrdinalIgnoreCase))
+            var text = item switch
+            {
+                ComboBoxItem comboItem => comboItem.Content?.ToString(),
+                _ => item?.ToString()
+            };
+
+            if (string.Equals(text, value, StringComparison.OrdinalIgnoreCase))
             {
                 combo.SelectedItem = item;
-                combo.Text = value;
                 return;
             }
         }
 
-        combo.Text = value;
+        if (combo.IsEditable)
+        {
+            combo.Text = value;
+        }
     }
 
     private static string GetComboValue(ComboBox combo)
     {
-        if (combo.SelectedItem is ComboBoxItem selected)
+        return combo.SelectedItem switch
         {
-            return selected.Content?.ToString()?.Trim() ?? string.Empty;
-        }
-
-        return combo.Text.Trim();
+            ComboBoxItem selected => selected.Content?.ToString()?.Trim() ?? string.Empty,
+            null => combo.Text.Trim(),
+            var selected => selected.ToString()?.Trim() ?? string.Empty
+        };
     }
 
     private static decimal ParseDecimal(string? input)
@@ -156,17 +195,69 @@ public partial class ProductWizardWindow : Window
         MarginPercentTextBox.Text = marginPercent.ToString("0.##", CultureInfo.InvariantCulture);
     }
 
+    private void LoadProductImage(IDictionary<string, string> values)
+    {
+        _imageDataBase64 = GetValue(values, "imageData");
+        _imageFileName = ProductImageHelper.ResolveDisplayFileName(GetValue(values, "imagePath"));
+
+        if (string.IsNullOrWhiteSpace(_imageDataBase64))
+        {
+            var legacyPath = GetValue(values, "imagePath");
+            var migrated = ProductImageHelper.TryLoadLegacyFilePathAsBase64(legacyPath);
+            if (!string.IsNullOrWhiteSpace(migrated))
+            {
+                _imageDataBase64 = migrated;
+            }
+        }
+
+        UpdateProductImagePreview();
+    }
+
+    private void UpdateProductImagePreview()
+    {
+        var preview = ProductImageHelper.TryCreatePreviewImage(_imageDataBase64);
+        ProductImagePreview.Source = preview;
+        ProductImagePreview.Visibility = preview is null ? Visibility.Collapsed : Visibility.Visible;
+        ProductImagePlaceholderText.Visibility = preview is null ? Visibility.Visible : Visibility.Collapsed;
+
+        if (string.IsNullOrWhiteSpace(_imageFileName) && !string.IsNullOrWhiteSpace(_imageDataBase64))
+        {
+            _imageFileName = "Saved image";
+        }
+
+        ProductImageFileNameText.Text = string.IsNullOrWhiteSpace(_imageFileName)
+            ? string.Empty
+            : _imageFileName;
+    }
+
     private void ChooseImageButton_OnClick(object sender, RoutedEventArgs e)
     {
         var dialog = new OpenFileDialog
         {
-            Filter = "Image Files|*.png;*.jpg;*.jpeg;*.gif;*.webp|All Files|*.*"
+            Filter = "Image Files|*.png;*.jpg;*.jpeg;*.gif;*.webp;*.jfif;*.bmp|All Files|*.*"
         };
 
-        if (dialog.ShowDialog(this) == true)
+        if (dialog.ShowDialog(this) != true)
         {
-            ImagePathTextBox.Text = dialog.FileName;
+            return;
         }
+
+        if (!ProductImageHelper.TryEncodeFile(dialog.FileName, out var base64, out var errorMessage))
+        {
+            MessageBox.Show(this, errorMessage, "Product Image", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        _imageDataBase64 = base64;
+        _imageFileName = Path.GetFileName(dialog.FileName);
+        UpdateProductImagePreview();
+    }
+
+    private void ClearImageButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        _imageDataBase64 = string.Empty;
+        _imageFileName = string.Empty;
+        UpdateProductImagePreview();
     }
 
     private void SaveButton_OnClick(object sender, RoutedEventArgs e)
@@ -190,19 +281,25 @@ public partial class ProductWizardWindow : Window
 
         if (string.IsNullOrWhiteSpace(category))
         {
-            MessageBox.Show(this, "Category is required.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, "Category is required. Add at least one active category in Products > Categories.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
         if (string.IsNullOrWhiteSpace(unit))
         {
-            MessageBox.Show(this, "Unit of Measure is required.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(this, "Unit of Measure is required. Add at least one active unit in Products > Units.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        if (IsStockItemSelected() && _locationInventoryRows.Count == 0)
+        {
+            MessageBox.Show(this, "Select at least one location for this stock item.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
         var costPrice = ParseDecimal(CostPriceTextBox.Text);
         var salePrice = ParseDecimal(SalePriceTextBox.Text);
-        var stock = ParseDecimal(StockTextBox.Text);
+        var locationEntries = _locationInventoryRows.Select(row => row.ToEntry()).ToList();
 
         Values["productType"] = GetComboValue(ProductTypeCombo);
         Values["stockType"] = GetComboValue(StockTypeCombo);
@@ -210,6 +307,14 @@ public partial class ProductWizardWindow : Window
         Values["sku"] = sku;
         Values["barcode"] = BarcodeTextBox.Text.Trim();
         Values["hscCode"] = HsCodeTextBox.Text.Trim();
+        Values["fbrDescription"] = FbrDescriptionTextBox.Text.Trim();
+        Values["fbrUom"] = string.IsNullOrWhiteSpace(FbrUomTextBox.Text)
+            ? unit
+            : FbrUomTextBox.Text.Trim();
+        Values["salesType"] = GetComboValue(SalesTypeCombo);
+        Values["fbrRate"] = ParseDecimal(FbrRateTextBox.Text).ToString("0.##", CultureInfo.InvariantCulture);
+        Values["srpScheduleNo"] = SrpScheduleNoTextBox.Text.Trim();
+        Values["sroSerialItemNo"] = SroSerialItemNoTextBox.Text.Trim();
         Values["category"] = category;
         Values["unit"] = unit;
         Values["brand"] = GetComboValue(BrandCombo);
@@ -222,15 +327,13 @@ public partial class ProductWizardWindow : Window
         Values["taxStructure"] = GetComboValue(TaxStructureCombo);
         Values["manualTaxRate"] = ParseDecimal(ManualTaxRateTextBox.Text).ToString("0.##", CultureInfo.InvariantCulture);
         Values["taxType"] = GetComboValue(TaxTypeCombo);
-        Values["location"] = LocationTextBox.Text.Trim();
-        Values["stock"] = stock.ToString("0.##", CultureInfo.InvariantCulture);
-        Values["lowStockAlert"] = ParseInt(LowStockAlertTextBox.Text).ToString(CultureInfo.InvariantCulture);
-        Values["binLocation"] = BinLocationTextBox.Text.Trim();
+        _productLocationInventory.ApplyAggregatesToValues(Values, locationEntries);
         Values["warrantyPeriod"] = WarrantyPeriodTextBox.Text.Trim();
         Values["expiryWarningDays"] = ParseInt(ExpiryWarningDaysTextBox.Text).ToString(CultureInfo.InvariantCulture);
         Values["weight"] = ParseDecimal(WeightTextBox.Text).ToString("0.###", CultureInfo.InvariantCulture);
         Values["packSize"] = PackSizeTextBox.Text.Trim();
-        Values["imagePath"] = ImagePathTextBox.Text.Trim();
+        Values["imagePath"] = _imageFileName;
+        Values["imageData"] = _imageDataBase64;
         Values["status"] = ActiveRadio.IsChecked == true ? "Active" : "Inactive";
         Values["description"] = DescriptionTextBox.Text.Trim();
         Values["internalNotes"] = InternalNotesTextBox.Text.Trim();
@@ -248,5 +351,161 @@ public partial class ProductWizardWindow : Window
     {
         DialogResult = false;
         Close();
+    }
+
+    private void UnitCombo_OnSelectionChanged(object sender, SelectionChangedEventArgs e) =>
+        SyncFbrUomFromUnitIfEmpty();
+
+    private void SyncFbrUomFromUnitIfEmpty()
+    {
+        if (!string.IsNullOrWhiteSpace(FbrUomTextBox.Text))
+        {
+            return;
+        }
+
+        var unit = GetComboValue(UnitCombo);
+        if (!string.IsNullOrWhiteSpace(unit))
+        {
+            FbrUomTextBox.Text = unit;
+        }
+    }
+
+    private void BuildLocationCheckboxes()
+    {
+        LocationCheckboxPanel.Children.Clear();
+        _locationCheckboxes.Clear();
+
+        foreach (var location in _locationLookup.LoadActiveLocationNames())
+        {
+            var checkbox = new CheckBox
+            {
+                Content = location,
+                Margin = new Thickness(0, 0, 0, 6)
+            };
+            checkbox.Checked += LocationCheckbox_OnChanged;
+            checkbox.Unchecked += LocationCheckbox_OnChanged;
+            _locationCheckboxes[location] = checkbox;
+            LocationCheckboxPanel.Children.Add(checkbox);
+        }
+
+        UpdateLocationSelectButtonText();
+    }
+
+    private void LoadLocationInventory(IDictionary<string, string> values)
+    {
+        var sku = GetValue(values, "sku");
+        var entries = _productLocationInventory.LoadEntries(values, sku, _isEditMode);
+        _locationInventoryRows.Clear();
+
+        foreach (var entry in entries)
+        {
+            _locationInventoryRows.Add(new ProductLocationInventoryRow(entry.Location)
+            {
+                Stock = entry.Stock,
+                LowStockAlert = entry.LowStockAlert,
+                BinLocation = entry.BinLocation
+            });
+        }
+
+        foreach (var pair in _locationCheckboxes)
+        {
+            pair.Value.IsChecked = _locationInventoryRows.Any(row =>
+                row.Location.Equals(pair.Key, StringComparison.OrdinalIgnoreCase));
+        }
+
+        UpdateLocationSelectButtonText();
+        UpdateInventorySectionVisibility();
+    }
+
+    private void SelectDefaultLocations()
+    {
+        var defaultLocation = _locationLookup.ResolveDefaultLocation();
+        if (string.IsNullOrWhiteSpace(defaultLocation))
+        {
+            UpdateLocationSelectButtonText();
+            UpdateInventorySectionVisibility();
+            return;
+        }
+
+        if (_locationCheckboxes.TryGetValue(defaultLocation, out var checkbox))
+        {
+            checkbox.IsChecked = true;
+            AddLocationRow(defaultLocation);
+        }
+
+        UpdateLocationSelectButtonText();
+        UpdateInventorySectionVisibility();
+    }
+
+    private void LocationSelectButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        LocationSelectPopup.IsOpen = !LocationSelectPopup.IsOpen;
+    }
+
+    private void LocationSelectDoneButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        LocationSelectPopup.IsOpen = false;
+    }
+
+    private void LocationCheckbox_OnChanged(object sender, RoutedEventArgs e)
+    {
+        if (sender is not CheckBox checkbox || checkbox.Content is not string location)
+        {
+            return;
+        }
+
+        if (checkbox.IsChecked == true)
+        {
+            AddLocationRow(location);
+        }
+        else
+        {
+            RemoveLocationRow(location);
+        }
+
+        UpdateLocationSelectButtonText();
+    }
+
+    private void AddLocationRow(string location)
+    {
+        if (_locationInventoryRows.Any(row => row.Location.Equals(location, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        _locationInventoryRows.Add(new ProductLocationInventoryRow(location));
+    }
+
+    private void RemoveLocationRow(string location)
+    {
+        var row = _locationInventoryRows.FirstOrDefault(item =>
+            item.Location.Equals(location, StringComparison.OrdinalIgnoreCase));
+        if (row is not null)
+        {
+            _locationInventoryRows.Remove(row);
+        }
+    }
+
+    private void UpdateLocationSelectButtonText()
+    {
+        if (_locationInventoryRows.Count == 0)
+        {
+            LocationSelectButton.Content = "Select locations...";
+            return;
+        }
+
+        LocationSelectButton.Content = string.Join(", ", _locationInventoryRows.Select(row => row.Location));
+    }
+
+    private bool IsStockItemSelected()
+    {
+        var stockType = GetComboValue(StockTypeCombo);
+        return !stockType.Equals("Non Stock", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void UpdateInventorySectionVisibility()
+    {
+        var isStockItem = IsStockItemSelected();
+        InventorySectionBorder.Visibility = isStockItem ? Visibility.Visible : Visibility.Collapsed;
     }
 }

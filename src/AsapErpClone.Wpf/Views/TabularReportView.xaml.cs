@@ -19,11 +19,16 @@ public partial class TabularReportView : UserControl
     private DateRangeFilter _filter = new();
     private int _currentPage = 1;
     private int _pageSize = 25;
+    private ComboBox? _datePresetCombo;
     private ComboBox? _optionOneCombo;
     private ComboBox? _optionTwoCombo;
+    private ComboBox? _optionThreeCombo;
+    private ComboBox? _optionFourCombo;
+    private ComboBox? _optionFiveCombo;
     private DatePicker? _fromDatePicker;
     private DatePicker? _toDatePicker;
     private DatePicker? _asOfDatePicker;
+    private ReportTableRow? _footerTotalsRow;
 
     public TabularReportView()
     {
@@ -99,8 +104,12 @@ public partial class TabularReportView : UserControl
     private void BuildFilterFields()
     {
         FilterFieldsPanel.Children.Clear();
+        _datePresetCombo = null;
         _optionOneCombo = null;
         _optionTwoCombo = null;
+        _optionThreeCombo = null;
+        _optionFourCombo = null;
+        _optionFiveCombo = null;
         _fromDatePicker = null;
         _toDatePicker = null;
         _asOfDatePicker = null;
@@ -108,6 +117,12 @@ public partial class TabularReportView : UserControl
         if (_configuration is null)
         {
             return;
+        }
+
+        if (_configuration.ShowDatePreset)
+        {
+            AddFilterCombo("Date Range", ReportFilterHelper.DatePresets.ToList(), out _datePresetCombo);
+            _datePresetCombo!.SelectedIndex = 0;
         }
 
         if (_configuration.ShowOptionOne)
@@ -118,6 +133,21 @@ public partial class TabularReportView : UserControl
         if (_configuration.ShowOptionTwo)
         {
             AddFilterCombo(_configuration.OptionTwoLabel, _configuration.OptionTwoItems, out _optionTwoCombo);
+        }
+
+        if (_configuration.ShowOptionThree)
+        {
+            AddFilterCombo(_configuration.OptionThreeLabel, _configuration.OptionThreeItems, out _optionThreeCombo);
+        }
+
+        if (_configuration.ShowOptionFour)
+        {
+            AddFilterCombo(_configuration.OptionFourLabel, _configuration.OptionFourItems, out _optionFourCombo);
+        }
+
+        if (_configuration.ShowOptionFive)
+        {
+            AddFilterCombo(_configuration.OptionFiveLabel, _configuration.OptionFiveItems, out _optionFiveCombo);
         }
 
         if (_configuration.ShowDateRange)
@@ -220,6 +250,26 @@ public partial class TabularReportView : UserControl
             _optionTwoCombo.SelectedIndex = 0;
         }
 
+        if (_optionThreeCombo is not null)
+        {
+            _optionThreeCombo.SelectedIndex = 0;
+        }
+
+        if (_optionFourCombo is not null)
+        {
+            _optionFourCombo.SelectedIndex = 0;
+        }
+
+        if (_optionFiveCombo is not null)
+        {
+            _optionFiveCombo.SelectedIndex = 0;
+        }
+
+        if (_datePresetCombo is not null)
+        {
+            _datePresetCombo.SelectedIndex = 0;
+        }
+
         _fromDatePicker?.SetValue(DatePicker.SelectedDateProperty, null);
         _toDatePicker?.SetValue(DatePicker.SelectedDateProperty, null);
         _asOfDatePicker!.SelectedDate = DateTime.Today;
@@ -287,7 +337,7 @@ public partial class TabularReportView : UserControl
         }
 
         var menu = new ContextMenu();
-        var csvItem = new MenuItem { Header = "Export as CSV" };
+        var csvItem = new MenuItem { Header = "Export as CSV / Excel" };
         csvItem.Click += (_, _) => ExportTable(table, isPdf: false);
         var pdfItem = new MenuItem { Header = "Export as PDF" };
         pdfItem.Click += (_, _) => ExportTable(table, isPdf: true);
@@ -376,8 +426,39 @@ public partial class TabularReportView : UserControl
         ConfigureGridColumnsInstance(table.Columns);
         _allRows.Clear();
         _allRows.AddRange(table.Rows);
+        _footerTotalsRow = table.FooterTotalsRow;
         ReportSummaryText.Text = table.FooterSummary;
+        if (table.SummaryCards.Count > 0)
+        {
+            SummaryCardsPanel.Visibility = Visibility.Visible;
+            SummaryCardsPanel.ItemsSource = table.SummaryCards;
+        }
+        else
+        {
+            SummaryCardsPanel.Visibility = Visibility.Collapsed;
+            SummaryCardsPanel.ItemsSource = null;
+        }
+
         BindCurrentPage();
+    }
+
+    private void ReportGrid_OnLoadingRow(object? sender, DataGridRowEventArgs e)
+    {
+        if (e.Row.Item is not ReportTableRow row)
+        {
+            return;
+        }
+
+        if (row.IsGroupHeader)
+        {
+            e.Row.Background = new SolidColorBrush(Color.FromRgb(241, 245, 249));
+            e.Row.FontWeight = FontWeights.Bold;
+        }
+        else if (row.IsFooterTotalRow)
+        {
+            e.Row.Background = new SolidColorBrush(Color.FromRgb(254, 243, 199));
+            e.Row.FontWeight = FontWeights.Bold;
+        }
     }
 
     private ReportTableResult BuildFullTable()
@@ -390,15 +471,28 @@ public partial class TabularReportView : UserControl
         return _configuration.BuildReport(ReadFilter(), _viewMode);
     }
 
-    private DateRangeFilter ReadFilter() => new()
+    private DateRangeFilter ReadFilter()
     {
-        FromDate = _fromDatePicker?.SelectedDate,
-        ToDate = _toDatePicker?.SelectedDate,
-        GridSearch = GridSearchTextBox.Text,
-        OptionOne = _optionOneCombo?.SelectedItem?.ToString() ?? "All",
-        OptionTwo = _optionTwoCombo?.SelectedItem?.ToString() ?? "All",
-        OptionThree = _asOfDatePicker?.SelectedDate?.ToString("yyyy-MM-dd") ?? string.Empty
-    };
+        var filter = new DateRangeFilter
+        {
+            DatePreset = _datePresetCombo?.SelectedItem?.ToString() ?? "Custom",
+            FromDate = _fromDatePicker?.SelectedDate,
+            ToDate = _toDatePicker?.SelectedDate,
+            GridSearch = GridSearchTextBox.Text,
+            OptionOne = _optionOneCombo?.SelectedItem?.ToString() ?? "All",
+            OptionTwo = _optionTwoCombo?.SelectedItem?.ToString() ?? "All",
+            OptionThree = _optionThreeCombo?.SelectedItem?.ToString() ?? "All",
+            OptionFour = _optionFourCombo?.SelectedItem?.ToString() ?? "All",
+            OptionFive = _optionFiveCombo?.SelectedItem?.ToString() ?? "All"
+        };
+
+        if (_configuration?.ShowAsOfDate == true)
+        {
+            filter.OptionThree = _asOfDatePicker?.SelectedDate?.ToString("yyyy-MM-dd") ?? string.Empty;
+        }
+
+        return ReportFilterHelper.WithResolvedDates(filter);
+    }
 
     private void BindCurrentPage()
     {
@@ -413,10 +507,17 @@ public partial class TabularReportView : UserControl
             _currentPage = totalPages;
         }
 
-        ReportGrid.ItemsSource = rows
+        var pageRows = rows
             .Skip((_currentPage - 1) * _pageSize)
             .Take(_pageSize)
             .ToList();
+
+        if (_footerTotalsRow is not null && _currentPage == totalPages)
+        {
+            pageRows.Add(_footerTotalsRow);
+        }
+
+        ReportGrid.ItemsSource = pageRows;
 
         PageInfoText.Text = $"Page {_currentPage} of {totalPages}";
         PreviousPageButton.IsEnabled = _currentPage > 1;
@@ -520,7 +621,27 @@ public sealed class TabularReportConfiguration
 
     public bool ShowDateRange { get; init; }
 
+    public bool ShowDatePreset { get; init; } = true;
+
     public bool ShowAsOfDate { get; init; }
+
+    public bool ShowOptionThree { get; init; }
+
+    public string OptionThreeLabel { get; init; } = "Option";
+
+    public IReadOnlyList<string> OptionThreeItems { get; init; } = [];
+
+    public bool ShowOptionFour { get; init; }
+
+    public string OptionFourLabel { get; init; } = "Option";
+
+    public IReadOnlyList<string> OptionFourItems { get; init; } = [];
+
+    public bool ShowOptionFive { get; init; }
+
+    public string OptionFiveLabel { get; init; } = "Option";
+
+    public IReadOnlyList<string> OptionFiveItems { get; init; } = [];
 
     public Func<DateRangeFilter, string, ReportTableResult> BuildReport { get; init; } =
         (_, _) => new ReportTableResult();

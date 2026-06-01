@@ -156,7 +156,7 @@ public partial class RecordPaymentWindow : Window
         }
 
         PaymentAmount = amount;
-        PaymentDate = PaymentDatePicker.SelectedDate.Value;
+        PaymentDate = TransactionDateTimeHelper.FromDatePicker(PaymentDatePicker.SelectedDate);
         PaymentMethod = paymentMethod;
         PaymentAccount = ExtractChartAccountName(paymentAccount);
         ReferenceNo = ReferenceTextBox.Text.Trim();

@@ -1,7 +1,10 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Data;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Windows;
+using System.Windows.Controls;
 using AsapErpClone.Wpf.Models;
 using AsapErpClone.Wpf.Services;
 
@@ -12,12 +15,17 @@ public partial class SalesReturnWizardWindow : Window
     private readonly bool _isEditMode;
     private readonly DocumentLineStore _lineStore;
     private readonly JsonRecordStore _recordStore;
+    private readonly SalesReturnQuantityService _returnQuantityService;
+    private readonly PaymentAccountLookupService _paymentAccountLookup;
     private readonly ModuleSchema _salesSchema = BuildSalesSchema();
     private readonly List<InvoiceOption> _invoiceOptions = [];
     private readonly ObservableCollection<ReturnLineItem> _returnLines = [];
     private bool _isInitializing;
     private bool _isReturnNoReadOnly;
+    private bool _refundAmountIsManual;
+    private bool _isUpdatingRefundAmount;
     private decimal _previousReturnAmount;
+    private decimal _previousRefundAmount;
 
     public SalesReturnWizardWindow(
         bool isEditMode,
@@ -28,8 +36,12 @@ public partial class SalesReturnWizardWindow : Window
         _isEditMode = isEditMode;
         _lineStore = lineStore;
         _recordStore = new JsonRecordStore("AsapErpClone");
+        _returnQuantityService = new SalesReturnQuantityService(_recordStore, _lineStore);
+        _paymentAccountLookup = new PaymentAccountLookupService(_recordStore);
         HeaderTitleText.Text = isEditMode ? "Edit Sale Return" : "Create Sale Return";
 
+        RefundMethodComboBox.SelectedIndex = 0;
+        _paymentAccountLookup.BindPaymentAccountComboBox(RefundPaymentAccountComboBox);
         ReturnItemsGrid.ItemsSource = _returnLines;
         ReturnDatePicker.SelectedDate = DateTime.Today;
         ReturnNoTextBox.Text = initialValues is not null && initialValues.TryGetValue("returnNo", out var returnNoValue)
@@ -102,6 +114,14 @@ public partial class SalesReturnWizardWindow : Window
         _isReturnNoReadOnly = _isEditMode && !string.IsNullOrWhiteSpace(ReturnNoTextBox.Text);
         ReturnNoTextBox.IsReadOnly = _isReturnNoReadOnly;
         _previousReturnAmount = ReadDecimal(GetValue(values, "returnAmount"));
+        _previousRefundAmount = ReadDecimal(GetValue(values, "refundAmount", GetValue(values, "returnAmount")));
+        _refundAmountIsManual = false;
+
+        SelectComboByText(RefundMethodComboBox, GetValue(values, "refundMethod", "Cash Refund"));
+        _paymentAccountLookup.BindPaymentAccountComboBox(
+            RefundPaymentAccountComboBox,
+            GetValue(values, "paymentAccount"));
+        RefundReferenceTextBox.Text = GetValue(values, "refundReference");
 
         var invoiceNo = GetValue(values, "invoiceNo");
         var selectedInvoice = _invoiceOptions.FirstOrDefault(item =>
@@ -133,6 +153,7 @@ public partial class SalesReturnWizardWindow : Window
         }
 
         var selectedInvoice = InvoiceComboBox.SelectedItem as InvoiceOption;
+        _refundAmountIsManual = false;
         LoadInvoiceLines(selectedInvoice);
         UpdateSummary();
     }
@@ -168,6 +189,11 @@ public partial class SalesReturnWizardWindow : Window
             }
         }
 
+        var excludeReturnNo = _isEditMode ? ReturnNoTextBox.Text.Trim() : null;
+        var returnedByLine = _returnQuantityService.LoadReturnedQuantitiesByLineKey(
+            selectedInvoice.InvoiceNo,
+            excludeReturnNo);
+
         foreach (var line in sourceLines.OrderBy(item => item.LineNo))
         {
             if (line.Quantity <= 0)
@@ -175,20 +201,32 @@ public partial class SalesReturnWizardWindow : Window
                 continue;
             }
 
-            _returnLines.Add(new ReturnLineItem
+            var productName = string.IsNullOrWhiteSpace(line.ProductName) ? line.Sku : line.ProductName;
+            var lineKey = SalesReturnQuantityService.BuildLineKey(line.Sku, productName);
+            var alreadyReturned = returnedByLine.GetValueOrDefault(lineKey);
+            var remaining = Math.Max(0, line.Quantity - alreadyReturned);
+
+            var returnLine = new ReturnLineItem
             {
                 LineNo = _returnLines.Count + 1,
                 Sku = line.Sku,
-                ProductName = string.IsNullOrWhiteSpace(line.ProductName) ? line.Sku : line.ProductName,
+                ProductName = productName,
                 SoldQty = line.Quantity,
+                AlreadyReturnedQty = alreadyReturned,
+                RemainingQty = remaining,
                 ReturnQty = 0,
                 Rate = line.UnitPrice > 0 ? line.UnitPrice : line.UnitCost
-            });
+            };
+            returnLine.QuantityChanged += OnReturnLineQuantityChanged;
+            _returnLines.Add(returnLine);
         }
 
+        var fullyReturnedCount = _returnLines.Count(item => item.RemainingQty <= 0);
         InvoiceSummaryText.Text = _returnLines.Count == 0
             ? $"Invoice {selectedInvoice.InvoiceNo} has no item lines."
-            : $"Invoice {selectedInvoice.InvoiceNo} | Customer: {selectedInvoice.Customer} | Sold lines: {_returnLines.Count}";
+            : fullyReturnedCount == _returnLines.Count
+                ? $"Invoice {selectedInvoice.InvoiceNo} | Customer: {selectedInvoice.Customer} | All items are already fully returned."
+                : $"Invoice {selectedInvoice.InvoiceNo} | Customer: {selectedInvoice.Customer} | Lines: {_returnLines.Count} | Available to return: {_returnLines.Count - fullyReturnedCount}";
     }
 
     private void ApplyExistingReturnLines(string returnNo)
@@ -232,10 +270,23 @@ public partial class SalesReturnWizardWindow : Window
             .FirstOrDefault(row => ReadRowText(row, "invoiceNo").Equals(invoiceNo, StringComparison.OrdinalIgnoreCase));
     }
 
+    private void OnReturnLineQuantityChanged(object? sender, EventArgs e)
+    {
+        if (_isInitializing)
+        {
+            return;
+        }
+
+        _refundAmountIsManual = false;
+        NormalizeReturnLines();
+        UpdateSummary();
+    }
+
     private void ReturnItemsGrid_OnCellEditEnding(object sender, System.Windows.Controls.DataGridCellEditEndingEventArgs e)
     {
         Dispatcher.BeginInvoke(new Action(() =>
         {
+            _refundAmountIsManual = false;
             NormalizeReturnLines();
             DataGridRefreshHelper.ScheduleRefresh(ReturnItemsGrid, _returnLines, Dispatcher);
             UpdateSummary();
@@ -253,9 +304,9 @@ public partial class SalesReturnWizardWindow : Window
                 line.ReturnQty = 0;
             }
 
-            if (line.ReturnQty > line.SoldQty)
+            if (line.ReturnQty > line.RemainingQty)
             {
-                line.ReturnQty = line.SoldQty;
+                line.ReturnQty = line.RemainingQty;
             }
 
             if (line.Rate < 0)
@@ -269,22 +320,86 @@ public partial class SalesReturnWizardWindow : Window
     {
         var amount = _returnLines.Sum(line => line.ReturnQty * line.Rate);
         ReturnTotalText.Text = $"Return Total: {amount:0.00}";
+
+        if (!_refundAmountIsManual)
+        {
+            _isUpdatingRefundAmount = true;
+            RefundAmountTextBox.Text = amount.ToString("0.00", CultureInfo.InvariantCulture);
+            _isUpdatingRefundAmount = false;
+        }
     }
 
-    private void SaveButton_OnClick(object sender, RoutedEventArgs e)
+    private void RefundAmountTextBox_OnTextChanged(object sender, TextChangedEventArgs e)
     {
+        if (_isInitializing || _isUpdatingRefundAmount)
+        {
+            return;
+        }
+
+        _refundAmountIsManual = true;
+    }
+
+    private void ProcessRefundButton_OnClick(object sender, RoutedEventArgs e) =>
+        SaveReturn();
+
+    private void SaveButton_OnClick(object sender, RoutedEventArgs e) =>
+        SaveReturn();
+
+    private void SaveReturn()
+    {
+        if (!TryBuildReturnSaveContext(out var context))
+        {
+            return;
+        }
+
+        Values["returnNo"] = context.ReturnNo;
+        Values["returnDate"] = context.ReturnDate;
+        Values["customer"] = context.SelectedInvoice.Customer;
+        Values["invoiceNo"] = context.SelectedInvoice.InvoiceNo;
+        Values["returnAmount"] = context.ReturnAmount.ToString("0.00", CultureInfo.InvariantCulture);
+        Values["refundMethod"] = context.RefundMethod;
+        Values["refundAmount"] = context.RefundAmount.ToString("0.00", CultureInfo.InvariantCulture);
+        Values["paymentAccount"] = context.PaymentAccount;
+        Values["refundReference"] = context.RefundReference;
+        Values["refundProcessed"] = "true";
+        Values["reason"] = NotesTextBox.Text.Trim();
+
+        _lineStore.Save("sales-return-lines.json", context.ReturnNo, context.ReturnLines);
+        ProcessInvoiceRefund(
+            context.SelectedInvoice.InvoiceNo,
+            context.ReturnNo,
+            context.RefundAmount,
+            _previousRefundAmount,
+            context.RefundMethod,
+            context.PaymentAccount,
+            context.RefundReference);
+
+        _previousRefundAmount = context.RefundAmount;
+        _previousReturnAmount = context.ReturnAmount;
+
+        var message = _isEditMode
+            ? $"Sale return {context.ReturnNo} updated and refund of {context.RefundAmount:0.00} processed."
+            : $"Sale return {context.ReturnNo} saved and refund of {context.RefundAmount:0.00} processed.";
+        MessageBox.Show(this, message, "Sale Return", MessageBoxButton.OK, MessageBoxImage.Information);
+        DialogResult = true;
+        Close();
+    }
+
+    private bool TryBuildReturnSaveContext(out ReturnSaveContext? context)
+    {
+        context = null;
         var returnNo = ReturnNoTextBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(returnNo))
         {
             MessageBox.Show(this, "Return No is required.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
+            return false;
         }
 
         var selectedInvoice = InvoiceComboBox.SelectedItem as InvoiceOption;
         if (selectedInvoice is null)
         {
             MessageBox.Show(this, "Select an invoice before saving sale return.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
+            return false;
         }
 
         NormalizeReturnLines();
@@ -292,48 +407,104 @@ public partial class SalesReturnWizardWindow : Window
         if (selectedLines.Count == 0)
         {
             MessageBox.Show(this, "Enter return quantity for at least one line item.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
+            return false;
+        }
+
+        foreach (var line in selectedLines)
+        {
+            if (line.ReturnQty > line.RemainingQty)
+            {
+                MessageBox.Show(
+                    this,
+                    $"Return quantity for '{line.ProductName}' cannot exceed {line.RemainingQty:0.##}. " +
+                    $"Sold: {line.SoldQty:0.##}, already returned on other sale returns: {line.AlreadyReturnedQty:0.##}.",
+                    "Validation",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return false;
+            }
         }
 
         var returnAmount = selectedLines.Sum(line => line.ReturnQty * line.Rate);
         if (returnAmount <= 0)
         {
             MessageBox.Show(this, "Return amount must be greater than zero.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
+            return false;
         }
 
-        Values["returnNo"] = returnNo;
-        Values["returnDate"] = (ReturnDatePicker.SelectedDate ?? DateTime.Today).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        Values["customer"] = selectedInvoice.Customer;
-        Values["invoiceNo"] = selectedInvoice.InvoiceNo;
-        Values["returnAmount"] = returnAmount.ToString("0.00", CultureInfo.InvariantCulture);
-        Values["reason"] = NotesTextBox.Text.Trim();
+        var refundAmount = ReadDecimal(RefundAmountTextBox.Text, returnAmount);
+        if (refundAmount <= 0)
+        {
+            MessageBox.Show(this, "Refund amount must be greater than zero.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
 
-        var returnLines = selectedLines
-            .Select((line, index) => new DocumentLine
-            {
-                DocumentNo = returnNo,
-                LineNo = index + 1,
-                Sku = line.Sku,
-                ProductName = line.ProductName,
-                Quantity = line.ReturnQty,
-                UnitPrice = line.Rate,
-                UnitCost = line.Rate,
-                Warehouse = selectedInvoice.Warehouse
-            })
-            .ToList();
-        _lineStore.Save("sales-return-lines.json", returnNo, returnLines);
-        ProcessInvoiceRefund(selectedInvoice.InvoiceNo, returnNo, returnAmount, _previousReturnAmount);
+        if (refundAmount > returnAmount)
+        {
+            MessageBox.Show(this, $"Refund amount cannot exceed the return total ({returnAmount:0.00}).", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
 
-        var message = _isEditMode
-            ? $"Sale return {returnNo} updated and refund processed."
-            : $"Sale return {returnNo} saved and refund processed.";
-        MessageBox.Show(this, message, "Sale Return", MessageBoxButton.OK, MessageBoxImage.Information);
-        DialogResult = true;
-        Close();
+        var invoiceRow = FindInvoiceRow(selectedInvoice.InvoiceNo);
+        var invoicePaid = invoiceRow is null ? 0 : ReadDecimal(invoiceRow, "paymentAmount");
+        if (invoicePaid > 0 && refundAmount > invoicePaid)
+        {
+            MessageBox.Show(this, $"Refund amount cannot exceed the invoice paid amount ({invoicePaid:0.00}).", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+
+        var paymentAccount = GetComboValue(RefundPaymentAccountComboBox);
+        if (PaymentAccountLookupService.IsPlaceholderAccount(paymentAccount))
+        {
+            MessageBox.Show(this, "Select a payment account for the refund.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+
+        var refundMethod = GetComboValue(RefundMethodComboBox);
+        if (string.IsNullOrWhiteSpace(refundMethod))
+        {
+            MessageBox.Show(this, "Refund method is required.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return false;
+        }
+
+        context = new ReturnSaveContext
+        {
+            ReturnNo = returnNo,
+            ReturnDate = TransactionDateTimeHelper.ToStorageFromDatePicker(
+                ReturnDatePicker.SelectedDate,
+                TransactionDateTimeHelper.TryParseNullable(GetValue(Values, "returnDate"))),
+            SelectedInvoice = selectedInvoice,
+            ReturnAmount = returnAmount,
+            RefundAmount = refundAmount,
+            RefundMethod = refundMethod,
+            PaymentAccount = paymentAccount,
+            RefundReference = RefundReferenceTextBox.Text.Trim(),
+            ReturnLines = selectedLines
+                .Select((line, index) => new DocumentLine
+                {
+                    DocumentNo = returnNo,
+                    LineNo = index + 1,
+                    Sku = line.Sku,
+                    ProductName = line.ProductName,
+                    Quantity = line.ReturnQty,
+                    UnitPrice = line.Rate,
+                    UnitCost = line.Rate,
+                    Warehouse = selectedInvoice.Warehouse
+                })
+                .ToList()
+        };
+
+        return true;
     }
 
-    private void ProcessInvoiceRefund(string invoiceNo, string returnNo, decimal refundAmount, decimal previousRefundAmount)
+    private void ProcessInvoiceRefund(
+        string invoiceNo,
+        string returnNo,
+        decimal refundAmount,
+        decimal previousRefundAmount,
+        string refundMethod,
+        string paymentAccount,
+        string refundReference)
     {
         var refundDelta = refundAmount - previousRefundAmount;
         if (refundDelta == 0)
@@ -377,14 +548,24 @@ public partial class SalesReturnWizardWindow : Window
 
         if (invoiceRow.Table.Columns.Contains("paymentReferenceNo"))
         {
-            invoiceRow["paymentReferenceNo"] = returnNo;
+            invoiceRow["paymentReferenceNo"] = string.IsNullOrWhiteSpace(refundReference) ? returnNo : refundReference;
+        }
+
+        if (invoiceRow.Table.Columns.Contains("paymentMethod"))
+        {
+            invoiceRow["paymentMethod"] = refundMethod;
+        }
+
+        if (invoiceRow.Table.Columns.Contains("paymentAccount"))
+        {
+            invoiceRow["paymentAccount"] = paymentAccount;
         }
 
         if (invoiceRow.Table.Columns.Contains("notes"))
         {
             var existingNotes = ReadRowText(invoiceRow, "notes");
             var refundNote = refundDelta >= 0
-                ? $"Refund {refundDelta:0.00} processed via sale return {returnNo} on {DateTime.Today:yyyy-MM-dd}."
+                ? $"Refund {refundDelta:0.00} via {refundMethod} ({paymentAccount}) on sale return {returnNo} on {DateTime.Today:yyyy-MM-dd}."
                 : $"Refund adjustment {Math.Abs(refundDelta):0.00} reversed via sale return {returnNo} on {DateTime.Today:yyyy-MM-dd}.";
             invoiceRow["notes"] = string.IsNullOrWhiteSpace(existingNotes)
                 ? refundNote
@@ -399,6 +580,44 @@ public partial class SalesReturnWizardWindow : Window
         return values.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)
             ? value
             : fallback;
+    }
+
+    private static string GetComboValue(ComboBox combo)
+    {
+        return combo.SelectedItem switch
+        {
+            ComboBoxItem item => item.Content?.ToString()?.Trim() ?? string.Empty,
+            null => combo.Text.Trim(),
+            var selected => selected.ToString()?.Trim() ?? string.Empty
+        };
+    }
+
+    private static void SelectComboByText(ComboBox combo, string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return;
+        }
+
+        foreach (var item in combo.Items)
+        {
+            var text = item switch
+            {
+                ComboBoxItem comboItem => comboItem.Content?.ToString(),
+                _ => item?.ToString()
+            };
+
+            if (string.Equals(text, value, StringComparison.OrdinalIgnoreCase))
+            {
+                combo.SelectedItem = item;
+                return;
+            }
+        }
+
+        if (combo.IsEditable)
+        {
+            combo.Text = value;
+        }
     }
 
     private static DateTime? ParseDate(string text)
@@ -456,6 +675,8 @@ public partial class SalesReturnWizardWindow : Window
                 new FieldSchema { Key = "invoiceTotal", Label = "Invoice Total" },
                 new FieldSchema { Key = "paymentAmount", Label = "Payment Amount" },
                 new FieldSchema { Key = "paymentStatus", Label = "Payment Status" },
+                new FieldSchema { Key = "paymentMethod", Label = "Payment Method" },
+                new FieldSchema { Key = "paymentAccount", Label = "Payment Account" },
                 new FieldSchema { Key = "paymentReferenceNo", Label = "Payment Reference No" },
                 new FieldSchema { Key = "notes", Label = "Notes" }
             ]
@@ -482,14 +703,75 @@ public partial class SalesReturnWizardWindow : Window
         }
     }
 
-    private sealed class ReturnLineItem
+    private sealed class ReturnSaveContext
     {
+        public string ReturnNo { get; init; } = string.Empty;
+        public string ReturnDate { get; init; } = string.Empty;
+        public InvoiceOption SelectedInvoice { get; init; } = null!;
+        public decimal ReturnAmount { get; init; }
+        public decimal RefundAmount { get; init; }
+        public string RefundMethod { get; init; } = string.Empty;
+        public string PaymentAccount { get; init; } = string.Empty;
+        public string RefundReference { get; init; } = string.Empty;
+        public List<DocumentLine> ReturnLines { get; init; } = [];
+    }
+
+    private sealed class ReturnLineItem : INotifyPropertyChanged
+    {
+        private decimal _returnQty;
+        private decimal _rate;
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+
+        public event EventHandler? QuantityChanged;
+
         public int LineNo { get; set; }
+
         public string Sku { get; set; } = string.Empty;
+
         public string ProductName { get; set; } = string.Empty;
+
         public decimal SoldQty { get; set; }
-        public decimal ReturnQty { get; set; }
-        public decimal Rate { get; set; }
+
+        public decimal AlreadyReturnedQty { get; set; }
+
+        public decimal RemainingQty { get; set; }
+
+        public decimal ReturnQty
+        {
+            get => _returnQty;
+            set
+            {
+                if (SetField(ref _returnQty, value))
+                {
+                    QuantityChanged?.Invoke(this, EventArgs.Empty);
+                }
+            }
+        }
+
+        public decimal Rate
+        {
+            get => _rate;
+            set
+            {
+                if (SetField(ref _rate, value))
+                {
+                    QuantityChanged?.Invoke(this, EventArgs.Empty);
+                }
+            }
+        }
+
+        private bool SetField<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
+        {
+            if (EqualityComparer<T>.Default.Equals(field, value))
+            {
+                return false;
+            }
+
+            field = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+            return true;
+        }
     }
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)

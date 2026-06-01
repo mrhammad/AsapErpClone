@@ -1,0 +1,64 @@
+<Window x:Class="AsapErpClone.Wpf.Views.PosCashPaymentWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Cash Payment"
+        Width="420"
+        Height="320"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner">
+    <Border Margin="16" Padding="16" Background="White" BorderBrush="#D6DCE2" BorderThickness="1" CornerRadius="8">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <TextBlock Text="Cash Payment" FontSize="20" FontWeight="Bold" Margin="0,0,0,16" />
+
+            <Grid Grid.Row="1" Margin="0,0,0,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="140" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="Total payable:" FontWeight="SemiBold" />
+                <TextBlock x:Name="TotalDueTextBlock" Grid.Column="1" FontWeight="Bold" FontSize="16" />
+            </Grid>
+
+            <Grid Grid.Row="2" Margin="0,0,0,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="140" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="Amount tendered:" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <TextBox x:Name="AmountTenderedTextBox"
+                         Grid.Column="1"
+                         Height="36"
+                         FontSize="16"
+                         TextChanged="AmountTenderedTextBox_OnTextChanged"
+                         KeyDown="AmountTenderedTextBox_OnKeyDown" />
+            </Grid>
+
+            <Grid Grid.Row="3" Margin="0,0,0,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="140" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="Change:" FontWeight="SemiBold" />
+                <TextBlock x:Name="ChangeTextBlock" Grid.Column="1" FontWeight="Bold" FontSize="16" Foreground="#16A34A" />
+            </Grid>
+
+            <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="Cancel" Width="90" Margin="0,0,8,0" IsCancel="True" Click="CancelButton_OnClick" />
+                <Button Content="Complete"
+                        Width="110"
+                        Style="{StaticResource SuccessActionButtonStyle}"
+                        IsDefault="True"
+                        Click="CompleteButton_OnClick" />
+            </StackPanel>
+        </Grid>
+    </Border>
+</Window>
