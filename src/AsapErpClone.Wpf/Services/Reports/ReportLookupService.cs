@@ -90,14 +90,8 @@ public sealed class ReportLookupService
 
     public IReadOnlyList<string> LoadPaymentAccounts()
     {
-        var table = _recordStore.Load(_schemaCatalog.GetSchemaOrDefault("accounting-chart-of-accounts", "Chart of Accounts"));
-        var accounts = table.Rows.Cast<DataRow>()
-            .Where(row => ReportDataHelper.ReadText(row, "status").Equals("Active", StringComparison.OrdinalIgnoreCase))
-            .Select(row => ReportDataHelper.ReadText(row, "accountName"))
-            .Where(name => !string.IsNullOrWhiteSpace(name))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        var lookup = new PaymentAccountLookupService(_recordStore, _schemaCatalog);
+        var accounts = lookup.LoadPaymentAccountOptions(includePlaceholder: false, activeOnly: true).ToList();
         accounts.Insert(0, "All");
         return accounts;
     }

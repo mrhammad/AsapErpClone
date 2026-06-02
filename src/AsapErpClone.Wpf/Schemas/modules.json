@@ -858,15 +858,24 @@
     {
       "id": "accounting-payment-accounts",
       "title": "Payment Accounts",
-      "description": "Cash and bank account registry.",
+      "description": "Cash and bank account registry for collections and disbursements.",
       "storageFile": "payment-accounts.json",
       "fields": [
-        { "key": "accountNo", "label": "Account No", "required": true },
         { "key": "accountName", "label": "Account Name", "required": true },
-        { "key": "accountType", "label": "Type", "type": "enum", "options": ["Cash", "Bank", "Mobile Wallet"] },
-        { "key": "currency", "label": "Currency", "defaultValue": "BDT" },
-        { "key": "balance", "label": "Current Balance", "type": "currency" },
-        { "key": "isDefault", "label": "Default Account", "type": "bool", "defaultValue": "false" }
+        { "key": "accountNumber", "label": "Account Number" },
+        { "key": "bankName", "label": "Bank Name" },
+        { "key": "branchName", "label": "Branch Name" },
+        { "key": "linkedAccount", "label": "Linked Account", "required": true },
+        { "key": "openingBalance", "label": "Opening Balance", "type": "currency", "defaultValue": "0" },
+        { "key": "balance", "label": "Balance", "type": "currency", "defaultValue": "0" },
+        { "key": "status", "label": "Status", "type": "enum", "options": ["Active", "Inactive"], "defaultValue": "Inactive" },
+        { "key": "notes", "label": "Notes", "type": "textarea" }
+      ],
+      "searchFields": ["accountName", "accountNumber", "bankName", "linkedAccount"],
+      "filterFields": ["status"],
+      "summaryMetrics": [
+        { "key": "total", "label": "Accounts", "type": "count" },
+        { "key": "active", "label": "Active", "type": "count", "field": "status", "equals": "Active" }
       ]
     },
     {

@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Data;
 using System.Globalization;
 using System.Windows;
+using System.Windows.Controls;
 using AsapErpClone.Wpf.Models;
 using AsapErpClone.Wpf.Services;
 
@@ -10,10 +11,13 @@ namespace AsapErpClone.Wpf.Views;
 public partial class SalesWizardWindow : Window
 {
     private readonly bool _isEditMode;
+    private readonly bool _isViewOnly;
     private readonly DocumentLineStore _lineStore;
     private readonly DocumentCalculationService _calculationService;
     private readonly JsonRecordStore _recordStore;
     private readonly LocationLookupService _locationLookup;
+    private readonly PaymentAccountLookupService _paymentAccountLookup;
+    private readonly SalesStockAvailabilityService _stockAvailability;
     private readonly Dictionary<string, ProductCatalogItem> _productLookup = new(StringComparer.OrdinalIgnoreCase);
 
     private ObservableCollection<DocumentLine> _lines = new();
@@ -28,19 +32,30 @@ public partial class SalesWizardWindow : Window
         DocumentLineStore lineStore,
         DocumentCalculationService calculationService,
         IDictionary<string, string>? initialValues = null,
-        IReadOnlyList<DocumentLine>? initialLines = null)
+        IReadOnlyList<DocumentLine>? initialLines = null,
+        bool isViewOnly = false,
+        DocumentPaymentRecord? chequePayment = null)
     {
         InitializeComponent();
         _isEditMode = isEditMode;
+        _isViewOnly = isViewOnly;
         _lineStore = lineStore;
         _calculationService = calculationService;
         _recordStore = new JsonRecordStore("AsapErpClone");
+        var schemaCatalog = new ConfigurationService(AppContext.BaseDirectory).LoadSchemaCatalog();
         _locationLookup = new LocationLookupService(_recordStore);
+        _paymentAccountLookup = new PaymentAccountLookupService(_recordStore, schemaCatalog);
+        _stockAvailability = new SalesStockAvailabilityService(_recordStore, schemaCatalog);
 
-        HeaderTitleText.Text = isEditMode ? "Sales Edit" : "Sales Create";
+        HeaderTitleText.Text = isViewOnly
+            ? "View Invoice"
+            : isEditMode
+                ? "Sales Edit"
+                : "Sales Create";
         LoadCustomerOptions();
         LoadProductOptions();
         LoadLocationOptions();
+        _paymentAccountLookup.BindPaymentAccountComboBox(PaymentAccountComboBox);
         if (_isEditMode)
         {
             ApplyDefaults();
@@ -74,6 +89,55 @@ public partial class SalesWizardWindow : Window
 
         UpdateLineSummary();
         RecalculateTotals();
+
+        if (chequePayment is not null)
+        {
+            ChequeDetailsPanel.BindPayment(chequePayment);
+        }
+
+        if (_isViewOnly)
+        {
+            ApplyViewOnlyMode();
+        }
+    }
+
+    private void ApplyViewOnlyMode()
+    {
+        SaveButton.Content = "Close";
+        SaveButton.Click -= SaveButton_OnClick;
+        SaveButton.Click += (_, _) =>
+        {
+            DialogResult = false;
+            Close();
+        };
+
+        foreach (var child in EnumerateInputControls(this))
+        {
+            if (ReferenceEquals(child, SaveButton) || ReferenceEquals(child, CancelButton))
+            {
+                continue;
+            }
+
+            child.IsEnabled = false;
+        }
+    }
+
+    private static IEnumerable<Control> EnumerateInputControls(DependencyObject parent)
+    {
+        var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent);
+        for (var i = 0; i < count; i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(parent, i);
+            if (child is Control control)
+            {
+                yield return control;
+            }
+
+            foreach (var nested in EnumerateInputControls(child))
+            {
+                yield return nested;
+            }
+        }
     }
 
     public Dictionary<string, string?> Values { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -112,7 +176,7 @@ public partial class SalesWizardWindow : Window
         _isPaymentInitializing = true;
         AddPaymentCheckBox.IsChecked = true;
         PaymentMethodComboBox.SelectedIndex = 0;
-        PaymentAccountTextBox.Text = "Cash";
+        _paymentAccountLookup.BindPaymentAccountComboBox(PaymentAccountComboBox);
         PaymentReferenceNoTextBox.Text = InvoiceNoTextBox.Text.Trim();
         PaymentDatePicker.SelectedDate = InvoiceDatePicker.SelectedDate ?? DateTime.Today;
         SetPaymentAmount(0m, false);
@@ -143,7 +207,9 @@ public partial class SalesWizardWindow : Window
             PaymentMethodComboBox.Text = paymentMethod;
         }
 
-        PaymentAccountTextBox.Text = GetValue(values, "paymentAccount", "Cash");
+        _paymentAccountLookup.BindPaymentAccountComboBox(
+            PaymentAccountComboBox,
+            GetValue(values, "paymentAccount"));
         PaymentReferenceNoTextBox.Text = GetValue(values, "paymentReferenceNo", GetValue(values, "invoiceNo"));
         PaymentDatePicker.SelectedDate = ParseDate(GetValue(values, "paymentDate")) ??
                                          ParseDate(GetValue(values, "invoiceDate")) ??
@@ -356,7 +422,7 @@ public partial class SalesWizardWindow : Window
         var enabled = AddPaymentCheckBox.IsChecked == true;
         PaymentAmountTextBox.IsEnabled = enabled;
         PaymentMethodComboBox.IsEnabled = enabled;
-        PaymentAccountTextBox.IsEnabled = enabled;
+        PaymentAccountComboBox.IsEnabled = enabled;
         PaymentReferenceNoTextBox.IsEnabled = enabled;
         PaymentDatePicker.IsEnabled = enabled;
     }
@@ -620,10 +686,29 @@ public partial class SalesWizardWindow : Window
             return;
         }
 
-        if (_isEditMode && _lines.Count == 0)
+        if (_lines.Count == 0)
         {
-            _lines = new ObservableCollection<DocumentLine>(_lineStore.Load("sales-lines.json", invoiceNo));
-            RefreshInvoiceItemsGrid();
+            if (_isEditMode)
+            {
+                _lines = new ObservableCollection<DocumentLine>(_lineStore.Load("sales-lines.json", invoiceNo));
+                RefreshInvoiceItemsGrid();
+            }
+
+            if (_lines.Count == 0)
+            {
+                MessageBox.Show(this, "Add at least one line item before saving the invoice.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+        }
+
+        var previousLines = _isEditMode && IsPostedInvoice()
+            ? _lineStore.Load("sales-lines.json", invoiceNo)
+            : null;
+        var stockError = _stockAvailability.ValidateSaleLines(_lines, location, previousLines);
+        if (!string.IsNullOrWhiteSpace(stockError))
+        {
+            MessageBox.Show(this, stockError, "Insufficient Stock", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
         }
 
         NormalizeLineNumbers();
@@ -672,8 +757,12 @@ public partial class SalesWizardWindow : Window
             ? string.IsNullOrWhiteSpace(PaymentMethodComboBox.Text) ? "Cash" : PaymentMethodComboBox.Text.Trim()
             : string.Empty;
         var paymentAccount = addPayment
-            ? string.IsNullOrWhiteSpace(PaymentAccountTextBox.Text) ? "Cash" : PaymentAccountTextBox.Text.Trim()
+            ? PaymentAccountComboBox.SelectedItem?.ToString()?.Trim() ?? string.Empty
             : string.Empty;
+        if (addPayment && PaymentAccountLookupService.IsPlaceholderAccount(paymentAccount))
+        {
+            paymentAccount = string.Empty;
+        }
         var paymentReferenceNo = addPayment
             ? string.IsNullOrWhiteSpace(PaymentReferenceNoTextBox.Text) ? invoiceNo : PaymentReferenceNoTextBox.Text.Trim()
             : string.Empty;
@@ -686,7 +775,10 @@ public partial class SalesWizardWindow : Window
         Values["addPayment"] = addPayment ? "true" : "false";
         Values["paymentAmount"] = paymentAmount.ToString("0.00", CultureInfo.InvariantCulture);
         Values["paymentMethod"] = paymentMethod;
-        Values["paymentAccount"] = paymentAccount;
+        Values["paymentAccount"] = addPayment
+            ? PaymentAccountLookupService.ExtractAccountName(
+                PaymentAccountComboBox.SelectedItem?.ToString() ?? PaymentAccountComboBox.Text.Trim())
+            : string.Empty;
         Values["paymentReferenceNo"] = paymentReferenceNo;
         Values["paymentDate"] = paymentDate;
         Values["advancePaymentId"] = string.Empty;
@@ -753,5 +845,11 @@ public partial class SalesWizardWindow : Window
     {
         DialogResult = false;
         Close();
+    }
+
+    private bool IsPostedInvoice()
+    {
+        var status = GetValue(Values, "postingStatus");
+        return status.Equals("Posted", StringComparison.OrdinalIgnoreCase);
     }
 }

@@ -91,7 +91,7 @@
                         CornerRadius="6"
                         Padding="10"
                         Margin="0,0,0,10">
-                    <TextBlock Text="Payment Supervision Enabled: This payment will be recorded after validation."
+                    <TextBlock Text="Payment supervision enabled: payment is saved as pending until approved."
                                Foreground="#0C4A6E" />
                 </Border>
 
@@ -125,7 +125,9 @@
 
                         <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,10,10">
                             <TextBlock Text="Payment Method *" Margin="0,0,0,4" />
-                            <ComboBox x:Name="PaymentMethodCombo" MinHeight="32">
+                            <ComboBox x:Name="PaymentMethodCombo"
+                                      MinHeight="32"
+                                      SelectionChanged="PaymentMethodCombo_OnSelectionChanged">
                                 <ComboBoxItem Content="Select Payment Method" />
                                 <ComboBoxItem Content="Cash" />
                                 <ComboBoxItem Content="Mobile Wallet" />
@@ -141,8 +143,11 @@
                             <TextBlock Text="Payment Account *" Margin="0,0,0,4" />
                             <ComboBox x:Name="PaymentAccountCombo"
                                       MinHeight="32"
-                                      IsEditable="True"
-                                      IsTextSearchEnabled="True" />
+                                      IsEditable="False" />
+                            <TextBlock Text="Required: Select the bank/cash account for this payment."
+                                       Margin="0,4,0,0"
+                                       FontSize="12"
+                                       Foreground="#64748B" />
                         </StackPanel>
 
                         <StackPanel Grid.Row="2" Grid.ColumnSpan="2">

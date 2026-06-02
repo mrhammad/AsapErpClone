@@ -12,6 +12,7 @@ public sealed class PaymentJournalService
     private readonly ModuleSchemaCatalog _schemaCatalog;
     private readonly ChartOfAccountValidationService _chartAccountValidation;
     private readonly ChartOfAccountPostingSetupService _postingSetup;
+    private readonly PaymentAccountLookupService _paymentAccountLookup;
 
     public PaymentJournalService(
         JsonRecordStore recordStore,
@@ -22,6 +23,7 @@ public sealed class PaymentJournalService
         _schemaCatalog = schemaCatalog;
         _chartAccountValidation = chartAccountValidation;
         _postingSetup = new ChartOfAccountPostingSetupService(recordStore, schemaCatalog);
+        _paymentAccountLookup = new PaymentAccountLookupService(recordStore, schemaCatalog);
     }
 
     public string? TryCreateSalePaymentVoucher(
@@ -90,17 +92,41 @@ public sealed class PaymentJournalService
 
     private string ResolveCashOrBankAccount(string paymentMethod, string paymentAccountLabel)
     {
+        var linkedChartAccount = _paymentAccountLookup.TryResolveLinkedChartAccountName(paymentAccountLabel);
+        if (!string.IsNullOrWhiteSpace(linkedChartAccount))
+        {
+            return _chartAccountValidation.ResolvePostingAccount(linkedChartAccount, "Asset").AccountName;
+        }
+
+        if (_paymentAccountLookup.IsKnownPaymentAccount(paymentAccountLabel))
+        {
+            return ResolveDefaultCashOrBankByMethod(paymentMethod);
+        }
+
         var parsedName = ParseAccountNameFromLabel(paymentAccountLabel);
         if (!string.IsNullOrWhiteSpace(parsedName))
         {
-            return _chartAccountValidation.ResolvePostingAccount(parsedName, "Asset").AccountName;
+            try
+            {
+                return _chartAccountValidation.ResolvePostingAccount(parsedName, "Asset").AccountName;
+            }
+            catch (InvalidOperationException)
+            {
+                return ResolveDefaultCashOrBankByMethod(paymentMethod);
+            }
         }
 
+        return ResolveDefaultCashOrBankByMethod(paymentMethod);
+    }
+
+    private string ResolveDefaultCashOrBankByMethod(string paymentMethod)
+    {
         var useBank = paymentMethod.Contains("bank", StringComparison.OrdinalIgnoreCase) ||
                       paymentMethod.Contains("card", StringComparison.OrdinalIgnoreCase) ||
                       paymentMethod.Contains("transfer", StringComparison.OrdinalIgnoreCase) ||
                       paymentMethod.Contains("cheque", StringComparison.OrdinalIgnoreCase) ||
-                      paymentMethod.Contains("check", StringComparison.OrdinalIgnoreCase);
+                      paymentMethod.Contains("check", StringComparison.OrdinalIgnoreCase) ||
+                      paymentMethod.Contains("wallet", StringComparison.OrdinalIgnoreCase);
 
         var preferred = useBank ? "Bank" : "Cash";
         try
@@ -126,13 +152,7 @@ public sealed class PaymentJournalService
             return "Cash";
         }
 
-        var dashIndex = trimmed.IndexOf(" - ", StringComparison.Ordinal);
-        if (dashIndex > 0 && dashIndex < trimmed.Length - 3)
-        {
-            return trimmed[(dashIndex + 3)..].Trim();
-        }
-
-        return trimmed;
+        return PaymentAccountLookupService.ExtractChartAccountName(trimmed);
     }
 
     private string? TryAppendPaymentVoucher(

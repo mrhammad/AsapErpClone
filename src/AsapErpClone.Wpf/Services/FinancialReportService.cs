@@ -58,7 +58,7 @@ public sealed class FinancialReportService
             .Select(row => new PaymentAccountBalanceRow
             {
                 AccountName = ReportDataHelper.ReadText(row, "accountName"),
-                AccountType = ReportDataHelper.ReadText(row, "accountType"),
+                AccountType = ReportDataHelper.ReadText(row, "bankName", ReportDataHelper.ReadText(row, "linkedAccount")),
                 OpeningBalance = 0,
                 CurrentBalance = ReportDataHelper.ReadDecimal(row, "balance")
             })

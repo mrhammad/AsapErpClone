@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Data;
 using System.Windows;
+using System.Windows.Controls;
 using AsapErpClone.Wpf.Models;
 using AsapErpClone.Wpf.Services;
 
@@ -9,10 +10,12 @@ namespace AsapErpClone.Wpf.Views;
 public partial class PurchaseWizardWindow : Window
 {
     private readonly bool _isEditMode;
+    private readonly bool _isViewOnly;
     private readonly DocumentLineStore _lineStore;
     private readonly DocumentCalculationService _calculationService;
     private readonly JsonRecordStore _recordStore;
     private readonly LocationLookupService _locationLookup;
+    private readonly PaymentAccountLookupService _paymentAccountLookup;
     private readonly PurchaseOrderFulfillmentService _purchaseOrderFulfillment;
     private readonly PurchaseRecordService _purchaseRecordService;
     private readonly ModuleSchema _purchaseOrdersSchema = BuildPurchaseOrdersSchema();
@@ -31,22 +34,31 @@ public partial class PurchaseWizardWindow : Window
         DocumentLineStore lineStore,
         DocumentCalculationService calculationService,
         IDictionary<string, string>? initialValues = null,
-        IReadOnlyList<DocumentLine>? initialLines = null)
+        IReadOnlyList<DocumentLine>? initialLines = null,
+        bool isViewOnly = false,
+        DocumentPaymentRecord? chequePayment = null)
     {
         InitializeComponent();
         _isEditMode = isEditMode;
+        _isViewOnly = isViewOnly;
         _lineStore = lineStore;
         _calculationService = calculationService;
         _recordStore = new JsonRecordStore("AsapErpClone");
-        _locationLookup = new LocationLookupService(_recordStore);
         var schemaCatalog = new ConfigurationService(AppContext.BaseDirectory).LoadSchemaCatalog();
+        _locationLookup = new LocationLookupService(_recordStore);
+        _paymentAccountLookup = new PaymentAccountLookupService(_recordStore, schemaCatalog);
         _purchaseOrderFulfillment = new PurchaseOrderFulfillmentService(_recordStore, _lineStore, schemaCatalog);
         _purchaseRecordService = new PurchaseRecordService(_recordStore, schemaCatalog);
 
-        HeaderTitleText.Text = isEditMode ? "Purchases Edit" : "Purchases Create";
+        HeaderTitleText.Text = isViewOnly
+            ? "View Purchase"
+            : isEditMode
+                ? "Purchases Edit"
+                : "Purchases Create";
         LoadSupplierOptions();
         LoadProductOptions();
         LoadLocationOptions();
+        _paymentAccountLookup.BindPaymentAccountComboBox(PaymentAccountComboBox);
         if (_isEditMode)
         {
             ApplyDefaults();
@@ -79,6 +91,55 @@ public partial class PurchaseWizardWindow : Window
         UpdateLineSummary();
         RecalculateTotals();
         RefreshPendingPurchaseOrders();
+
+        if (chequePayment is not null)
+        {
+            ChequeDetailsPanel.BindPayment(chequePayment);
+        }
+
+        if (_isViewOnly)
+        {
+            ApplyViewOnlyMode();
+        }
+    }
+
+    private void ApplyViewOnlyMode()
+    {
+        SaveButton.Content = "Close";
+        SaveButton.Click -= SaveButton_OnClick;
+        SaveButton.Click += (_, _) =>
+        {
+            DialogResult = false;
+            Close();
+        };
+
+        foreach (var child in EnumerateInputControls(this))
+        {
+            if (ReferenceEquals(child, SaveButton) || ReferenceEquals(child, CancelButton))
+            {
+                continue;
+            }
+
+            child.IsEnabled = false;
+        }
+    }
+
+    private static IEnumerable<Control> EnumerateInputControls(DependencyObject parent)
+    {
+        var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent);
+        for (var i = 0; i < count; i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(parent, i);
+            if (child is Control control)
+            {
+                yield return control;
+            }
+
+            foreach (var nested in EnumerateInputControls(child))
+            {
+                yield return nested;
+            }
+        }
     }
 
     public Dictionary<string, string?> Values { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -113,7 +174,7 @@ public partial class PurchaseWizardWindow : Window
         _isPaymentInitializing = true;
         AddPaymentCheckBox.IsChecked = true;
         PaymentMethodComboBox.SelectedIndex = 0;
-        PaymentAccountTextBox.Text = "Cash";
+        _paymentAccountLookup.BindPaymentAccountComboBox(PaymentAccountComboBox);
         PaymentReferenceNoTextBox.Text = string.Empty;
         PaymentDatePicker.SelectedDate = DateTime.Today;
         SetPaymentAmount(0m, false);
@@ -152,7 +213,9 @@ public partial class PurchaseWizardWindow : Window
             PaymentMethodComboBox.Text = paymentMethod;
         }
 
-        PaymentAccountTextBox.Text = GetValue(values, "paymentAccount", "Cash");
+        _paymentAccountLookup.BindPaymentAccountComboBox(
+            PaymentAccountComboBox,
+            GetValue(values, "paymentAccount"));
         PaymentReferenceNoTextBox.Text = GetValue(values, "paymentReferenceNo", GetValue(values, "purchaseNo"));
         PaymentDatePicker.SelectedDate = ParseDate(GetValue(values, "paymentDate")) ??
                                          ParseDate(GetValue(values, "purchaseDate")) ??
@@ -640,7 +703,7 @@ public partial class PurchaseWizardWindow : Window
         var enabled = AddPaymentCheckBox.IsChecked == true;
         PaymentAmountTextBox.IsEnabled = enabled;
         PaymentMethodComboBox.IsEnabled = enabled;
-        PaymentAccountTextBox.IsEnabled = enabled;
+        PaymentAccountComboBox.IsEnabled = enabled;
         PaymentReferenceNoTextBox.IsEnabled = enabled;
         PaymentDatePicker.IsEnabled = enabled;
     }
@@ -996,8 +1059,12 @@ public partial class PurchaseWizardWindow : Window
             ? string.IsNullOrWhiteSpace(PaymentMethodComboBox.Text) ? "Cash" : PaymentMethodComboBox.Text.Trim()
             : string.Empty;
         var paymentAccount = addPayment
-            ? string.IsNullOrWhiteSpace(PaymentAccountTextBox.Text) ? "Cash" : PaymentAccountTextBox.Text.Trim()
+            ? PaymentAccountComboBox.SelectedItem?.ToString()?.Trim() ?? string.Empty
             : string.Empty;
+        if (addPayment && PaymentAccountLookupService.IsPlaceholderAccount(paymentAccount))
+        {
+            paymentAccount = string.Empty;
+        }
         var paymentReferenceNo = addPayment
             ? string.IsNullOrWhiteSpace(PaymentReferenceNoTextBox.Text) ? purchaseNo : PaymentReferenceNoTextBox.Text.Trim()
             : string.Empty;
@@ -1010,7 +1077,10 @@ public partial class PurchaseWizardWindow : Window
         Values["addPayment"] = addPayment ? "true" : "false";
         Values["paymentAmount"] = paymentAmount.ToString("0.00", CultureInfo.InvariantCulture);
         Values["paymentMethod"] = paymentMethod;
-        Values["paymentAccount"] = paymentAccount;
+        Values["paymentAccount"] = addPayment
+            ? PaymentAccountLookupService.ExtractAccountName(
+                PaymentAccountComboBox.SelectedItem?.ToString() ?? PaymentAccountComboBox.Text.Trim())
+            : string.Empty;
         Values["paymentReferenceNo"] = paymentReferenceNo;
         Values["paymentDate"] = paymentDate;
         Values["advancePaymentId"] = string.Empty;

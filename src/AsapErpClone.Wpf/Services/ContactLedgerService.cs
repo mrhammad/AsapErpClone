@@ -8,16 +8,22 @@ namespace AsapErpClone.Wpf.Services;
 public sealed class ContactLedgerService
 {
     private static readonly Regex PaymentNoteRegex = new(
-        @"Payment\s+(?<amount>[\d,]+\.?\d*)\s+recorded\s+on\s+(?<date>\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}:\d{2})?)",
+        @"Payment\s+(?<amount>[\d,]+\.?\d*)\s+(?:recorded|approved)\s+on\s+(?<date>\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}:\d{2})?)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex ChequeNoteRegex = new(
+        @"\|\s*Cheque\s+(?<chequeNo>[^/|]+)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private readonly JsonRecordStore _recordStore;
     private readonly ModuleSchemaCatalog _schemaCatalog;
+    private readonly DocumentPaymentStore _paymentStore;
 
     public ContactLedgerService(JsonRecordStore recordStore, ModuleSchemaCatalog schemaCatalog)
     {
         _recordStore = recordStore;
         _schemaCatalog = schemaCatalog;
+        _paymentStore = new DocumentPaymentStore();
     }
 
     public ContactLedgerResult Build(IDictionary<string, string> contactValues)
@@ -96,38 +102,18 @@ public sealed class ContactLedgerService
                 Debit: total,
                 Credit: 0);
 
-            var parsedPayments = ParsePaymentNotes(ReadText(row, "notes"), invoiceNo, ref paymentIndex);
-            if (parsedPayments.Count > 0)
+            var (salesPayments, nextSalesPaymentIndex) = BuildDocumentPaymentEntries(
+                row,
+                DocumentPaymentStore.SaleDocumentType,
+                invoiceNo,
+                "Inv",
+                invoiceAt,
+                isCustomerLedger: true,
+                paymentIndex);
+            paymentIndex = nextSalesPaymentIndex;
+            foreach (var paymentEntry in salesPayments)
             {
-                foreach (var payment in parsedPayments)
-                {
-                    yield return new LedgerEntry(
-                        payment.Date,
-                        1,
-                        "PAYMENT",
-                        payment.Reference,
-                        Debit: 0,
-                        Credit: payment.Amount);
-                }
-
-                continue;
-            }
-
-            var paid = ReadDecimal(row, "paymentAmount");
-            if (paid > 0)
-            {
-                paymentIndex++;
-                var paymentAt = ResolveDateTime(row, "paymentDate", fallback: invoiceAt);
-                var account = ReadText(row, "paymentAccount");
-                var method = ReadText(row, "paymentMethod");
-                var via = string.IsNullOrWhiteSpace(account) ? method : account;
-                yield return new LedgerEntry(
-                    paymentAt,
-                    1,
-                    "PAYMENT",
-                    $"Payment #{paymentIndex} (Inv #{invoiceNo}){(string.IsNullOrWhiteSpace(via) ? "" : $" via {via}")}",
-                    Debit: 0,
-                    Credit: paid);
+                yield return paymentEntry;
             }
         }
     }
@@ -195,39 +181,148 @@ public sealed class ContactLedgerService
                 Debit: 0,
                 Credit: total);
 
-            var parsedPayments = ParsePaymentNotes(ReadText(row, "notes"), purchaseNo, ref paymentIndex, "Purchase");
-            if (parsedPayments.Count > 0)
+            var (purchasePayments, nextPurchasePaymentIndex) = BuildDocumentPaymentEntries(
+                row,
+                DocumentPaymentStore.PurchaseDocumentType,
+                purchaseNo,
+                "Purchase",
+                purchaseAt,
+                isCustomerLedger: false,
+                paymentIndex);
+            paymentIndex = nextPurchasePaymentIndex;
+            foreach (var paymentEntry in purchasePayments)
             {
-                foreach (var payment in parsedPayments)
-                {
-                    yield return new LedgerEntry(
-                        payment.Date,
-                        1,
-                        "PAYMENT",
-                        payment.Reference,
-                        Debit: payment.Amount,
-                        Credit: 0);
-                }
-
-                continue;
-            }
-
-            var paid = ReadDecimal(row, "paymentAmount");
-            if (paid > 0)
-            {
-                paymentIndex++;
-                var paymentAt = ResolveDateTime(row, "paymentDate", fallback: purchaseAt);
-                var account = ReadText(row, "paymentAccount");
-                yield return new LedgerEntry(
-                    paymentAt,
-                    1,
-                    "PAYMENT",
-                    $"Payment #{paymentIndex} ({purchaseNo}){(string.IsNullOrWhiteSpace(account) ? "" : $" via {account}")}",
-                    Debit: paid,
-                    Credit: 0);
+                yield return paymentEntry;
             }
         }
     }
+
+    private (List<LedgerEntry> Entries, int NextPaymentIndex) BuildDocumentPaymentEntries(
+        DataRow row,
+        string documentType,
+        string documentNo,
+        string documentLabel,
+        DateTime documentAt,
+        bool isCustomerLedger,
+        int paymentIndex)
+    {
+        var entries = new List<LedgerEntry>();
+        var storePayments = _paymentStore
+            .GetForDocument(documentType, documentNo)
+            .Where(payment => payment.Status.Equals("Approved", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(payment => payment.ApprovedAt ?? payment.PaymentDate)
+            .ToList();
+
+        if (storePayments.Count > 0)
+        {
+            foreach (var payment in storePayments)
+            {
+                paymentIndex++;
+                var paymentAt = payment.CreditDate ?? payment.PaymentDate;
+                var reference = FormatLedgerPaymentReference(paymentIndex, documentLabel, documentNo, payment);
+                entries.Add(CreatePaymentLedgerEntry(paymentAt, reference, payment.Amount, isCustomerLedger));
+            }
+
+            return (entries, paymentIndex);
+        }
+
+        var parsedPayments = ParsePaymentNotes(ReadText(row, "notes"), documentNo, ref paymentIndex, documentLabel);
+        if (parsedPayments.Count > 0)
+        {
+            foreach (var payment in parsedPayments)
+            {
+                entries.Add(CreatePaymentLedgerEntry(payment.Date, payment.Reference, payment.Amount, isCustomerLedger));
+            }
+
+            return (entries, paymentIndex);
+        }
+
+        var paid = ReadDecimal(row, "paymentAmount");
+        if (paid <= 0)
+        {
+            return (entries, paymentIndex);
+        }
+
+        paymentIndex++;
+        var paymentAtFallback = ResolveDateTime(row, "paymentDate", fallback: documentAt);
+        var referenceFallback = FormatLedgerPaymentReferenceFromRow(paymentIndex, documentLabel, documentNo, row);
+        entries.Add(CreatePaymentLedgerEntry(paymentAtFallback, referenceFallback, paid, isCustomerLedger));
+        return (entries, paymentIndex);
+    }
+
+    private static LedgerEntry CreatePaymentLedgerEntry(
+        DateTime paymentAt,
+        string reference,
+        decimal amount,
+        bool isCustomerLedger) =>
+        isCustomerLedger
+            ? new LedgerEntry(paymentAt, 1, "PAYMENT", reference, Debit: 0, Credit: amount)
+            : new LedgerEntry(paymentAt, 1, "PAYMENT", reference, Debit: amount, Credit: 0);
+
+    private static string FormatLedgerPaymentReference(
+        int paymentIndex,
+        string documentLabel,
+        string documentNo,
+        DocumentPaymentRecord payment)
+    {
+        var reference = FormatDocumentPaymentLabel(paymentIndex, documentLabel, documentNo);
+        if (payment.IsCheque && !string.IsNullOrWhiteSpace(payment.ChequeNumber))
+        {
+            return $"{reference} · Chq #{payment.ChequeNumber.Trim()}";
+        }
+
+        var via = BuildViaSuffix(payment.PaymentMethod, payment.PaymentAccount);
+        return reference + via;
+    }
+
+    private static string FormatLedgerPaymentReferenceFromRow(
+        int paymentIndex,
+        string documentLabel,
+        string documentNo,
+        DataRow row)
+    {
+        var reference = FormatDocumentPaymentLabel(paymentIndex, documentLabel, documentNo);
+        var method = ReadText(row, "paymentMethod");
+        var paymentReference = ReadText(row, "paymentReferenceNo");
+        if (IsChequeMethod(method) && !string.IsNullOrWhiteSpace(paymentReference))
+        {
+            return $"{reference} · Chq #{paymentReference.Trim()}";
+        }
+
+        var account = ReadText(row, "paymentAccount");
+        var via = BuildViaSuffix(method, account);
+        return reference + via;
+    }
+
+    private static string FormatDocumentPaymentLabel(int paymentIndex, string documentLabel, string documentNo)
+    {
+        if (documentLabel.Equals("Inv", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"Payment #{paymentIndex} (Inv #{documentNo})";
+        }
+
+        if (documentLabel.Equals("Purchase", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"Payment #{paymentIndex} ({documentNo})";
+        }
+
+        return $"Payment #{paymentIndex} ({documentLabel} #{documentNo})";
+    }
+
+    private static string BuildViaSuffix(string method, string account)
+    {
+        if (IsChequeMethod(method))
+        {
+            return " · Cheque";
+        }
+
+        var via = string.IsNullOrWhiteSpace(account) ? method : account;
+        return string.IsNullOrWhiteSpace(via) ? string.Empty : $" via {via}";
+    }
+
+    private static bool IsChequeMethod(string method) =>
+        !string.IsNullOrWhiteSpace(method) &&
+        method.Contains("cheque", StringComparison.OrdinalIgnoreCase);
 
     private IEnumerable<LedgerEntry> BuildSupplierReturnEntries(string contactName)
     {
@@ -271,6 +366,11 @@ public sealed class ContactLedgerService
 
         foreach (var line in notes.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
         {
+            if (line.Contains("submitted for approval", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             var match = PaymentNoteRegex.Match(line);
             if (!match.Success)
             {
@@ -288,10 +388,14 @@ public sealed class ContactLedgerService
                 ? parsedDate
                 : DateTime.Today;
 
-            results.Add(new ParsedPayment(
-                date,
-                amount,
-                $"Payment #{paymentIndex} ({documentLabel} #{documentNo})"));
+            var reference = FormatDocumentPaymentLabel(paymentIndex, documentLabel, documentNo);
+            var chequeMatch = ChequeNoteRegex.Match(line);
+            if (chequeMatch.Success)
+            {
+                reference += $" · Chq #{chequeMatch.Groups["chequeNo"].Value.Trim()}";
+            }
+
+            results.Add(new ParsedPayment(date, amount, reference));
         }
 
         return results;

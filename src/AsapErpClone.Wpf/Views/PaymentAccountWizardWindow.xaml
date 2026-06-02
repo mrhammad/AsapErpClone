@@ -1,0 +1,105 @@
+<Window x:Class="AsapErpClone.Wpf.Views.PaymentAccountWizardWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Payment Account"
+        Width="760"
+        Height="560"
+        MinWidth="680"
+        MinHeight="500"
+        WindowStartupLocation="CenterOwner">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <TextBlock x:Name="HeaderTitleText"
+                           FontSize="22"
+                           FontWeight="Bold"
+                           Margin="0,0,0,12"
+                           Text="Create Payment Account" />
+
+                <Border BorderBrush="#D6DCE2"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="12">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,8,10">
+                            <TextBlock Text="Account Name *" Margin="0,0,0,4" />
+                            <TextBox x:Name="AccountNameTextBox" MinHeight="32" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="0" Grid.Column="1" Margin="8,0,0,10">
+                            <TextBlock Text="Account Number" Margin="0,0,0,4" />
+                            <TextBox x:Name="AccountNumberTextBox" MinHeight="32" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,8,10">
+                            <TextBlock Text="Bank Name" Margin="0,0,0,4" />
+                            <TextBox x:Name="BankNameTextBox" MinHeight="32" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="1" Grid.Column="1" Margin="8,0,0,10">
+                            <TextBlock Text="Branch Name" Margin="0,0,0,4" />
+                            <TextBox x:Name="BranchNameTextBox" MinHeight="32" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,8,10">
+                            <TextBlock Text="Linked Account *" Margin="0,0,0,4" />
+                            <ComboBox x:Name="LinkedAccountComboBox"
+                                      MinHeight="32"
+                                      IsEditable="False" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="2" Grid.Column="1" Margin="8,0,0,10">
+                            <TextBlock Text="Opening Balance" Margin="0,0,0,4" />
+                            <TextBox x:Name="OpeningBalanceTextBox" MinHeight="32" Text="0" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="3" Grid.Column="0" Margin="0,0,8,0">
+                            <TextBlock Text="Status" Margin="0,0,0,4" />
+                            <ComboBox x:Name="StatusComboBox" MinHeight="32">
+                                <ComboBoxItem Content="Active" />
+                                <ComboBoxItem Content="Inactive" />
+                            </ComboBox>
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="3" Grid.Column="1" Margin="8,0,0,0" Grid.ColumnSpan="1">
+                            <TextBlock Text="Notes" Margin="0,0,0,4" />
+                            <TextBox x:Name="NotesTextBox"
+                                     MinHeight="72"
+                                     AcceptsReturn="True"
+                                     TextWrapping="Wrap"
+                                     VerticalScrollBarVisibility="Auto" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <StackPanel Grid.Row="1"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right"
+                    Margin="0,12,0,0">
+            <Button x:Name="SaveButton"
+                    Content="Save Payment Account"
+                    Style="{StaticResource PrimaryActionButtonStyle}"
+                    Width="170"
+                    Margin="0,0,8,0"
+                    Click="SaveButton_OnClick" />
+            <Button Content="Cancel"
+                    Width="100"
+                    Click="CancelButton_OnClick" />
+        </StackPanel>
+    </Grid>
+</Window>

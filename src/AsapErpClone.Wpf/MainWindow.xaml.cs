@@ -35,7 +35,11 @@ public partial class MainWindow : Window
     private readonly PurchaseOrderFulfillmentService _purchaseOrderFulfillment;
     private readonly GeneralLedgerLinkService _generalLedgerLink;
     private readonly ContactLedgerService _contactLedgerService;
+    private readonly PaymentAccountLedgerService _paymentAccountLedgerService;
+    private readonly SalesStockAvailabilityService _salesStockAvailability;
     private readonly ProductStockMovementLedgerService _productStockMovementLedgerService;
+    private readonly DocumentPaymentStore _documentPaymentStore;
+    private readonly PaymentRecordingService _paymentRecordingService;
 
     private ModuleSchema? _selectedSchema;
     private DataTable? _selectedTable;
@@ -73,11 +77,15 @@ public partial class MainWindow : Window
             _documentCalculationService);
         _generalLedgerLink = new GeneralLedgerLinkService(_recordStore, _schemaCatalog);
         _contactLedgerService = new ContactLedgerService(_recordStore, _schemaCatalog);
+        _paymentAccountLedgerService = new PaymentAccountLedgerService(_recordStore, _schemaCatalog);
         _productStockMovementLedgerService = new ProductStockMovementLedgerService(
             _recordStore,
             _documentLineStore,
             _stockMovementLineStore,
             _schemaCatalog);
+        _documentPaymentStore = new DocumentPaymentStore();
+        _paymentRecordingService = new PaymentRecordingService(_documentPaymentStore);
+        _salesStockAvailability = new SalesStockAvailabilityService(_recordStore, _schemaCatalog);
 
         SearchTextBox.TextChanged += SearchTextBox_OnTextChanged;
         ReportsHostPanel.Initialize(_recordStore, _documentLineStore, _stockMovementLineStore, _schemaCatalog);
@@ -244,9 +252,15 @@ public partial class MainWindow : Window
                 NormalizeChartOfAccountRows(_selectedTable);
             }
 
+            if (IsPaymentAccountsModule(_selectedSchema.Id))
+            {
+                NormalizePaymentAccountRows(_selectedTable);
+            }
+
             if (IsSalesInvoiceModule(_selectedSchema.Id) || IsPurchaseModule(_selectedSchema.Id))
             {
                 TryEnsureTransactionGlAccounts();
+                SyncDocumentPaymentColumns(_selectedTable, _selectedSchema.Id);
             }
 
             var syncedJournalVouchers = 0;
@@ -398,6 +412,8 @@ public partial class MainWindow : Window
                                         ? "Create Product"
                                         : IsChartOfAccountsModule(_selectedSchema.Id)
                                             ? "Create Account"
+                                            : IsPaymentAccountsModule(_selectedSchema.Id)
+                                                ? "Add Payment Account"
                                             : "Add";
             UpdateSelectionButtonState();
             UpdateChartOfAccountsToolbar();
@@ -711,6 +727,16 @@ public partial class MainWindow : Window
 
             values = wizard.Values;
         }
+        else if (IsPaymentAccountsModule(_selectedSchema.Id))
+        {
+            var wizard = new PaymentAccountWizardWindow(isEditMode: false) { Owner = this };
+            if (wizard.ShowDialog() != true)
+            {
+                return;
+            }
+
+            values = wizard.Values;
+        }
         else
         {
             var editor = new RecordEditorWindow(_selectedSchema) { Owner = this };
@@ -762,6 +788,10 @@ public partial class MainWindow : Window
         else if (IsChartOfAccountsModule(_selectedSchema.Id))
         {
             NormalizeChartOfAccountRows(_selectedTable);
+        }
+        else if (IsPaymentAccountsModule(_selectedSchema.Id))
+        {
+            NormalizePaymentAccountRows(_selectedTable);
         }
 
         var addAutoPostResult = TryAutoPostOnSave(row);
@@ -900,6 +930,29 @@ public partial class MainWindow : Window
         if (ReadRowText(row, "postingStatus").Equals("Posted", StringComparison.OrdinalIgnoreCase))
         {
             return AutoPostResult.NotApplicable;
+        }
+
+        if (IsSalesModule(schema.Id) || IsSalesInvoiceModule(schema.Id) || IsPosModule(schema.Id))
+        {
+            var invoiceNo = ReadRowText(row, "invoiceNo");
+            var warehouse = ReadRowText(row, "warehouse");
+            if (string.IsNullOrWhiteSpace(warehouse))
+            {
+                warehouse = _locationLookup.ResolveDefaultLocation();
+            }
+
+            var lines = _documentLineStore.Load("sales-lines.json", invoiceNo);
+            if (lines.Count > 0)
+            {
+                var stockError = _salesStockAvailability.ValidateSaleLines(lines, warehouse);
+                if (!string.IsNullOrWhiteSpace(stockError))
+                {
+                    return new AutoPostResult(
+                        Posted: false,
+                        Summary: string.Empty,
+                        ErrorMessage: stockError);
+                }
+            }
         }
 
         try
@@ -1693,6 +1746,9 @@ public partial class MainWindow : Window
     private static bool IsChartOfAccountsModule(string moduleId) =>
         moduleId.Equals("accounting-chart-of-accounts", StringComparison.OrdinalIgnoreCase);
 
+    private static bool IsPaymentAccountsModule(string moduleId) =>
+        moduleId.Equals("accounting-payment-accounts", StringComparison.OrdinalIgnoreCase);
+
     private static bool IsJournalVoucherModule(string moduleId) =>
         moduleId.Equals("accounting-journal-vouchers", StringComparison.OrdinalIgnoreCase);
 
@@ -2201,6 +2257,39 @@ public partial class MainWindow : Window
         }
     }
 
+    private static void NormalizePaymentAccountRows(DataTable table)
+    {
+        if (!table.Columns.Contains("status"))
+        {
+            return;
+        }
+
+        foreach (DataRow row in table.Rows)
+        {
+            row["status"] = NormalizePaymentAccountStatus(ReadRowText(row, "status"));
+        }
+    }
+
+    private static string NormalizePaymentAccountStatus(string? status)
+    {
+        if (string.IsNullOrWhiteSpace(status))
+        {
+            return "Active";
+        }
+
+        if (status.Contains("Inactive", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Inactive";
+        }
+
+        if (status.Contains("Active", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Active";
+        }
+
+        return status.Trim();
+    }
+
     private bool TryPrepareChartOfAccountValues(
         IDictionary<string, string?> values,
         DataRow? currentRow,
@@ -2578,6 +2667,12 @@ public partial class MainWindow : Window
         if (IsChartOfAccountsModule(_selectedSchema.Id))
         {
             ConfigureChartOfAccountsGridColumns();
+            return;
+        }
+
+        if (IsPaymentAccountsModule(_selectedSchema.Id))
+        {
+            ConfigurePaymentAccountsGridColumns();
             return;
         }
 
@@ -3485,6 +3580,196 @@ public partial class MainWindow : Window
         });
     }
 
+    private void ConfigurePaymentAccountsGridColumns()
+    {
+        if (_selectedTable is null)
+        {
+            return;
+        }
+
+        RecordsGrid.Columns.Add(CreateContactTextColumn(
+            "accountName",
+            "ACCOUNT NAME",
+            new DataGridLength(1.6, DataGridLengthUnitType.Star),
+            TextAlignment.Left,
+            FontWeights.SemiBold));
+        RecordsGrid.Columns.Add(CreateContactTextColumn(
+            "accountNumber",
+            "ACCOUNT NUMBER",
+            new DataGridLength(130),
+            TextAlignment.Left,
+            FontWeights.Normal));
+        RecordsGrid.Columns.Add(CreateContactTextColumn(
+            "bankName",
+            "BANK NAME",
+            new DataGridLength(140),
+            TextAlignment.Left,
+            FontWeights.Normal));
+        RecordsGrid.Columns.Add(new DataGridTemplateColumn
+        {
+            Header = "BALANCE",
+            Width = new DataGridLength(110),
+            CellTemplate = BuildContactAmountTemplate("balance", new SolidColorBrush(Color.FromRgb(15, 23, 42)))
+        });
+        RecordsGrid.Columns.Add(new DataGridTemplateColumn
+        {
+            Header = "STATUS",
+            Width = new DataGridLength(100),
+            CellTemplate = BuildRecordStatusTemplate("status")
+        });
+        RecordsGrid.Columns.Add(new DataGridTemplateColumn
+        {
+            Header = "ACTION",
+            Width = new DataGridLength(96),
+            CellTemplate = BuildPaymentAccountActionsTemplate()
+        });
+    }
+
+    private DataTemplate BuildPaymentAccountActionsTemplate()
+    {
+        var panel = new FrameworkElementFactory(typeof(StackPanel));
+        panel.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
+        panel.SetValue(StackPanel.MarginProperty, new Thickness(2, 0, 2, 0));
+        panel.SetValue(StackPanel.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+
+        var view = new FrameworkElementFactory(typeof(Button));
+        view.SetValue(Button.ContentProperty, "\uE890");
+        view.SetValue(Button.FontFamilyProperty, new FontFamily("Segoe MDL2 Assets"));
+        view.SetValue(Button.FontSizeProperty, 12.0);
+        view.SetValue(Button.WidthProperty, 28.0);
+        view.SetValue(Button.HeightProperty, 24.0);
+        view.SetValue(Button.PaddingProperty, new Thickness(0));
+        view.SetValue(Button.MarginProperty, new Thickness(0, 0, 4, 0));
+        view.SetValue(Button.ForegroundProperty, Brushes.White);
+        view.SetValue(Button.BackgroundProperty, new SolidColorBrush(Color.FromRgb(59, 130, 246)));
+        view.SetValue(Button.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(37, 99, 235)));
+        view.SetValue(Button.ToolTipProperty, "View");
+        view.AddHandler(Button.ClickEvent, new RoutedEventHandler(RowViewButton_OnClick));
+
+        var edit = new FrameworkElementFactory(typeof(Button));
+        edit.SetValue(Button.ContentProperty, "\uE70F");
+        edit.SetValue(Button.FontFamilyProperty, new FontFamily("Segoe MDL2 Assets"));
+        edit.SetValue(Button.FontSizeProperty, 12.0);
+        edit.SetValue(Button.WidthProperty, 28.0);
+        edit.SetValue(Button.HeightProperty, 24.0);
+        edit.SetValue(Button.PaddingProperty, new Thickness(0));
+        edit.SetValue(Button.ForegroundProperty, Brushes.White);
+        edit.SetValue(Button.BackgroundProperty, new SolidColorBrush(Color.FromRgb(245, 158, 11)));
+        edit.SetValue(Button.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(217, 119, 6)));
+        edit.SetValue(Button.ToolTipProperty, "Edit");
+        edit.AddHandler(Button.ClickEvent, new RoutedEventHandler(RowEditButton_OnClick));
+
+        panel.AppendChild(view);
+        panel.AppendChild(edit);
+        return new DataTemplate { VisualTree = panel };
+    }
+
+    private void OpenPaymentAccountWizard(DataRowView rowView, bool isViewMode)
+    {
+        if (_selectedSchema is null)
+        {
+            return;
+        }
+
+        var initialValues = _selectedSchema.Fields.ToDictionary(
+            field => field.Key,
+            field => rowView.Row[field.Key]?.ToString() ?? string.Empty,
+            StringComparer.OrdinalIgnoreCase);
+
+        if (isViewMode)
+        {
+            var details = new PaymentAccountDetailsWindow(initialValues, _paymentAccountLedgerService) { Owner = this };
+            details.ShowDialog();
+            if (details.AccountUpdated)
+            {
+                foreach (var field in _selectedSchema.Fields)
+                {
+                    if (details.AccountValues.TryGetValue(field.Key, out var updated))
+                    {
+                        rowView.Row[field.Key] = updated;
+                    }
+                }
+
+                RecordsGrid.Items.Refresh();
+                ApplyCurrentFilter();
+                PersistSelectedModule();
+            }
+
+            return;
+        }
+
+        var wizard = new PaymentAccountWizardWindow(
+            isEditMode: true,
+            isViewMode: false,
+            initialValues: initialValues) { Owner = this };
+        if (wizard.ShowDialog() == true)
+        {
+            foreach (var field in _selectedSchema.Fields)
+            {
+                rowView.Row[field.Key] = wizard.Values.TryGetValue(field.Key, out var value)
+                    ? value ?? string.Empty
+                    : string.Empty;
+            }
+
+            RecordsGrid.Items.Refresh();
+            ApplyCurrentFilter();
+            PersistSelectedModule();
+        }
+    }
+
+    private static DataTemplate BuildRecordStatusTemplate(string fieldKey)
+    {
+        var border = new FrameworkElementFactory(typeof(Border));
+        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
+        border.SetValue(Border.PaddingProperty, new Thickness(8, 2, 8, 2));
+        border.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+        border.SetValue(Border.BackgroundProperty, new SolidColorBrush(Color.FromRgb(241, 245, 249)));
+        border.SetValue(Border.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(203, 213, 225)));
+        border.SetValue(Border.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        border.SetValue(Border.VerticalAlignmentProperty, VerticalAlignment.Center);
+
+        var text = new FrameworkElementFactory(typeof(TextBlock));
+        text.SetBinding(TextBlock.TextProperty, new Binding($"[{fieldKey}]"));
+        text.SetValue(TextBlock.FontSizeProperty, 11.0);
+        text.SetValue(TextBlock.FontWeightProperty, FontWeights.Bold);
+        text.SetValue(TextBlock.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        text.SetValue(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center);
+
+        var borderStyle = new Style(typeof(Border));
+        var textStyle = new Style(typeof(TextBlock));
+        textStyle.Setters.Add(new Setter(TextBlock.FontSizeProperty, 11.0));
+        textStyle.Setters.Add(new Setter(TextBlock.FontWeightProperty, FontWeights.Bold));
+
+        void AddStatusTrigger(string value, string backgroundHex, string borderHex, string foregroundHex)
+        {
+            var trigger = new DataTrigger
+            {
+                Binding = new Binding($"[{fieldKey}]"),
+                Value = value
+            };
+            trigger.Setters.Add(new Setter(Border.BackgroundProperty, new SolidColorBrush((Color)ColorConverter.ConvertFromString(backgroundHex)!)));
+            trigger.Setters.Add(new Setter(Border.BorderBrushProperty, new SolidColorBrush((Color)ColorConverter.ConvertFromString(borderHex)!)));
+            var textTrigger = new Setter(TextBlock.ForegroundProperty, new SolidColorBrush((Color)ColorConverter.ConvertFromString(foregroundHex)!));
+            borderStyle.Triggers.Add(trigger);
+
+            var textDataTrigger = new DataTrigger
+            {
+                Binding = new Binding($"[{fieldKey}]"),
+                Value = value
+            };
+            textDataTrigger.Setters.Add(textTrigger);
+            textStyle.Triggers.Add(textDataTrigger);
+        }
+
+        AddStatusTrigger("Active", "#DCFCE7", "#86EFAC", "#15803D");
+        AddStatusTrigger("Inactive", "#FEE2E2", "#FECACA", "#B91C1C");
+
+        border.SetValue(Border.StyleProperty, borderStyle);
+        text.SetValue(TextBlock.StyleProperty, textStyle);
+        border.AppendChild(text);
+        return new DataTemplate { VisualTree = border };
+    }
+
     private void ConfigurePurchasesGridColumns()
     {
         if (_selectedTable is null)
@@ -4220,44 +4505,9 @@ public partial class MainWindow : Window
         delete.SetValue(Button.ToolTipProperty, "Delete");
         delete.AddHandler(Button.ClickEvent, new RoutedEventHandler(RowDeleteButton_OnClick));
 
-        var payment = new FrameworkElementFactory(typeof(Button));
-        payment.SetValue(Button.ContentProperty, "\uE8C7");
-        payment.SetValue(Button.FontFamilyProperty, new FontFamily("Segoe MDL2 Assets"));
-        payment.SetValue(Button.FontSizeProperty, 12.0);
-        payment.SetValue(Button.WidthProperty, 28.0);
-        payment.SetValue(Button.HeightProperty, 24.0);
-        payment.SetValue(Button.PaddingProperty, new Thickness(0));
-        payment.SetValue(Button.ForegroundProperty, Brushes.White);
-        payment.SetValue(Button.BackgroundProperty, new SolidColorBrush(Color.FromRgb(22, 163, 74)));
-        payment.SetValue(Button.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(21, 128, 61)));
-        payment.SetValue(Button.ToolTipProperty, "Record Payment");
-        payment.AddHandler(Button.ClickEvent, new RoutedEventHandler(RowRecordPaymentButton_OnClick));
-
-        var paymentStyle = new Style(typeof(Button));
-        paymentStyle.Setters.Add(new Setter(Button.VisibilityProperty, Visibility.Visible));
-        paymentStyle.Setters.Add(new Setter(Button.ForegroundProperty, Brushes.White));
-        paymentStyle.Setters.Add(new Setter(Button.BackgroundProperty, new SolidColorBrush(Color.FromRgb(22, 163, 74))));
-        paymentStyle.Setters.Add(new Setter(Button.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(21, 128, 61))));
-        var partialTrigger = new DataTrigger
-        {
-            Binding = new Binding("[paymentStatus]"),
-            Value = "Partial"
-        };
-        partialTrigger.Setters.Add(new Setter(Button.BackgroundProperty, new SolidColorBrush(Color.FromRgb(245, 158, 11))));
-        partialTrigger.Setters.Add(new Setter(Button.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(217, 119, 6))));
-        paymentStyle.Triggers.Add(partialTrigger);
-        var paidTrigger = new DataTrigger
-        {
-            Binding = new Binding("[paymentStatus]"),
-            Value = "Paid"
-        };
-        paidTrigger.Setters.Add(new Setter(Button.VisibilityProperty, Visibility.Collapsed));
-        paymentStyle.Triggers.Add(paidTrigger);
-        payment.SetValue(Button.StyleProperty, paymentStyle);
-
         panel.AppendChild(view);
         panel.AppendChild(delete);
-        panel.AppendChild(payment);
+        AppendPaymentActionButtons(panel, RowRecordPaymentButton_OnClick, RowApprovePaymentButton_OnClick, RowRejectPaymentButton_OnClick);
         return new DataTemplate { VisualTree = panel };
     }
 
@@ -4296,6 +4546,57 @@ public partial class MainWindow : Window
         delete.SetValue(Button.ToolTipProperty, "Delete");
         delete.AddHandler(Button.ClickEvent, new RoutedEventHandler(RowDeleteButton_OnClick));
 
+        panel.AppendChild(view);
+        panel.AppendChild(delete);
+        AppendPaymentActionButtons(panel, RowRecordPurchasePaymentButton_OnClick, RowApprovePaymentButton_OnClick, RowRejectPaymentButton_OnClick);
+        return new DataTemplate { VisualTree = panel };
+    }
+
+    private static void AppendPaymentActionButtons(
+        FrameworkElementFactory panel,
+        RoutedEventHandler recordPaymentHandler,
+        RoutedEventHandler approveHandler,
+        RoutedEventHandler rejectHandler)
+    {
+        var approve = new FrameworkElementFactory(typeof(Button));
+        approve.SetValue(Button.ContentProperty, "\uE73E");
+        approve.SetValue(Button.FontFamilyProperty, new FontFamily("Segoe MDL2 Assets"));
+        approve.SetValue(Button.FontSizeProperty, 12.0);
+        approve.SetValue(Button.WidthProperty, 28.0);
+        approve.SetValue(Button.HeightProperty, 24.0);
+        approve.SetValue(Button.PaddingProperty, new Thickness(0));
+        approve.SetValue(Button.MarginProperty, new Thickness(0, 0, 4, 0));
+        approve.SetValue(Button.ForegroundProperty, Brushes.White);
+        approve.SetValue(Button.BackgroundProperty, new SolidColorBrush(Color.FromRgb(22, 163, 74)));
+        approve.SetValue(Button.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(21, 128, 61)));
+        approve.SetValue(Button.ToolTipProperty, "Approve Payment");
+        approve.AddHandler(Button.ClickEvent, approveHandler);
+        var approveStyle = new Style(typeof(Button));
+        approveStyle.Setters.Add(new Setter(Button.VisibilityProperty, Visibility.Collapsed));
+        var approveTrigger = new DataTrigger
+        {
+            Binding = new Binding("[pendingPaymentFlag]"),
+            Value = "Yes"
+        };
+        approveTrigger.Setters.Add(new Setter(Button.VisibilityProperty, Visibility.Visible));
+        approveStyle.Triggers.Add(approveTrigger);
+        approve.SetValue(Button.StyleProperty, approveStyle);
+
+        var reject = new FrameworkElementFactory(typeof(Button));
+        reject.SetValue(Button.ContentProperty, "\uE711");
+        reject.SetValue(Button.FontFamilyProperty, new FontFamily("Segoe MDL2 Assets"));
+        reject.SetValue(Button.FontSizeProperty, 12.0);
+        reject.SetValue(Button.WidthProperty, 28.0);
+        reject.SetValue(Button.HeightProperty, 24.0);
+        reject.SetValue(Button.PaddingProperty, new Thickness(0));
+        reject.SetValue(Button.MarginProperty, new Thickness(0, 0, 4, 0));
+        reject.SetValue(Button.ForegroundProperty, Brushes.White);
+        reject.SetValue(Button.BackgroundProperty, new SolidColorBrush(Color.FromRgb(220, 38, 38)));
+        reject.SetValue(Button.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(185, 28, 28)));
+        reject.SetValue(Button.ToolTipProperty, "Reject Payment");
+        reject.AddHandler(Button.ClickEvent, rejectHandler);
+        reject.SetValue(Button.StyleProperty, approveStyle);
+
         var payment = new FrameworkElementFactory(typeof(Button));
         payment.SetValue(Button.ContentProperty, "\uE8C7");
         payment.SetValue(Button.FontFamilyProperty, new FontFamily("Segoe MDL2 Assets"));
@@ -4307,13 +4608,20 @@ public partial class MainWindow : Window
         payment.SetValue(Button.BackgroundProperty, new SolidColorBrush(Color.FromRgb(22, 163, 74)));
         payment.SetValue(Button.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(21, 128, 61)));
         payment.SetValue(Button.ToolTipProperty, "Record Payment");
-        payment.AddHandler(Button.ClickEvent, new RoutedEventHandler(RowRecordPurchasePaymentButton_OnClick));
+        payment.AddHandler(Button.ClickEvent, recordPaymentHandler);
 
         var paymentStyle = new Style(typeof(Button));
         paymentStyle.Setters.Add(new Setter(Button.VisibilityProperty, Visibility.Visible));
         paymentStyle.Setters.Add(new Setter(Button.ForegroundProperty, Brushes.White));
         paymentStyle.Setters.Add(new Setter(Button.BackgroundProperty, new SolidColorBrush(Color.FromRgb(22, 163, 74))));
         paymentStyle.Setters.Add(new Setter(Button.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(21, 128, 61))));
+        var pendingTrigger = new DataTrigger
+        {
+            Binding = new Binding("[pendingPaymentFlag]"),
+            Value = "Yes"
+        };
+        pendingTrigger.Setters.Add(new Setter(Button.VisibilityProperty, Visibility.Collapsed));
+        paymentStyle.Triggers.Add(pendingTrigger);
         var partialTrigger = new DataTrigger
         {
             Binding = new Binding("[paymentStatus]"),
@@ -4331,10 +4639,9 @@ public partial class MainWindow : Window
         paymentStyle.Triggers.Add(paidTrigger);
         payment.SetValue(Button.StyleProperty, paymentStyle);
 
-        panel.AppendChild(view);
-        panel.AppendChild(delete);
+        panel.AppendChild(approve);
+        panel.AppendChild(reject);
         panel.AppendChild(payment);
-        return new DataTemplate { VisualTree = panel };
     }
 
     private void RowViewButton_OnClick(object sender, RoutedEventArgs e)
@@ -4350,9 +4657,27 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (_selectedSchema is not null && IsPaymentAccountsModule(_selectedSchema.Id))
+        {
+            OpenPaymentAccountWizard(rowView, isViewMode: true);
+            return;
+        }
+
         if (_selectedSchema is not null && IsStockLevelsModule(_selectedSchema.Id))
         {
             ViewStockLevelRow(rowView);
+            return;
+        }
+
+        if (_selectedSchema is not null && IsSalesInvoiceModule(_selectedSchema.Id))
+        {
+            ViewSalesInvoiceRow(rowView);
+            return;
+        }
+
+        if (_selectedSchema is not null && IsPurchaseModule(_selectedSchema.Id))
+        {
+            ViewPurchaseRow(rowView);
             return;
         }
 
@@ -4558,7 +4883,15 @@ public partial class MainWindow : Window
             return;
         }
 
-        var paymentWindow = new RecordPaymentWindow(rowView.Row) { Owner = this };
+        if (HasPendingPayment(rowView.Row))
+        {
+            MessageBox.Show(this, "A payment is already pending approval for this invoice.", "Record Payment", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var invoiceNo = ReadRowText(rowView.Row, "invoiceNo");
+        var approvedPaid = GetApprovedPaidAmount(DocumentPaymentStore.SaleDocumentType, invoiceNo, rowView.Row);
+        var paymentWindow = new RecordPaymentWindow(rowView.Row, approvedPaidOverride: approvedPaid) { Owner = this };
         if (paymentWindow.ShowDialog() != true)
         {
             return;
@@ -4584,6 +4917,14 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (HasPendingPayment(rowView.Row))
+        {
+            MessageBox.Show(this, "A payment is already pending approval for this purchase.", "Record Payment", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var purchaseNo = ReadRowText(rowView.Row, "purchaseNo");
+        var approvedPaid = GetApprovedPaidAmount(DocumentPaymentStore.PurchaseDocumentType, purchaseNo, rowView.Row);
         var paymentWindow = new RecordPaymentWindow(
             rowView.Row,
             documentNoColumn: "purchaseNo",
@@ -4593,7 +4934,8 @@ public partial class MainWindow : Window
             sectionTitle: "Purchase Details",
             documentNoLabel: "Purchase No:",
             partyLabel: "Supplier:",
-            dateLabel: "Purchase Date:") { Owner = this };
+            dateLabel: "Purchase Date:",
+            approvedPaidOverride: approvedPaid) { Owner = this };
 
         if (paymentWindow.ShowDialog() != true)
         {
@@ -4631,201 +4973,356 @@ public partial class MainWindow : Window
 
     private void ApplyInvoicePayment(DataRow invoiceRow, RecordPaymentWindow paymentWindow)
     {
-        var total = ReadDecimal(invoiceRow, "invoiceTotal", 0);
-        var existingPaid = ReadDecimal(invoiceRow, "paymentAmount", 0);
-        var paymentAmount = paymentWindow.PaymentAmount;
-        var nextPaid = existingPaid + paymentAmount;
-        if (total > 0 && nextPaid > total)
-        {
-            nextPaid = total;
-        }
+        var payment = _paymentRecordingService.RecordPendingPayment(
+            DocumentPaymentStore.SaleDocumentType,
+            invoiceRow,
+            "invoiceNo",
+            "customer",
+            "invoiceTotal",
+            paymentWindow.PaymentAmount,
+            paymentWindow.PaymentDate,
+            paymentWindow.PaymentMethod,
+            paymentWindow.PaymentAccount,
+            paymentWindow.ReferenceNo,
+            paymentWindow.Notes,
+            paymentWindow.IsChequePayment ? paymentWindow.ChequeNumber : null,
+            paymentWindow.IsChequePayment ? paymentWindow.ChequeBankName : null,
+            paymentWindow.IsChequePayment ? paymentWindow.ChequeExpectedCreditDate : null);
 
-        if (invoiceRow.Table.Columns.Contains("addPayment"))
-        {
-            invoiceRow["addPayment"] = "true";
-        }
-
-        if (invoiceRow.Table.Columns.Contains("paymentAmount"))
-        {
-            invoiceRow["paymentAmount"] = nextPaid.ToString("0.00", CultureInfo.InvariantCulture);
-        }
-
-        if (invoiceRow.Table.Columns.Contains("paymentMethod"))
-        {
-            invoiceRow["paymentMethod"] = paymentWindow.PaymentMethod;
-        }
-
-        if (invoiceRow.Table.Columns.Contains("paymentAccount"))
-        {
-            invoiceRow["paymentAccount"] = paymentWindow.PaymentAccount;
-        }
-
-        if (invoiceRow.Table.Columns.Contains("paymentReferenceNo"))
-        {
-            invoiceRow["paymentReferenceNo"] = paymentWindow.ReferenceNo;
-        }
-
-        if (invoiceRow.Table.Columns.Contains("paymentDate"))
-        {
-            invoiceRow["paymentDate"] = TransactionDateTimeHelper.ToStorage(paymentWindow.PaymentDate);
-        }
-
-        if (invoiceRow.Table.Columns.Contains("notes"))
-        {
-            var existingNotes = ReadRowText(invoiceRow, "notes");
-            var paymentNote = $"Payment {paymentAmount:0.00} recorded on {TransactionDateTimeHelper.ToStorage(paymentWindow.PaymentDate)}";
-            if (!string.IsNullOrWhiteSpace(paymentWindow.Notes))
-            {
-                paymentNote = $"{paymentNote} ({paymentWindow.Notes})";
-            }
-            invoiceRow["notes"] = string.IsNullOrWhiteSpace(existingNotes)
-                ? paymentNote
-                : $"{existingNotes}{Environment.NewLine}{paymentNote}";
-        }
-
-        if (invoiceRow.Table.Columns.Contains("paymentStatus"))
-        {
-            var status = "Unpaid";
-            if (total > 0 && nextPaid >= total)
-            {
-                status = "Paid";
-            }
-            else if (nextPaid > 0)
-            {
-                status = "Partial";
-            }
-
-            invoiceRow["paymentStatus"] = status;
-        }
-
-        RecordsGrid.Items.Refresh();
-        ApplyCurrentFilter();
+        UpdatePendingPaymentFlags(invoiceRow, payment);
         PersistSelectedModule();
-        var invoiceNo = ReadRowText(invoiceRow, "invoiceNo");
-        var statusMessage = $"Payment {paymentAmount:0.00} recorded against invoice {invoiceNo}.";
-        if (_selectedSchema is not null)
-        {
-            try
-            {
-                var voucherNo = _workflowService.RecordSalePayment(
-                    invoiceRow,
-                    _selectedSchema,
-                    paymentAmount,
-                    paymentWindow.PaymentDate,
-                    paymentWindow.PaymentMethod,
-                    paymentWindow.PaymentAccount);
-                if (!string.IsNullOrWhiteSpace(voucherNo))
-                {
-                    statusMessage += $" Journal voucher {voucherNo} created.";
-                }
-            }
-            catch (Exception ex)
-            {
-                statusMessage += $" GL payment voucher skipped: {ex.Message}";
-            }
-        }
-
-        StatusText.Text = statusMessage;
+        RefreshRecordsGridBindings();
+        ApplyCurrentFilter();
+        StatusText.Text = $"Payment {payment.PaymentId} submitted for approval against invoice {payment.DocumentNo}.";
     }
 
     private void ApplyPurchasePayment(DataRow purchaseRow, RecordPaymentWindow paymentWindow)
     {
-        var total = ReadDecimal(purchaseRow, "grandTotal", 0);
-        var existingPaid = ReadDecimal(purchaseRow, "paymentAmount", 0);
-        var paymentAmount = paymentWindow.PaymentAmount;
-        var nextPaid = existingPaid + paymentAmount;
-        if (total > 0 && nextPaid > total)
-        {
-            nextPaid = total;
-        }
+        var payment = _paymentRecordingService.RecordPendingPayment(
+            DocumentPaymentStore.PurchaseDocumentType,
+            purchaseRow,
+            "purchaseNo",
+            "supplier",
+            "grandTotal",
+            paymentWindow.PaymentAmount,
+            paymentWindow.PaymentDate,
+            paymentWindow.PaymentMethod,
+            paymentWindow.PaymentAccount,
+            paymentWindow.ReferenceNo,
+            paymentWindow.Notes,
+            paymentWindow.IsChequePayment ? paymentWindow.ChequeNumber : null,
+            paymentWindow.IsChequePayment ? paymentWindow.ChequeBankName : null,
+            paymentWindow.IsChequePayment ? paymentWindow.ChequeExpectedCreditDate : null);
 
-        if (purchaseRow.Table.Columns.Contains("addPayment"))
-        {
-            purchaseRow["addPayment"] = "true";
-        }
-
-        if (purchaseRow.Table.Columns.Contains("paymentAmount"))
-        {
-            purchaseRow["paymentAmount"] = nextPaid.ToString("0.00", CultureInfo.InvariantCulture);
-        }
-
-        if (purchaseRow.Table.Columns.Contains("paymentMethod"))
-        {
-            purchaseRow["paymentMethod"] = paymentWindow.PaymentMethod;
-        }
-
-        if (purchaseRow.Table.Columns.Contains("paymentAccount"))
-        {
-            purchaseRow["paymentAccount"] = paymentWindow.PaymentAccount;
-        }
-
-        if (purchaseRow.Table.Columns.Contains("paymentReferenceNo"))
-        {
-            purchaseRow["paymentReferenceNo"] = paymentWindow.ReferenceNo;
-        }
-
-        if (purchaseRow.Table.Columns.Contains("paymentDate"))
-        {
-            purchaseRow["paymentDate"] = TransactionDateTimeHelper.ToStorage(paymentWindow.PaymentDate);
-        }
-
-        if (purchaseRow.Table.Columns.Contains("notes"))
-        {
-            var existingNotes = ReadRowText(purchaseRow, "notes");
-            var paymentNote = $"Payment {paymentAmount:0.00} recorded on {TransactionDateTimeHelper.ToStorage(paymentWindow.PaymentDate)}";
-            if (!string.IsNullOrWhiteSpace(paymentWindow.Notes))
-            {
-                paymentNote = $"{paymentNote} ({paymentWindow.Notes})";
-            }
-
-            purchaseRow["notes"] = string.IsNullOrWhiteSpace(existingNotes)
-                ? paymentNote
-                : $"{existingNotes}{Environment.NewLine}{paymentNote}";
-        }
-
-        if (purchaseRow.Table.Columns.Contains("paymentStatus"))
-        {
-            var status = "Unpaid";
-            if (total > 0 && nextPaid >= total)
-            {
-                status = "Paid";
-            }
-            else if (nextPaid > 0)
-            {
-                status = "Partial";
-            }
-
-            purchaseRow["paymentStatus"] = status;
-        }
-
-        RecordsGrid.Items.Refresh();
-        ApplyCurrentFilter();
+        UpdatePendingPaymentFlags(purchaseRow, payment);
         PersistSelectedModule();
-        var purchaseNo = ReadRowText(purchaseRow, "purchaseNo");
-        var statusMessage = $"Payment {paymentAmount:0.00} recorded against purchase {purchaseNo}.";
-        if (_selectedSchema is not null)
+        RefreshRecordsGridBindings();
+        ApplyCurrentFilter();
+        StatusText.Text = $"Payment {payment.PaymentId} submitted for approval against purchase {payment.DocumentNo}.";
+    }
+
+    private void RowApprovePaymentButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button || button.DataContext is not DataRowView rowView || _selectedSchema is null)
         {
-            try
-            {
-                var voucherNo = _workflowService.RecordPurchasePayment(
-                    purchaseRow,
-                    _selectedSchema,
-                    paymentAmount,
-                    paymentWindow.PaymentDate,
-                    paymentWindow.PaymentMethod,
-                    paymentWindow.PaymentAccount);
-                if (!string.IsNullOrWhiteSpace(voucherNo))
-                {
-                    statusMessage += $" Journal voucher {voucherNo} created.";
-                }
-            }
-            catch (Exception ex)
-            {
-                statusMessage += $" GL payment voucher skipped: {ex.Message}";
-            }
+            return;
         }
 
-        StatusText.Text = statusMessage;
+        var (documentType, documentNo, totalColumn) = ResolvePaymentDocumentContext(rowView.Row);
+        if (string.IsNullOrWhiteSpace(documentNo))
+        {
+            return;
+        }
+
+        var pending = _documentPaymentStore.GetLatestPending(documentType, documentNo);
+        if (pending is null)
+        {
+            MessageBox.Show(this, "No pending payment was found for this document.", "Approve Payment", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var approvalWindow = new ApprovePaymentWindow(pending) { Owner = this };
+        if (approvalWindow.ShowDialog() != true || approvalWindow.Result is null)
+        {
+            return;
+        }
+
+        string? statusMessage = null;
+        if (documentType.Equals(DocumentPaymentStore.SaleDocumentType, StringComparison.OrdinalIgnoreCase))
+        {
+            statusMessage = ApproveSalePayment(rowView.Row, pending, approvalWindow.Result, totalColumn);
+        }
+        else if (documentType.Equals(DocumentPaymentStore.PurchaseDocumentType, StringComparison.OrdinalIgnoreCase))
+        {
+            statusMessage = ApprovePurchasePayment(rowView.Row, pending, approvalWindow.Result, totalColumn);
+        }
+
+        UpdatePendingPaymentFlags(rowView.Row, null);
+        PersistSelectedModule();
+        RefreshRecordsGridBindings();
+        ApplyCurrentFilter();
+        StatusText.Text = statusMessage ?? "Payment approved.";
+    }
+
+    private void RowRejectPaymentButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button || button.DataContext is not DataRowView rowView)
+        {
+            return;
+        }
+
+        var (documentType, documentNo, _) = ResolvePaymentDocumentContext(rowView.Row);
+        var pending = _documentPaymentStore.GetLatestPending(documentType, documentNo);
+        if (pending is null)
+        {
+            return;
+        }
+
+        var confirm = MessageBox.Show(
+            $"Reject payment {pending.PaymentId} for Rs. {pending.Amount:0.00}?",
+            "Reject Payment",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+        if (confirm != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        _paymentRecordingService.RejectPayment(pending, rowView.Row);
+        UpdatePendingPaymentFlags(rowView.Row, null);
+        PersistSelectedModule();
+        RefreshRecordsGridBindings();
+        ApplyCurrentFilter();
+        StatusText.Text = $"Payment {pending.PaymentId} rejected.";
+    }
+
+    private string ApproveSalePayment(
+        DataRow invoiceRow,
+        DocumentPaymentRecord pending,
+        PaymentApprovalResult approval,
+        string totalColumn)
+    {
+        var statusMessage = $"Payment {pending.PaymentId} approved for invoice {pending.DocumentNo}.";
+        var voucherNo = _paymentRecordingService.ApprovePayment(
+            pending,
+            approval,
+            invoiceRow,
+            totalColumn,
+            payment =>
+            {
+                if (_selectedSchema is null)
+                {
+                    return null;
+                }
+
+                try
+                {
+                    return _workflowService.RecordSalePayment(
+                        invoiceRow,
+                        _selectedSchema,
+                        payment.Amount,
+                        payment.CreditDate ?? payment.PaymentDate,
+                        payment.PaymentMethod,
+                        payment.PaymentAccount);
+                }
+                catch (Exception ex)
+                {
+                    statusMessage += $" GL payment voucher skipped: {ex.Message}";
+                    return null;
+                }
+            });
+
+        if (!string.IsNullOrWhiteSpace(voucherNo))
+        {
+            statusMessage += $" Journal voucher {voucherNo} created.";
+        }
+
+        return statusMessage;
+    }
+
+    private string ApprovePurchasePayment(
+        DataRow purchaseRow,
+        DocumentPaymentRecord pending,
+        PaymentApprovalResult approval,
+        string totalColumn)
+    {
+        var statusMessage = $"Payment {pending.PaymentId} approved for purchase {pending.DocumentNo}.";
+        var voucherNo = _paymentRecordingService.ApprovePayment(
+            pending,
+            approval,
+            purchaseRow,
+            totalColumn,
+            payment =>
+            {
+                if (_selectedSchema is null)
+                {
+                    return null;
+                }
+
+                try
+                {
+                    return _workflowService.RecordPurchasePayment(
+                        purchaseRow,
+                        _selectedSchema,
+                        payment.Amount,
+                        payment.CreditDate ?? payment.PaymentDate,
+                        payment.PaymentMethod,
+                        payment.PaymentAccount);
+                }
+                catch (Exception ex)
+                {
+                    statusMessage += $" GL payment voucher skipped: {ex.Message}";
+                    return null;
+                }
+            });
+
+        if (!string.IsNullOrWhiteSpace(voucherNo))
+        {
+            statusMessage += $" Journal voucher {voucherNo} created.";
+        }
+
+        return statusMessage;
+    }
+
+    private void ViewSalesInvoiceRow(DataRowView rowView)
+    {
+        if (_selectedSchema is null)
+        {
+            return;
+        }
+
+        var invoiceNo = ReadRowText(rowView.Row, "invoiceNo");
+        var chequePayment = ResolveChequePaymentForView(DocumentPaymentStore.SaleDocumentType, invoiceNo);
+        var initialValues = _selectedSchema.Fields.ToDictionary(
+            field => field.Key,
+            field => rowView.Row[field.Key]?.ToString() ?? string.Empty);
+
+        var wizard = new SalesWizardWindow(
+            isEditMode: true,
+            _documentLineStore,
+            _documentCalculationService,
+            initialValues,
+            isViewOnly: true,
+            chequePayment: chequePayment) { Owner = this };
+        wizard.ShowDialog();
+    }
+
+    private void ViewPurchaseRow(DataRowView rowView)
+    {
+        if (_selectedSchema is null)
+        {
+            return;
+        }
+
+        var purchaseNo = ReadRowText(rowView.Row, "purchaseNo");
+        var chequePayment = ResolveChequePaymentForView(DocumentPaymentStore.PurchaseDocumentType, purchaseNo);
+        var initialValues = _selectedSchema.Fields.ToDictionary(
+            field => field.Key,
+            field => rowView.Row[field.Key]?.ToString() ?? string.Empty);
+
+        var wizard = new PurchaseWizardWindow(
+            isEditMode: true,
+            _documentLineStore,
+            _documentCalculationService,
+            initialValues,
+            isViewOnly: true,
+            chequePayment: chequePayment) { Owner = this };
+        wizard.ShowDialog();
+    }
+
+    private DocumentPaymentRecord? ResolveChequePaymentForView(string documentType, string documentNo)
+    {
+        if (string.IsNullOrWhiteSpace(documentNo))
+        {
+            return null;
+        }
+
+        return _documentPaymentStore.GetForDocument(documentType, documentNo)
+            .FirstOrDefault(item => item.IsCheque && !string.IsNullOrWhiteSpace(item.ChequeNumber));
+    }
+
+    private static (string DocumentType, string DocumentNo, string TotalColumn) ResolvePaymentDocumentContext(DataRow row)
+    {
+        if (row.Table.Columns.Contains("invoiceNo"))
+        {
+            return (DocumentPaymentStore.SaleDocumentType, ReadRowText(row, "invoiceNo"), "invoiceTotal");
+        }
+
+        return (DocumentPaymentStore.PurchaseDocumentType, ReadRowText(row, "purchaseNo"), "grandTotal");
+    }
+
+    private decimal GetApprovedPaidAmount(string documentType, string documentNo, DataRow row)
+    {
+        if (string.IsNullOrWhiteSpace(documentNo))
+        {
+            return ReadDecimal(row, "paymentAmount", 0);
+        }
+
+        var approved = _documentPaymentStore.SumApprovedAmount(documentType, documentNo);
+        return approved > 0 ? approved : ReadDecimal(row, "paymentAmount", 0);
+    }
+
+    private static bool HasPendingPayment(DataRow row) =>
+        row.Table.Columns.Contains("pendingPaymentFlag") &&
+        ReadRowText(row, "pendingPaymentFlag").Equals("Yes", StringComparison.OrdinalIgnoreCase);
+
+    private void UpdatePendingPaymentFlags(DataRow row, DocumentPaymentRecord? pending)
+    {
+        if (!row.Table.Columns.Contains("pendingPaymentFlag"))
+        {
+            row.Table.Columns.Add("pendingPaymentFlag", typeof(string));
+        }
+
+        if (!row.Table.Columns.Contains("pendingPaymentId"))
+        {
+            row.Table.Columns.Add("pendingPaymentId", typeof(string));
+        }
+
+        if (pending is not null)
+        {
+            row["pendingPaymentFlag"] = "Yes";
+            row["pendingPaymentId"] = pending.PaymentId;
+            return;
+        }
+
+        var (documentType, documentNo, totalColumn) = ResolvePaymentDocumentContext(row);
+        var latestPending = _documentPaymentStore.GetLatestPending(documentType, documentNo);
+        row["pendingPaymentFlag"] = latestPending is null ? string.Empty : "Yes";
+        row["pendingPaymentId"] = latestPending?.PaymentId ?? string.Empty;
+        _paymentRecordingService.ApplyApprovedTotals(row, documentType, documentNo, totalColumn);
+    }
+
+    private void SyncDocumentPaymentColumns(DataTable table, string moduleId)
+    {
+        if (!table.Columns.Contains("pendingPaymentFlag"))
+        {
+            table.Columns.Add("pendingPaymentFlag", typeof(string));
+        }
+
+        if (!table.Columns.Contains("pendingPaymentId"))
+        {
+            table.Columns.Add("pendingPaymentId", typeof(string));
+        }
+
+        var documentType = IsSalesInvoiceModule(moduleId)
+            ? DocumentPaymentStore.SaleDocumentType
+            : DocumentPaymentStore.PurchaseDocumentType;
+        var documentNoColumn = IsSalesInvoiceModule(moduleId) ? "invoiceNo" : "purchaseNo";
+        var totalColumn = IsSalesInvoiceModule(moduleId) ? "invoiceTotal" : "grandTotal";
+
+        foreach (DataRow row in table.Rows)
+        {
+            var documentNo = ReadRowText(row, documentNoColumn);
+            if (string.IsNullOrWhiteSpace(documentNo))
+            {
+                continue;
+            }
+
+            var pending = _documentPaymentStore.GetLatestPending(documentType, documentNo);
+            row["pendingPaymentFlag"] = pending is null ? string.Empty : "Yes";
+            row["pendingPaymentId"] = pending?.PaymentId ?? string.Empty;
+            _paymentRecordingService.ApplyApprovedTotals(row, documentType, documentNo, totalColumn);
+        }
     }
 
     private void ConvertSalesOrderToInvoice(DataRowView salesOrderRow)
@@ -5229,6 +5726,16 @@ public partial class MainWindow : Window
 
             values = wizard.Values;
         }
+        else if (IsPaymentAccountsModule(_selectedSchema.Id))
+        {
+            var wizard = new PaymentAccountWizardWindow(isEditMode: true, initialValues: initialValues) { Owner = this };
+            if (wizard.ShowDialog() != true)
+            {
+                return;
+            }
+
+            values = wizard.Values;
+        }
         else
         {
             var editor = new RecordEditorWindow(
@@ -5553,7 +6060,23 @@ public partial class MainWindow : Window
         _recordStore.Save(_selectedSchema, storeTable);
         _selectedTable = storeTable;
         _activeView = _selectedTable.DefaultView;
+        SyncDocumentPaymentColumns(_selectedTable, _selectedSchema.Id);
         RecordsGrid.ItemsSource = _activeView;
+        ApplyCurrentFilter();
+        RecordsGrid.Items.Refresh();
+    }
+
+    private void RefreshRecordsGridBindings()
+    {
+        if (_activeView is null)
+        {
+            return;
+        }
+
+        var source = RecordsGrid.ItemsSource;
+        RecordsGrid.ItemsSource = null;
+        RecordsGrid.ItemsSource = source;
+        RecordsGrid.Items.Refresh();
     }
 
     private void SearchTextBox_OnTextChanged(object sender, TextChangedEventArgs e)

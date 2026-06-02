@@ -20,6 +20,7 @@ public partial class PosWindow : Window
     private readonly DocumentLineStore _lineStore;
     private readonly ErpWorkflowService _workflowService;
     private readonly PosHeldSaleStore _heldSaleStore;
+    private readonly SalesStockAvailabilityService _stockAvailability;
 
     private readonly ObservableCollection<DocumentLine> _cartLines = [];
     private readonly Dictionary<string, ProductCatalogItem> _lookupByBarcode = new(StringComparer.OrdinalIgnoreCase);
@@ -62,6 +63,7 @@ public partial class PosWindow : Window
         _lineStore = lineStore;
         _workflowService = workflowService;
         _heldSaleStore = new PosHeldSaleStore("AsapErpClone");
+        _stockAvailability = new SalesStockAvailabilityService(recordStore, schemaCatalog);
         _openingCashInHand = openingCashInHand;
 
         CartGrid.ItemsSource = _cartLines;
@@ -523,13 +525,28 @@ public partial class PosWindow : Window
 
     private void AddProductToCart(ProductCatalogItem product)
     {
+        var warehouse = ResolveWarehouse();
         var existing = FindExistingCartLine(product);
         if (existing is not null)
         {
+            var stockError = _stockAvailability.ValidateCartIncrement(product.Sku, product.Name, 1, _cartLines, warehouse);
+            if (!string.IsNullOrWhiteSpace(stockError))
+            {
+                MessageBox.Show(this, stockError, "Insufficient Stock", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
             existing.Quantity += 1;
         }
         else
         {
+            var stockError = _stockAvailability.ValidateCartIncrement(product.Sku, product.Name, 1, _cartLines, warehouse);
+            if (!string.IsNullOrWhiteSpace(stockError))
+            {
+                MessageBox.Show(this, stockError, "Insufficient Stock", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
             _cartLines.Add(new DocumentLine
             {
                 DocumentNo = string.Empty,
@@ -626,12 +643,19 @@ public partial class PosWindow : Window
             return;
         }
 
+        var warehouse = ResolveWarehouse();
+        var stockError = _stockAvailability.ValidateSaleLines(_cartLines, warehouse);
+        if (!string.IsNullOrWhiteSpace(stockError))
+        {
+            MessageBox.Show(this, stockError, "Insufficient Stock", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
         var salesSchema = _schemaCatalog.GetSchemaOrDefault("sales-list", "Sales Invoices");
         var salesTable = _recordStore.Load(salesSchema);
         var invoiceNo = GenerateNextDocumentNumber(salesTable, "invoiceNo", "INV");
         var invoiceDate = DateTime.Now;
         var customer = ResolveCustomerName();
-        var warehouse = ResolveWarehouse();
         var salesPerson = ResolveSalesPersonName();
         var discount = ReadDecimal(DiscountTextBox?.Text);
         var shipping = ReadDecimal(ShippingTextBox?.Text);

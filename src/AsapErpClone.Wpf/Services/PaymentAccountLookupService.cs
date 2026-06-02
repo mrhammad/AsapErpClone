@@ -14,47 +14,81 @@ public sealed class PaymentAccountLookupService
         _schemaCatalog = schemaCatalog;
     }
 
-    public IReadOnlyList<string> LoadPaymentAccountOptions(bool includePlaceholder = true)
+    public IReadOnlyList<string> LoadPaymentAccountOptions(bool includePlaceholder = true, bool activeOnly = true)
     {
         var options = new List<string>();
         if (includePlaceholder)
         {
-            options.Add("-- Select Account --");
+            options.Add("-- Select Payment Account --");
         }
 
         try
         {
-            var chartTable = _recordStore.Load(ResolveChartSchema());
-            var accounts = chartTable.Rows
-                .Cast<DataRow>()
-                .Where(IsSelectableChartAccount)
-                .Select(FormatChartAccountLabel)
-                .Where(label => !string.IsNullOrWhiteSpace(label))
+            var table = _recordStore.Load(ResolvePaymentAccountSchema());
+            var rows = table.Rows.Cast<DataRow>().ToList();
+            var accounts = rows
+                .Where(row => !activeOnly || IsActivePaymentAccount(row))
+                .Select(row => FormatPaymentAccountLabel(row, activeOnly: true))
+                .Where(name => !string.IsNullOrWhiteSpace(name))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(label => label, StringComparer.OrdinalIgnoreCase);
+                .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (activeOnly && accounts.Count == 0 && rows.Count > 0)
+            {
+                accounts = rows
+                    .Select(row => FormatPaymentAccountLabel(row, activeOnly: false))
+                    .Where(name => !string.IsNullOrWhiteSpace(name))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+            }
 
             options.AddRange(accounts);
         }
         catch
         {
-            // Keep placeholder only when chart of accounts cannot be loaded.
+            // Keep placeholder only when payment accounts cannot be loaded.
         }
 
         return options;
     }
 
+    public IReadOnlyList<string> LoadLinkedChartAccountOptions()
+    {
+        try
+        {
+            var chartTable = _recordStore.Load(ResolveChartSchema());
+            return chartTable.Rows
+                .Cast<DataRow>()
+                .Where(IsSelectableChartAccount)
+                .Select(FormatChartAccountLabel)
+                .Where(label => !string.IsNullOrWhiteSpace(label))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(label => label, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
     public void BindPaymentAccountComboBox(
         System.Windows.Controls.ComboBox comboBox,
-        string? selectedValue = null)
+        string? selectedValue = null,
+        bool activeOnly = true)
     {
-        var options = LoadPaymentAccountOptions().ToList();
+        var options = LoadPaymentAccountOptions(activeOnly: activeOnly).ToList();
         comboBox.ItemsSource = options;
+        comboBox.IsEditable = false;
 
         if (!string.IsNullOrWhiteSpace(selectedValue))
         {
-            var trimmed = selectedValue.Trim();
+            var trimmed = ExtractAccountName(selectedValue);
             var match = options.FirstOrDefault(item =>
-                item.Equals(trimmed, StringComparison.OrdinalIgnoreCase));
+                ExtractAccountName(item).Equals(trimmed, StringComparison.OrdinalIgnoreCase) ||
+                item.Equals(selectedValue.Trim(), StringComparison.OrdinalIgnoreCase));
             if (match is not null)
             {
                 comboBox.SelectedItem = match;
@@ -76,6 +110,128 @@ public sealed class PaymentAccountLookupService
     public static bool IsPlaceholderAccount(string? value) =>
         string.IsNullOrWhiteSpace(value) ||
         value.Trim().StartsWith("--", StringComparison.Ordinal);
+
+    public static string ExtractAccountName(string? displayLabel)
+    {
+        if (string.IsNullOrWhiteSpace(displayLabel))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = displayLabel.Trim();
+        var inactiveSuffix = " (Inactive)";
+        if (trimmed.EndsWith(inactiveSuffix, StringComparison.OrdinalIgnoreCase))
+        {
+            return trimmed[..^inactiveSuffix.Length].Trim();
+        }
+
+        return trimmed;
+    }
+
+    /// <summary>
+    /// Resolves the chart-of-accounts name linked to a payment account (e.g. "Bank Account" → "Bank").
+    /// </summary>
+    public string? TryResolveLinkedChartAccountName(string? paymentAccountLabel)
+    {
+        var paymentAccountName = ExtractAccountName(paymentAccountLabel);
+        if (string.IsNullOrWhiteSpace(paymentAccountName))
+        {
+            return null;
+        }
+
+        try
+        {
+            var table = _recordStore.Load(ResolvePaymentAccountSchema());
+            foreach (DataRow row in table.Rows)
+            {
+                if (!ReadText(row, "accountName").Equals(paymentAccountName, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var linked = ReadText(row, "linkedAccount");
+                return string.IsNullOrWhiteSpace(linked)
+                    ? null
+                    : ExtractChartAccountName(linked);
+            }
+        }
+        catch
+        {
+            // Fall back to method-based defaults when payment accounts cannot be loaded.
+        }
+
+        return null;
+    }
+
+    public bool IsKnownPaymentAccount(string? paymentAccountLabel)
+    {
+        var paymentAccountName = ExtractAccountName(paymentAccountLabel);
+        if (string.IsNullOrWhiteSpace(paymentAccountName))
+        {
+            return false;
+        }
+
+        try
+        {
+            var table = _recordStore.Load(ResolvePaymentAccountSchema());
+            return table.Rows.Cast<DataRow>().Any(row =>
+                ReadText(row, "accountName").Equals(paymentAccountName, StringComparison.OrdinalIgnoreCase));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static string ExtractChartAccountName(string? linkedAccountLabel)
+    {
+        if (string.IsNullOrWhiteSpace(linkedAccountLabel))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = linkedAccountLabel.Trim();
+        var dashIndex = trimmed.IndexOf(" - ", StringComparison.Ordinal);
+        if (dashIndex > 0 && dashIndex < trimmed.Length - 3)
+        {
+            return trimmed[(dashIndex + 3)..].Trim();
+        }
+
+        return trimmed;
+    }
+
+    private static bool IsActivePaymentAccount(DataRow row)
+    {
+        var status = ReadText(row, "status");
+        if (string.IsNullOrWhiteSpace(status))
+        {
+            return true;
+        }
+
+        if (status.Contains("Inactive", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return status.Contains("Active", StringComparison.OrdinalIgnoreCase) ||
+               !status.Contains("ComboBoxItem", StringComparison.Ordinal);
+    }
+
+    private static string FormatPaymentAccountLabel(DataRow row, bool activeOnly)
+    {
+        var name = ReadText(row, "accountName");
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            name = ReadText(row, "accountNo");
+        }
+
+        if (!activeOnly && !IsActivePaymentAccount(row))
+        {
+            return $"{name} (Inactive)";
+        }
+
+        return name;
+    }
 
     private static bool IsSelectableChartAccount(DataRow row)
     {
@@ -102,6 +258,33 @@ public sealed class PaymentAccountLookupService
         return string.IsNullOrWhiteSpace(accountCode)
             ? accountName
             : $"{accountCode} - {accountName}";
+    }
+
+    private ModuleSchema ResolvePaymentAccountSchema()
+    {
+        if (_schemaCatalog is not null)
+        {
+            return _schemaCatalog.GetSchemaOrDefault("accounting-payment-accounts", "Payment Accounts");
+        }
+
+        return new ModuleSchema
+        {
+            Id = "accounting-payment-accounts",
+            Title = "Payment Accounts",
+            StorageFile = "payment-accounts.json",
+            Fields =
+            [
+                new FieldSchema { Key = "accountName", Label = "Account Name", Required = true },
+                new FieldSchema { Key = "accountNumber", Label = "Account Number" },
+                new FieldSchema { Key = "bankName", Label = "Bank Name" },
+                new FieldSchema { Key = "branchName", Label = "Branch Name" },
+                new FieldSchema { Key = "linkedAccount", Label = "Linked Account" },
+                new FieldSchema { Key = "openingBalance", Label = "Opening Balance", Type = "currency" },
+                new FieldSchema { Key = "balance", Label = "Balance", Type = "currency" },
+                new FieldSchema { Key = "status", Label = "Status" },
+                new FieldSchema { Key = "notes", Label = "Notes", Type = "textarea" }
+            ]
+        };
     }
 
     private ModuleSchema ResolveChartSchema()

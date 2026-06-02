@@ -8,9 +8,14 @@ namespace AsapErpClone.Wpf.Views;
 
 public partial class RecordPaymentWindow : Window
 {
+    private readonly PaymentAccountLookupService _paymentAccountLookup;
     private readonly decimal _invoiceTotal;
     private readonly decimal _alreadyPaid;
     private readonly decimal _outstanding;
+
+    private string? _chequeNumber;
+    private string? _chequeBankName;
+    private DateTime? _chequeExpectedCreditDate;
 
     public RecordPaymentWindow(
         DataRow invoiceRow,
@@ -21,12 +26,17 @@ public partial class RecordPaymentWindow : Window
         string sectionTitle = "Invoice Details",
         string documentNoLabel = "Invoice No:",
         string partyLabel = "Customer:",
-        string dateLabel = "Invoice Date:")
+        string dateLabel = "Invoice Date:",
+        decimal? approvedPaidOverride = null)
     {
         InitializeComponent();
 
+        _paymentAccountLookup = new PaymentAccountLookupService(
+            new JsonRecordStore("AsapErpClone"),
+            new ConfigurationService(AppContext.BaseDirectory).LoadSchemaCatalog());
+
         _invoiceTotal = ReadDecimal(invoiceRow, totalColumn, 0);
-        _alreadyPaid = ReadDecimal(invoiceRow, "paymentAmount", 0);
+        _alreadyPaid = approvedPaidOverride ?? ReadDecimal(invoiceRow, "paymentAmount", 0);
         _outstanding = Math.Max(_invoiceTotal - _alreadyPaid, 0);
 
         DocumentSectionTitleText.Text = sectionTitle;
@@ -47,7 +57,9 @@ public partial class RecordPaymentWindow : Window
         MaxAmountText.Text = $"Maximum: {_outstanding:0.00}";
 
         PaymentMethodCombo.SelectedIndex = 0;
-        LoadPaymentAccounts();
+        _paymentAccountLookup.BindPaymentAccountComboBox(
+            PaymentAccountCombo,
+            ReadRowText(invoiceRow, "paymentAccount"));
     }
 
     public decimal PaymentAmount { get; private set; }
@@ -62,61 +74,38 @@ public partial class RecordPaymentWindow : Window
 
     public string Notes { get; private set; } = string.Empty;
 
-    private void LoadPaymentAccounts()
+    public string ChequeNumber => _chequeNumber ?? string.Empty;
+
+    public string ChequeBankName => _chequeBankName ?? string.Empty;
+
+    public DateTime? ChequeExpectedCreditDate => _chequeExpectedCreditDate;
+
+    public bool IsChequePayment =>
+        PaymentMethod.Contains("cheque", StringComparison.OrdinalIgnoreCase);
+
+    private void PaymentMethodCombo_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        var options = new List<string> { "-- Select Payment Account --" };
-        try
+        var paymentMethod = (PaymentMethodCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ??
+                            PaymentMethodCombo.Text.Trim();
+        if (!paymentMethod.Contains("cheque", StringComparison.OrdinalIgnoreCase))
         {
-            var configurationService = new ConfigurationService(AppContext.BaseDirectory);
-            var schemaCatalog = configurationService.LoadSchemaCatalog();
-            var chartSchema = schemaCatalog.GetSchemaOrDefault("accounting-chart-of-accounts", "Chart of Accounts");
-            var chartTable = new JsonRecordStore("AsapErpClone").Load(chartSchema);
-
-            var accounts = chartTable.Rows
-                .Cast<DataRow>()
-                .Where(IsSelectableChartAccount)
-                .Select(FormatChartAccountLabel)
-                .Where(label => !string.IsNullOrWhiteSpace(label))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(label => label, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            options.AddRange(accounts);
-        }
-        catch
-        {
-            // Keep placeholder only if chart of accounts cannot be loaded.
+            return;
         }
 
-        PaymentAccountCombo.ItemsSource = options;
-        PaymentAccountCombo.SelectedIndex = 0;
-    }
-
-    private static bool IsSelectableChartAccount(DataRow row)
-    {
-        var accountName = ReadRowText(row, "accountName");
-        if (string.IsNullOrWhiteSpace(accountName))
+        var chequeWindow = new ChequeDetailsWindow(_chequeNumber, _chequeBankName, _chequeExpectedCreditDate)
         {
-            return false;
-        }
-
-        var status = ReadRowText(row, "status", "Active");
-        if (!status.Equals("Active", StringComparison.OrdinalIgnoreCase))
+            Owner = this
+        };
+        if (chequeWindow.ShowDialog() == true)
         {
-            return false;
+            _chequeNumber = chequeWindow.ChequeNumber;
+            _chequeBankName = chequeWindow.BankName;
+            _chequeExpectedCreditDate = chequeWindow.ExpectedCreditDate;
+            if (string.IsNullOrWhiteSpace(ReferenceTextBox.Text))
+            {
+                ReferenceTextBox.Text = _chequeNumber;
+            }
         }
-
-        var accountClass = ReadRowText(row, "accountClass", "Detail Account");
-        return !accountClass.Contains("Header", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static string FormatChartAccountLabel(DataRow row)
-    {
-        var accountCode = ReadRowText(row, "accountCode");
-        var accountName = ReadRowText(row, "accountName");
-        return string.IsNullOrWhiteSpace(accountCode)
-            ? accountName
-            : $"{accountCode} - {accountName}";
     }
 
     private void RecordPaymentButton_OnClick(object sender, RoutedEventArgs e)
@@ -148,8 +137,7 @@ public partial class RecordPaymentWindow : Window
         }
 
         var paymentAccount = PaymentAccountCombo.SelectedItem?.ToString() ?? PaymentAccountCombo.Text.Trim();
-        if (string.IsNullOrWhiteSpace(paymentAccount) ||
-            paymentAccount.Equals("-- Select Payment Account --", StringComparison.OrdinalIgnoreCase))
+        if (PaymentAccountLookupService.IsPlaceholderAccount(paymentAccount))
         {
             MessageBox.Show(this, "Payment Account is required.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
@@ -158,20 +146,40 @@ public partial class RecordPaymentWindow : Window
         PaymentAmount = amount;
         PaymentDate = TransactionDateTimeHelper.FromDatePicker(PaymentDatePicker.SelectedDate);
         PaymentMethod = paymentMethod;
-        PaymentAccount = ExtractChartAccountName(paymentAccount);
+        PaymentAccount = PaymentAccountLookupService.ExtractAccountName(
+            PaymentAccountCombo.SelectedItem?.ToString() ?? PaymentAccountCombo.Text.Trim());
         ReferenceNo = ReferenceTextBox.Text.Trim();
         Notes = NotesTextBox.Text.Trim();
 
+        if (paymentMethod.Contains("cheque", StringComparison.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrWhiteSpace(_chequeNumber))
+            {
+                var chequeWindow = new ChequeDetailsWindow { Owner = this };
+                if (chequeWindow.ShowDialog() != true)
+                {
+                    return;
+                }
+
+                _chequeNumber = chequeWindow.ChequeNumber;
+                _chequeBankName = chequeWindow.BankName;
+                _chequeExpectedCreditDate = chequeWindow.ExpectedCreditDate;
+            }
+
+            if (string.IsNullOrWhiteSpace(_chequeNumber))
+            {
+                MessageBox.Show(this, "Cheque Number is required.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(ReferenceNo))
+            {
+                ReferenceNo = _chequeNumber;
+            }
+        }
+
         DialogResult = true;
         Close();
-    }
-
-    private static string ExtractChartAccountName(string selectedLabel)
-    {
-        var separatorIndex = selectedLabel.LastIndexOf(" - ", StringComparison.Ordinal);
-        return separatorIndex >= 0
-            ? selectedLabel[(separatorIndex + 3)..].Trim()
-            : selectedLabel.Trim();
     }
 
     private static string ReadRowText(DataRow row, string columnName, string fallback = "")
