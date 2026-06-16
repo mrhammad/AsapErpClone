@@ -202,7 +202,7 @@ public sealed class CustomerReportService
             InvoiceNo = ReportDataHelper.ReadText(row, "invoiceNo"),
             Customer = ReportDataHelper.ReadText(row, "customer"),
             Date = date,
-            DateDisplay = ReportDataHelper.FormatDate(date),
+            DateDisplay = ReportDataHelper.FormatTransactionDateTime(date),
             Total = total,
             Paid = paid,
             Balance = Math.Max(total - paid, 0),

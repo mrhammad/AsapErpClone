@@ -40,12 +40,10 @@ public sealed class SalesRepresentativeReportService
                 var customer = ReportDataHelper.ReadText(row, "customer");
                 var location = ReportDataHelper.ReadText(row, "warehouse");
                 var salesRep = ReportDataHelper.ReadText(row, "salesRep");
-                if (string.IsNullOrWhiteSpace(salesRep))
-                {
-                    salesRep = contacts.TryGetValue(customer, out var contact) ? contact.Manager : string.Empty;
-                }
+                contacts.TryGetValue(customer, out var contact);
+                var clientManager = contact?.Manager ?? string.Empty;
 
-                if (!ReportFilterHelper.MatchesOption(filter.OptionOne, salesRep, "All Users"))
+                if (!ReportFilterHelper.MatchesOption(filter.OptionOne, salesRep, "All"))
                 {
                     return null;
                 }
@@ -55,7 +53,7 @@ public sealed class SalesRepresentativeReportService
                     return null;
                 }
 
-                if (!ReportFilterHelper.MatchesOption(filter.OptionThree, contacts.TryGetValue(customer, out var info) ? info.Manager : string.Empty, "All"))
+                if (!ReportFilterHelper.MatchesOption(filter.OptionThree, clientManager, "All"))
                 {
                     return null;
                 }
@@ -64,10 +62,10 @@ public sealed class SalesRepresentativeReportService
                 var paid = ReportDataHelper.ReadDecimal(row, "paymentAmount");
                 return new ReportTableRow
                 {
-                    Col2 = ReportDataHelper.FormatDate(date) + " " + date.ToString("hh:mm tt", CultureInfo.InvariantCulture),
+                    Col2 = ReportDataHelper.FormatTransactionDateTime(date),
                     Col3 = ReportDataHelper.ReadText(row, "invoiceNo"),
                     Col4 = customer,
-                    Col5 = salesRep,
+                    Col5 = clientManager,
                     Col6 = location,
                     Col7 = ReportDataHelper.ReadText(row, "paymentStatus", "Unpaid"),
                     Col8 = ReportDataHelper.FormatAmount(total),
@@ -92,7 +90,7 @@ public sealed class SalesRepresentativeReportService
             ListTitle = "Sales Representative Report",
             FilterSummary = ReportDataHelper.BuildDateFilterSummary(
                 filter,
-                ("User", filter.OptionOne),
+                ("Sales Rep", filter.OptionOne),
                 ("Location", filter.OptionTwo),
                 ("Client Manager", filter.OptionThree)),
             Columns =

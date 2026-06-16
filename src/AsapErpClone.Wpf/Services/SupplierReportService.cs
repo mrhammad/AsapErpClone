@@ -174,7 +174,7 @@ public sealed class SupplierReportService
             PurchaseNo = ReportDataHelper.ReadText(row, "purchaseNo"),
             Supplier = ReportDataHelper.ReadText(row, "supplier"),
             Date = date,
-            DateDisplay = ReportDataHelper.FormatDate(date),
+            DateDisplay = ReportDataHelper.FormatTransactionDateTime(date),
             Total = total,
             Paid = paid,
             Balance = Math.Max(total - paid, 0),

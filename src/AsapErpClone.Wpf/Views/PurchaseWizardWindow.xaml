@@ -6,9 +6,9 @@
         Title="Create Purchase"
         Width="1180"
         Height="800"
-        MinWidth="1020"
+        MinWidth="720"
         MinHeight="700"
-        WindowStartupLocation="CenterOwner">
+        WindowStartupLocation="CenterScreen">
     <Window.Resources>
         <converters:LineAmountConverter x:Key="LineAmountConverter" />
         <Style x:Key="InlineItemsHeaderStyle" TargetType="DataGridColumnHeader">
@@ -53,11 +53,27 @@
 
         <ScrollViewer VerticalScrollBarVisibility="Auto">
             <StackPanel>
-                <TextBlock x:Name="HeaderTitleText"
-                           FontSize="22"
-                           FontWeight="Bold"
-                           Margin="0,0,0,12"
-                           Text="Purchases Create" />
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="HeaderTitleText"
+                               Grid.Column="0"
+                               FontSize="22"
+                               FontWeight="Bold"
+                               VerticalAlignment="Center"
+                               Text="Purchases Create" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                        <Button x:Name="PrintDocumentButton"
+                                Content="Print"
+                                Margin="0,0,8,0"
+                                Click="PrintDocumentButton_OnClick" />
+                        <Button x:Name="SavePdfButton"
+                                Content="Save PDF"
+                                Click="SavePdfButton_OnClick" />
+                    </StackPanel>
+                </Grid>
 
                 <Border BorderBrush="#D6DCE2"
                         BorderThickness="1"
@@ -77,29 +93,14 @@
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
 
-                        <DockPanel Grid.Row="0" Grid.ColumnSpan="3" Margin="0,0,0,8">
-                            <TextBlock Text="Basic Purchase Information"
-                                       FontWeight="Bold"
-                                       FontSize="16"
-                                       VerticalAlignment="Center" />
-                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-                                <Button Content="Create Direct Purchase"
-                                        Width="155"
-                                        Margin="0,0,8,0"
-                                        Click="DirectPurchaseButton_OnClick" />
-                                <Button Content="Convert Existing PO"
-                                        Width="145"
-                                        Style="{StaticResource SuccessActionButtonStyle}"
-                                        Click="ShowPendingOrdersButton_OnClick" />
-                            </StackPanel>
-                        </DockPanel>
+                        <TextBlock Grid.Row="0"
+                                   Grid.ColumnSpan="3"
+                                   Text="Basic Purchase Information"
+                                   FontWeight="Bold"
+                                   FontSize="16"
+                                   Margin="0,0,0,8" />
 
                         <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,8,8">
-                            <TextBlock Text="Purchase No *" Margin="0,0,0,4" />
-                            <TextBox x:Name="PurchaseNoTextBox"
-                                     TextChanged="PurchaseNoTextBox_OnTextChanged" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="1" Grid.Column="1" Margin="8,0,8,8">
                             <TextBlock Text="Supplier *" Margin="0,0,0,4" />
                             <ComboBox x:Name="SupplierComboBox"
                                       IsEditable="True"
@@ -107,29 +108,38 @@
                                       SelectionChanged="SupplierComboBox_OnSelectionChanged"
                                       LostFocus="SupplierComboBox_OnLostFocus" />
                         </StackPanel>
+                        <StackPanel Grid.Row="1" Grid.Column="1" Margin="8,0,8,8">
+                            <TextBlock Text="Purchase Order" Margin="0,0,0,4" />
+                            <ComboBox x:Name="PurchaseOrderComboBox"
+                                      DisplayMemberPath="DisplayText"
+                                      SelectedValuePath="PoNo"
+                                      SelectionChanged="PurchaseOrderComboBox_OnSelectionChanged"
+                                      IsEditable="False" />
+                        </StackPanel>
                         <StackPanel Grid.Row="1" Grid.Column="2" Margin="8,0,0,8">
                             <TextBlock Text="Reference / Invoice No" Margin="0,0,0,4" />
                             <TextBox x:Name="ReferenceInvoiceTextBox" />
                         </StackPanel>
 
                         <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,8,8">
+                            <TextBlock Text="Purchase No *" Margin="0,0,0,4" />
+                            <TextBox x:Name="PurchaseNoTextBox"
+                                     TextChanged="PurchaseNoTextBox_OnTextChanged" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="2" Grid.Column="1" Margin="8,0,8,8">
                             <TextBlock Text="Purchase Date *" Margin="0,0,0,4" />
                             <DatePicker x:Name="PurchaseDatePicker"
                                         SelectedDateChanged="PurchaseDatePicker_OnSelectedDateChanged" />
                         </StackPanel>
-                        <StackPanel Grid.Row="2" Grid.Column="1" Margin="8,0,8,8">
+                        <StackPanel Grid.Row="2" Grid.Column="2" Margin="8,0,0,8">
                             <TextBlock Text="Terms (Days)" Margin="0,0,0,4" />
                             <TextBox x:Name="TermDaysTextBox" />
                         </StackPanel>
-                        <StackPanel Grid.Row="2" Grid.Column="2" Margin="8,0,0,8">
+
+                        <StackPanel Grid.Row="3" Grid.Column="0" Margin="0,0,8,8">
                             <TextBlock Text="Location *" Margin="0,0,0,4" />
                             <ComboBox x:Name="LocationComboBox"
                                       IsEditable="True" />
-                        </StackPanel>
-
-                        <StackPanel Grid.Row="3" Grid.Column="0" Margin="0,0,8,8">
-                            <TextBlock Text="Select Purchase Order" Margin="0,0,0,4" />
-                            <TextBox x:Name="PurchaseOrderNoTextBox" />
                         </StackPanel>
                         <StackPanel Grid.Row="3" Grid.Column="1" Margin="8,0,8,8">
                             <TextBlock Text="Status" Margin="0,0,0,4" />
@@ -138,126 +148,6 @@
                                 <ComboBoxItem Content="Posted" />
                                 <ComboBoxItem Content="Received" />
                             </ComboBox>
-                        </StackPanel>
-                    </Grid>
-                </Border>
-
-                <Border x:Name="PendingPurchaseOrdersBorder"
-                        BorderBrush="#F59E0B"
-                        BorderThickness="1"
-                        CornerRadius="8"
-                        Background="#FFFBEB"
-                        Padding="10"
-                        Margin="0,0,0,10"
-                        Visibility="Collapsed">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-                        </Grid.RowDefinitions>
-
-                        <TextBlock Grid.Row="0"
-                                   Text="Pending Purchase Orders"
-                                   FontWeight="Bold"
-                                   FontSize="16"
-                                   Foreground="#9A3412"
-                                   Margin="0,0,0,4" />
-                        <TextBlock Grid.Row="1"
-                                   x:Name="PendingPurchaseOrdersHintText"
-                                   Text="Select supplier to load purchase orders for conversion."
-                                   Foreground="#7C2D12"
-                                   Margin="0,0,0,8" />
-                        <DataGrid Grid.Row="2"
-                                  x:Name="PendingPurchaseOrdersGrid"
-                                  AutoGenerateColumns="False"
-                                  CanUserAddRows="False"
-                                  IsReadOnly="True"
-                                  HeadersVisibility="Column"
-                                  MinHeight="110">
-                            <DataGrid.Columns>
-                                <DataGridTextColumn Header="PO #" Binding="{Binding PoNo}" Width="150" />
-                                <DataGridTextColumn Header="PO Date" Binding="{Binding PoDateText}" Width="150" />
-                                <DataGridTextColumn Header="Expected" Binding="{Binding ExpectedDateText}" Width="150" />
-                                <DataGridTextColumn Header="Amount" Binding="{Binding AmountText}" Width="140" />
-                                <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="120" />
-                                <DataGridTemplateColumn Header="Action" Width="165">
-                                    <DataGridTemplateColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <Button Content="Convert to Purchase"
-                                                    Width="145"
-                                                    Height="28"
-                                                    Style="{StaticResource SuccessActionButtonStyle}"
-                                                    Tag="{Binding PoNo}"
-                                                    Click="ConvertPurchaseOrderButton_OnClick" />
-                                        </DataTemplate>
-                                    </DataGridTemplateColumn.CellTemplate>
-                                </DataGridTemplateColumn>
-                            </DataGrid.Columns>
-                        </DataGrid>
-                    </Grid>
-                </Border>
-
-                <controls:ChequeDetailsDisplayPanel x:Name="ChequeDetailsPanel" />
-
-                <Border x:Name="PaymentInformationBorder"
-                        BorderBrush="#D6DCE2"
-                        BorderThickness="1"
-                        CornerRadius="8"
-                        Padding="10"
-                        Margin="0,0,0,10">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-
-                        <StackPanel Grid.Row="0" Grid.ColumnSpan="3" Margin="0,0,0,8">
-                            <TextBlock Text="Payment Information"
-                                       FontWeight="Bold"
-                                       FontSize="16" />
-                            <CheckBox x:Name="AddPaymentCheckBox"
-                                      Margin="0,6,0,0"
-                                      Content="Record payment with purchase"
-                                      Checked="PaymentToggle_OnChanged"
-                                      Unchecked="PaymentToggle_OnChanged" />
-                        </StackPanel>
-
-                        <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,8,8">
-                            <TextBlock Text="Payment Amount" Margin="0,0,0,4" />
-                            <TextBox x:Name="PaymentAmountTextBox"
-                                     TextChanged="PaymentAmountTextBox_OnTextChanged" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="1" Grid.Column="1" Margin="8,0,8,8">
-                            <TextBlock Text="Payment Method" Margin="0,0,0,4" />
-                            <ComboBox x:Name="PaymentMethodComboBox"
-                                      IsEditable="True">
-                                <ComboBoxItem Content="Cash" />
-                                <ComboBoxItem Content="Bank Transfer" />
-                                <ComboBoxItem Content="Cheque" />
-                                <ComboBoxItem Content="Card" />
-                            </ComboBox>
-                        </StackPanel>
-                        <StackPanel Grid.Row="1" Grid.Column="2" Margin="8,0,0,8">
-                            <TextBlock Text="Payment Date" Margin="0,0,0,4" />
-                            <DatePicker x:Name="PaymentDatePicker" />
-                        </StackPanel>
-
-                        <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,8,0">
-                            <TextBlock Text="Payment Account" Margin="0,0,0,4" />
-                            <ComboBox x:Name="PaymentAccountComboBox"
-                                      MinHeight="32"
-                                      IsEditable="False" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="2" Grid.Column="1" Margin="8,0,8,0">
-                            <TextBlock Text="Payment Reference No" Margin="0,0,0,4" />
-                            <TextBox x:Name="PaymentReferenceNoTextBox" />
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -431,7 +321,8 @@
                 <Border BorderBrush="#D6DCE2"
                         BorderThickness="1"
                         CornerRadius="8"
-                        Padding="10">
+                        Padding="10"
+                        Margin="0,0,0,10">
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
@@ -447,6 +338,69 @@
                         </StackPanel>
                     </Grid>
                 </Border>
+
+                <controls:ChequeDetailsDisplayPanel x:Name="ChequeDetailsPanel" />
+
+                <Border x:Name="PaymentInformationBorder"
+                        BorderBrush="#D6DCE2"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="10">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Row="0" Grid.ColumnSpan="3" Margin="0,0,0,8">
+                            <TextBlock Text="Payment Information"
+                                       FontWeight="Bold"
+                                       FontSize="16" />
+                            <CheckBox x:Name="AddPaymentCheckBox"
+                                      Margin="0,6,0,0"
+                                      Content="Record payment with purchase"
+                                      Checked="PaymentToggle_OnChanged"
+                                      Unchecked="PaymentToggle_OnChanged" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,8,8">
+                            <TextBlock Text="Payment Amount" Margin="0,0,0,4" />
+                            <TextBox x:Name="PaymentAmountTextBox"
+                                     TextChanged="PaymentAmountTextBox_OnTextChanged" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="1" Grid.Column="1" Margin="8,0,8,8">
+                            <TextBlock Text="Payment Method" Margin="0,0,0,4" />
+                            <ComboBox x:Name="PaymentMethodComboBox"
+                                      IsEditable="True">
+                                <ComboBoxItem Content="Cash" />
+                                <ComboBoxItem Content="Bank Transfer" />
+                                <ComboBoxItem Content="Cheque" />
+                                <ComboBoxItem Content="Card" />
+                            </ComboBox>
+                        </StackPanel>
+                        <StackPanel Grid.Row="1" Grid.Column="2" Margin="8,0,0,8">
+                            <TextBlock Text="Payment Date" Margin="0,0,0,4" />
+                            <DatePicker x:Name="PaymentDatePicker" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,8,0">
+                            <TextBlock Text="Payment Account" Margin="0,0,0,4" />
+                            <ComboBox x:Name="PaymentAccountComboBox"
+                                      MinHeight="32"
+                                      IsEditable="False" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="2" Grid.Column="1" Margin="8,0,8,0">
+                            <TextBlock Text="Payment Reference No" Margin="0,0,0,4" />
+                            <TextBox x:Name="PaymentReferenceNoTextBox" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
             </StackPanel>
         </ScrollViewer>
 
@@ -457,7 +411,6 @@
             <Button x:Name="SaveButton"
                     Content="Create Purchase"
                     Style="{StaticResource PrimaryActionButtonStyle}"
-                    Width="130"
                     Margin="0,0,8,0"
                     Click="SaveButton_OnClick" />
             <Button x:Name="CancelButton"

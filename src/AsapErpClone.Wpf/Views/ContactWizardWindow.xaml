@@ -6,7 +6,7 @@
         Height="760"
         MinWidth="860"
         MinHeight="680"
-        WindowStartupLocation="CenterOwner">
+        WindowStartupLocation="CenterScreen">
     <Grid Margin="12">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -284,7 +284,9 @@
 
                         <StackPanel Grid.Row="3" Grid.Column="0" Margin="0,0,8,8">
                             <TextBlock Text="Client Manager" Margin="0,0,0,4" />
-                            <TextBox x:Name="ClientManagerTextBox" />
+                            <ComboBox x:Name="ClientManagerComboBox"
+                                      IsEditable="True"
+                                      StaysOpenOnEdit="True" />
                         </StackPanel>
                     </Grid>
 
@@ -337,13 +339,11 @@
             <Button x:Name="NextButton"
                     Content="Next"
                     Style="{StaticResource PrimaryActionButtonStyle}"
-                    Width="90"
                     Margin="0,0,8,0"
                     Click="NextButton_OnClick" />
             <Button x:Name="SaveButton"
                     Content="Save Contact"
                     Style="{StaticResource SuccessActionButtonStyle}"
-                    Width="110"
                     Margin="0,0,8,0"
                     Click="SaveButton_OnClick" />
             <Button Content="Cancel"

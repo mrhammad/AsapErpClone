@@ -13,11 +13,14 @@ public partial class PurchaseReturnWizardWindow : Window
     private readonly bool _isEditMode;
     private readonly DocumentLineStore _lineStore;
     private readonly JsonRecordStore _recordStore;
+    private readonly ErpWorkflowService _workflowService;
+    private readonly ReturnPostingService _returnPostingService;
     private readonly ModuleSchema _purchaseSchema = BuildPurchaseSchema();
     private readonly List<PurchaseOption> _purchaseOptions = [];
     private readonly ObservableCollection<ReturnLineItem> _returnLines = [];
     private bool _isInitializing;
     private decimal _loadedSettledAmount;
+    private decimal _previousReturnAmount;
     private string _loadedSettlementStatus = "Pending Settlement";
     private string _loadedSettlementNotes = string.Empty;
     private string _loadedSettlementMethod = string.Empty;
@@ -27,12 +30,16 @@ public partial class PurchaseReturnWizardWindow : Window
     public PurchaseReturnWizardWindow(
         bool isEditMode,
         DocumentLineStore lineStore,
+        ErpWorkflowService workflowService,
         IDictionary<string, string>? initialValues = null)
     {
         InitializeComponent();
         _isEditMode = isEditMode;
         _lineStore = lineStore;
+        _workflowService = workflowService;
         _recordStore = new JsonRecordStore("AsapErpClone");
+        var schemaCatalog = new ConfigurationService(AppContext.BaseDirectory).LoadSchemaCatalog();
+        _returnPostingService = new ReturnPostingService(_recordStore, schemaCatalog);
         HeaderTitleText.Text = isEditMode ? "Edit Purchase Return" : "Create Purchase Return";
         ReturnDatePicker.SelectedDate = DateTime.Today;
         ReturnItemsGrid.ItemsSource = _returnLines;
@@ -110,6 +117,7 @@ public partial class PurchaseReturnWizardWindow : Window
         ReturnDatePicker.SelectedDate = ParseDate(GetValue(values, "returnDate")) ?? DateTime.Today;
         NotesTextBox.Text = GetValue(values, "reason");
         _loadedSettledAmount = ReadDecimal(GetValue(values, "settledAmount"));
+        _previousReturnAmount = ReadDecimal(GetValue(values, "returnAmount"));
         _loadedSettlementStatus = GetValue(values, "settlementStatus", "Pending Settlement");
         _loadedSettlementNotes = GetValue(values, "settlementNotes");
         _loadedSettlementMethod = GetValue(values, "settlementMethod");
@@ -587,7 +595,64 @@ public partial class PurchaseReturnWizardWindow : Window
                 Warehouse = selectedPurchase.Warehouse
             })
             .ToList();
+
+        var previousLines = _lineStore.Load("purchase-return-lines.json", returnNo);
+        var returnDate = TransactionDateTimeHelper.TryParseNullable(Values["returnDate"]) ?? DateTime.Today;
+        try
+        {
+            _workflowService.ApplyPurchaseReturnStock(
+                previousLines,
+                returnLines,
+                selectedPurchase.Warehouse,
+                returnDate);
+        }
+        catch (InvalidOperationException ex)
+        {
+            MessageBox.Show(this, ex.Message, "Stock Update", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
         _lineStore.Save("purchase-return-lines.json", returnNo, returnLines);
+
+        try
+        {
+            _returnPostingService.PostPurchaseReturn(
+                returnNo,
+                returnDate,
+                returnAmount);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                this,
+                $"Return saved, but GL posting failed: {ex.Message}",
+                "Return Posting",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+
+        var returnBalanceDelta = returnAmount - _previousReturnAmount;
+        if (returnBalanceDelta != 0m)
+        {
+            try
+            {
+                _workflowService.AdjustContactBalance(
+                    selectedPurchase.Supplier,
+                    "Supplier",
+                    -returnBalanceDelta);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    this,
+                    $"Return saved, but contact balance could not be updated: {ex.Message}",
+                    "Contact Balance",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+        }
+
+        _previousReturnAmount = returnAmount;
 
         if (settlementAmountThisSave > 0)
         {

@@ -44,13 +44,36 @@ public sealed class ErpWorkflowService
         _productLocationInventory = new ProductLocationInventoryService(recordStore, schemaCatalog);
     }
 
+    public string? RecordContactOpeningPayment(
+        string contactKey,
+        string customerName,
+        decimal paymentAmount,
+        DateTime paymentDate,
+        string paymentMethod,
+        string paymentAccountLabel,
+        DocumentPaymentRecord? paymentDetails = null)
+    {
+        _postingSetup.EnsureRequiredAccounts();
+        return _paymentJournal.TryCreateContactOpeningPaymentVoucher(
+            contactKey,
+            customerName,
+            paymentAmount,
+            paymentDate,
+            paymentMethod,
+            paymentAccountLabel,
+            "contacts",
+            isPosted: true,
+            paymentDetails: paymentDetails);
+    }
+
     public string? RecordSalePayment(
         DataRow invoiceRow,
         ModuleSchema salesSchema,
         decimal paymentAmount,
         DateTime paymentDate,
         string paymentMethod,
-        string paymentAccountLabel)
+        string paymentAccountLabel,
+        DocumentPaymentRecord? paymentDetails = null)
     {
         _postingSetup.EnsureRequiredAccounts();
         var invoiceNo = ReadValue(invoiceRow, "invoiceNo");
@@ -62,7 +85,8 @@ public sealed class ErpWorkflowService
             paymentMethod,
             paymentAccountLabel,
             salesSchema.Id,
-            isPosted: isPosted);
+            isPosted: isPosted,
+            paymentDetails: paymentDetails);
     }
 
     public string? RecordPurchasePayment(
@@ -71,7 +95,8 @@ public sealed class ErpWorkflowService
         decimal paymentAmount,
         DateTime paymentDate,
         string paymentMethod,
-        string paymentAccountLabel)
+        string paymentAccountLabel,
+        DocumentPaymentRecord? paymentDetails = null)
     {
         _postingSetup.EnsureRequiredAccounts();
         var purchaseNo = ReadValue(purchaseRow, "purchaseNo");
@@ -83,7 +108,118 @@ public sealed class ErpWorkflowService
             paymentMethod,
             paymentAccountLabel,
             purchaseSchema.Id,
-            isPosted: isPosted);
+            isPosted: isPosted,
+            paymentDetails: paymentDetails);
+    }
+
+    public void ApplySalesReturnStock(
+        IReadOnlyList<DocumentLine> previousLines,
+        IReadOnlyList<DocumentLine> currentLines,
+        string defaultWarehouse,
+        DateTime? returnDate = null)
+    {
+        if (string.IsNullOrWhiteSpace(defaultWarehouse))
+        {
+            defaultWarehouse = "Main Warehouse";
+        }
+
+        var previousTotals = AggregateReturnLineQuantities(previousLines, defaultWarehouse);
+        var currentTotals = AggregateReturnLineQuantities(currentLines, defaultWarehouse);
+        var keys = previousTotals.Keys.Union(currentTotals.Keys, StringComparer.OrdinalIgnoreCase).ToList();
+        foreach (var key in keys)
+        {
+            previousTotals.TryGetValue(key, out var previousLine);
+            currentTotals.TryGetValue(key, out var currentLine);
+            var previousQty = previousLine?.Quantity ?? 0m;
+            var currentQty = currentLine?.Quantity ?? 0m;
+            var delta = currentQty - previousQty;
+            if (delta == 0m)
+            {
+                continue;
+            }
+
+            var line = currentLine ?? previousLine!;
+            if (!ShouldTrackStock(line.Sku))
+            {
+                continue;
+            }
+
+            var productName = string.IsNullOrWhiteSpace(line.ProductName) ? line.Sku : line.ProductName;
+            if (delta > 0m)
+            {
+                ApplyStockChange(
+                    line.Sku,
+                    productName,
+                    line.Warehouse,
+                    delta,
+                    isInbound: true,
+                    returnDate);
+                continue;
+            }
+
+            ApplyStockChange(
+                line.Sku,
+                productName,
+                line.Warehouse,
+                Math.Abs(delta),
+                isInbound: false,
+                returnDate);
+        }
+    }
+
+    public void ApplyPurchaseReturnStock(
+        IReadOnlyList<DocumentLine> previousLines,
+        IReadOnlyList<DocumentLine> currentLines,
+        string defaultWarehouse,
+        DateTime? returnDate = null)
+    {
+        if (string.IsNullOrWhiteSpace(defaultWarehouse))
+        {
+            defaultWarehouse = "Main Warehouse";
+        }
+
+        var previousTotals = AggregateReturnLineQuantities(previousLines, defaultWarehouse);
+        var currentTotals = AggregateReturnLineQuantities(currentLines, defaultWarehouse);
+        var keys = previousTotals.Keys.Union(currentTotals.Keys, StringComparer.OrdinalIgnoreCase).ToList();
+        foreach (var key in keys)
+        {
+            previousTotals.TryGetValue(key, out var previousLine);
+            currentTotals.TryGetValue(key, out var currentLine);
+            var previousQty = previousLine?.Quantity ?? 0m;
+            var currentQty = currentLine?.Quantity ?? 0m;
+            var delta = currentQty - previousQty;
+            if (delta == 0m)
+            {
+                continue;
+            }
+
+            var line = currentLine ?? previousLine!;
+            if (!ShouldTrackStock(line.Sku))
+            {
+                continue;
+            }
+
+            var productName = string.IsNullOrWhiteSpace(line.ProductName) ? line.Sku : line.ProductName;
+            if (delta > 0m)
+            {
+                ApplyStockChange(
+                    line.Sku,
+                    productName,
+                    line.Warehouse,
+                    delta,
+                    isInbound: false,
+                    returnDate);
+                continue;
+            }
+
+            ApplyStockChange(
+                line.Sku,
+                productName,
+                line.Warehouse,
+                Math.Abs(delta),
+                isInbound: true,
+                returnDate);
+        }
     }
 
     public bool CanPost(string moduleId) =>
@@ -289,7 +425,10 @@ public sealed class ErpWorkflowService
             narration: $"Auto-posted purchase {purchaseNo}",
             sourceModule: sourceSchema.Id);
 
+        TryAppendPurchaseTaxReclassification(sourceRow, purchaseNo, purchaseDate, sourceSchema.Id);
+
         MarkAsPosted(sourceRow, voucherNo);
+        MarkPurchaseReceived(sourceRow);
         _recordStore.Save(sourceSchema, sourceTable);
 
         new JournalVoucherSyncService(_recordStore, _schemaCatalog)
@@ -417,6 +556,8 @@ public sealed class ErpWorkflowService
             narration: $"Auto-posted sales invoice {invoiceNo}",
             sourceModule: sourceSchema.Id);
 
+        TryAppendSalesTaxReclassification(sourceRow, invoiceNo, invoiceDate, sourceSchema.Id);
+
         string? cogsVoucherNo = null;
         if (costAmount > 0)
         {
@@ -475,6 +616,12 @@ public sealed class ErpWorkflowService
             {
                 details.Add($"Payment voucher created: {paymentVoucherNo}");
             }
+
+            var paymentBalanceSummary = ApplyContactBalanceChange(customer, "Customer", -paymentAmount);
+            if (!string.IsNullOrWhiteSpace(paymentBalanceSummary))
+            {
+                details.Add($"Customer balance updated for payment: {paymentBalanceSummary}");
+            }
         }
 
         return new PostingResult
@@ -492,6 +639,11 @@ public sealed class ErpWorkflowService
         bool isInbound,
         DateTime? updateDate = null)
     {
+        if (!ShouldTrackStock(sku))
+        {
+            return $"{sku} at {location}: stock tracking skipped (service/non-stock item).";
+        }
+
         var stockSchema = _schemaCatalog.GetSchemaOrDefault("stock-levels", "Stock Levels");
         var stockTable = _recordStore.Load(stockSchema);
         var product = ResolveProductSnapshot(sku, productName);
@@ -691,6 +843,19 @@ public sealed class ErpWorkflowService
         }
     }
 
+    /// <summary>
+    /// Adjusts a contact's running balance (positive increases receivable/payable, negative reduces it).
+    /// </summary>
+    public string AdjustContactBalance(string contactName, string contactType, decimal delta)
+    {
+        if (string.IsNullOrWhiteSpace(contactName) || delta == 0m)
+        {
+            return string.Empty;
+        }
+
+        return ApplyContactBalanceChange(contactName, contactType, delta);
+    }
+
     private string ApplyContactBalanceChange(string contactName, string contactType, decimal amount)
     {
         var contactsSchema = _schemaCatalog.GetSchemaOrDefault("contacts", "Contacts");
@@ -768,7 +933,7 @@ public sealed class ErpWorkflowService
 
         var row = journalTable.NewRow();
         row["voucherNo"] = voucherNo;
-        row["voucherDate"] = postingDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        row["voucherDate"] = TransactionDateTimeHelper.ToStorage(postingDate);
         row["reference"] = referenceNumber;
         row["debitAccount"] = debitAccount;
         row["creditAccount"] = creditAccount;
@@ -795,6 +960,91 @@ public sealed class ErpWorkflowService
         return voucherNo;
     }
 
+    private void TryAppendSalesTaxReclassification(
+        DataRow sourceRow,
+        string invoiceNo,
+        DateTime postingDate,
+        string sourceModule)
+    {
+        var taxAmount = ReadDecimal(sourceRow, "taxAmount", 0);
+        if (taxAmount <= 0)
+        {
+            return;
+        }
+
+        if (!TryResolveOptionalPostingAccount("Sales Tax Payable", "Liability", out var taxAccount))
+        {
+            return;
+        }
+
+        var revenueAccount = _chartAccountValidation.ResolvePostingAccount("Sales Revenue", "Revenue");
+        AppendJournalVoucher(
+            referencePrefix: "SAL-TAX",
+            referenceNumber: invoiceNo,
+            postingDate: postingDate,
+            debitAccount: revenueAccount.AccountName,
+            creditAccount: taxAccount,
+            amount: taxAmount,
+            narration: $"Sales tax reclassification for invoice {invoiceNo}",
+            sourceModule: sourceModule);
+    }
+
+    private void TryAppendPurchaseTaxReclassification(
+        DataRow sourceRow,
+        string purchaseNo,
+        DateTime postingDate,
+        string sourceModule)
+    {
+        var taxAmount = ResolvePurchaseTaxAmount(sourceRow);
+        if (taxAmount <= 0)
+        {
+            return;
+        }
+
+        if (!TryResolveOptionalPostingAccount("Input Tax Receivable", "Asset", out var taxAccount))
+        {
+            return;
+        }
+
+        var inventoryAccount = _chartAccountValidation.ResolvePostingAccount("Inventory", "Asset");
+        AppendJournalVoucher(
+            referencePrefix: "PUR-TAX",
+            referenceNumber: purchaseNo,
+            postingDate: postingDate,
+            debitAccount: taxAccount,
+            creditAccount: inventoryAccount.AccountName,
+            amount: taxAmount,
+            narration: $"Input tax reclassification for purchase {purchaseNo}",
+            sourceModule: sourceModule);
+    }
+
+    private static decimal ResolvePurchaseTaxAmount(DataRow row)
+    {
+        var taxAmount = ReadDecimal(row, "taxAmount", 0);
+        if (taxAmount > 0)
+        {
+            return taxAmount;
+        }
+
+        return ReadDecimal(row, "salesTax", 0) +
+               ReadDecimal(row, "additionalSalesTax", 0) +
+               ReadDecimal(row, "incomeTax", 0);
+    }
+
+    private bool TryResolveOptionalPostingAccount(string accountName, string accountType, out string resolvedName)
+    {
+        resolvedName = string.Empty;
+        try
+        {
+            resolvedName = _chartAccountValidation.ResolvePostingAccount(accountName, accountType).AccountName;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private static string ResolveStockStatus(decimal quantity, decimal minimum)
     {
         if (quantity <= 0)
@@ -816,6 +1066,14 @@ public sealed class ErpWorkflowService
         if (status.Equals("Posted", StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException("This transaction is already posted.");
+        }
+    }
+
+    public static void MarkPurchaseReceived(DataRow row)
+    {
+        if (row.Table.Columns.Contains("status"))
+        {
+            row["status"] = "Received";
         }
     }
 
@@ -894,6 +1152,66 @@ public sealed class ErpWorkflowService
             : DateTime.Today;
     }
 
+    private static Dictionary<string, AggregatedReturnLine> AggregateReturnLineQuantities(
+        IEnumerable<DocumentLine> lines,
+        string defaultWarehouse)
+    {
+        var totals = new Dictionary<string, AggregatedReturnLine>(StringComparer.OrdinalIgnoreCase);
+        foreach (var line in lines)
+        {
+            if (line.Quantity <= 0 || string.IsNullOrWhiteSpace(line.Sku))
+            {
+                continue;
+            }
+
+            var sku = line.Sku.Trim();
+            var warehouse = string.IsNullOrWhiteSpace(line.Warehouse) ? defaultWarehouse.Trim() : line.Warehouse.Trim();
+            var key = BuildReturnLineKey(sku, warehouse);
+            if (totals.TryGetValue(key, out var existing))
+            {
+                existing.Quantity += line.Quantity;
+                continue;
+            }
+
+            totals[key] = new AggregatedReturnLine
+            {
+                Sku = sku,
+                ProductName = line.ProductName,
+                Warehouse = warehouse,
+                Quantity = line.Quantity
+            };
+        }
+
+        return totals;
+    }
+
+    private static string BuildReturnLineKey(string sku, string warehouse) => $"{sku}|{warehouse}";
+
+    private bool ShouldTrackStock(string sku)
+    {
+        if (string.IsNullOrWhiteSpace(sku))
+        {
+            return true;
+        }
+
+        var productsSchema = _schemaCatalog.GetSchemaOrDefault("products-list", "Products");
+        var productsTable = _recordStore.Load(productsSchema);
+        foreach (DataRow row in productsTable.Rows)
+        {
+            if (!ReadValue(row, "sku").Equals(sku.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var stockType = ReadValue(row, "stockType");
+            var productType = ReadValue(row, "productType");
+            return !stockType.Equals("Non Stock", StringComparison.OrdinalIgnoreCase) &&
+                   !productType.Equals("Service", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return true;
+    }
+
     private ProductSnapshot ResolveProductSnapshot(string sku, string productName)
     {
         var productsSchema = _schemaCatalog.GetSchemaOrDefault("products-list", "Products");
@@ -930,6 +1248,14 @@ public sealed class ErpWorkflowService
         public string Unit { get; init; } = string.Empty;
         public decimal CostPrice { get; init; }
         public decimal MinimumLevel { get; init; }
+    }
+
+    private sealed class AggregatedReturnLine
+    {
+        public string Sku { get; init; } = string.Empty;
+        public string ProductName { get; init; } = string.Empty;
+        public string Warehouse { get; init; } = string.Empty;
+        public decimal Quantity { get; set; }
     }
 }
 

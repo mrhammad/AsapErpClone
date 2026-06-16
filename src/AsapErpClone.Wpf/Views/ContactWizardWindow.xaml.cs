@@ -2,11 +2,14 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using AsapErpClone.Wpf.Services;
 
 namespace AsapErpClone.Wpf.Views;
 
 public partial class ContactWizardWindow : Window
 {
+    private readonly ContactLedgerService _ledgerService;
+    private readonly SalesPersonLookupService _salesPersonLookup;
     private readonly bool _isEditMode;
     private int _currentStep;
 
@@ -14,6 +17,10 @@ public partial class ContactWizardWindow : Window
     {
         InitializeComponent();
         _isEditMode = isEditMode;
+        var recordStore = new JsonRecordStore("AsapErpClone");
+        var schemaCatalog = new ConfigurationService(AppContext.BaseDirectory).LoadSchemaCatalog();
+        _ledgerService = new ContactLedgerService(recordStore, schemaCatalog);
+        _salesPersonLookup = new SalesPersonLookupService(recordStore, schemaCatalog);
         HeaderTitleText.Text = isEditMode ? "Contacts Edit" : "Contacts Create";
         SaveButton.Content = isEditMode ? "Update" : "Save Contact";
 
@@ -39,6 +46,7 @@ public partial class ContactWizardWindow : Window
         CreditLimitTextBox.Text = "0.00";
         DiscountTextBox.Text = "0.00";
         IsTaxFilerCheckBox.IsChecked = true;
+        BindClientManager(string.Empty);
     }
 
     private void LoadValues(IDictionary<string, string> values)
@@ -70,7 +78,7 @@ public partial class ContactWizardWindow : Window
         PaymentTermTextBox.Text = GetValue(values, "paymentTermDays", "0");
         CreditLimitTextBox.Text = GetValue(values, "creditLimit", "0.00");
         DiscountTextBox.Text = GetValue(values, "discountPercent", "0.00");
-        ClientManagerTextBox.Text = GetValue(values, "clientManager", GetValue(values, "manager"));
+        BindClientManager(GetValue(values, "clientManager", GetValue(values, "manager")));
 
         NotesTextBox.Text = GetValue(values, "notes");
         SelectComboValue(StatusCombo, GetValue(values, "status", "Active"));
@@ -250,18 +258,24 @@ public partial class ContactWizardWindow : Window
 
         var opening = ParseDecimal(OpeningBalanceTextBox.Text, 0);
         var advance = ParseDecimal(Values.TryGetValue("advance", out var existingAdvance) ? existingAdvance : "0", 0);
-        var closing = opening + advance;
 
         Values["opening"] = opening.ToString("0.00", CultureInfo.InvariantCulture);
         Values["advance"] = advance.ToString("0.00", CultureInfo.InvariantCulture);
-        Values["closing"] = closing.ToString("0.00", CultureInfo.InvariantCulture);
-        Values["balance"] = closing.ToString("0.00", CultureInfo.InvariantCulture);
+
+        var ledgerValues = Values.ToDictionary(
+            pair => pair.Key,
+            pair => pair.Value ?? string.Empty,
+            StringComparer.OrdinalIgnoreCase);
+        var ledger = _ledgerService.Build(ledgerValues);
+        Values["closing"] = $"{ledger.ClosingBalance.ToString("0.00", CultureInfo.InvariantCulture)} {ledger.ClosingSide}";
+        Values["balance"] = ledger.SignedClosingBalance.ToString("0.00", CultureInfo.InvariantCulture);
 
         Values["paymentTermDays"] = ParseDecimal(PaymentTermTextBox.Text, 0).ToString("0", CultureInfo.InvariantCulture);
         Values["creditLimit"] = ParseDecimal(CreditLimitTextBox.Text, 0).ToString("0.00", CultureInfo.InvariantCulture);
         Values["discountPercent"] = ParseDecimal(DiscountTextBox.Text, 0).ToString("0.00", CultureInfo.InvariantCulture);
-        Values["clientManager"] = ClientManagerTextBox.Text.Trim();
-        Values["manager"] = ClientManagerTextBox.Text.Trim();
+        var clientManager = ReadClientManagerValue();
+        Values["clientManager"] = clientManager;
+        Values["manager"] = clientManager;
 
         Values["filer"] = IsTaxFilerCheckBox.IsChecked == true ? "Filer" : "Non-Filer";
         Values["notes"] = NotesTextBox.Text.Trim();
@@ -274,6 +288,21 @@ public partial class ContactWizardWindow : Window
 
         DialogResult = true;
         Close();
+    }
+
+    private void BindClientManager(string selectedValue)
+    {
+        _salesPersonLookup.BindClientManagerComboBox(ClientManagerComboBox, selectedValue);
+    }
+
+    private string ReadClientManagerValue()
+    {
+        if (ClientManagerComboBox.SelectedItem is string selected && !string.IsNullOrWhiteSpace(selected))
+        {
+            return selected.Trim();
+        }
+
+        return ClientManagerComboBox.Text.Trim();
     }
 
     private static decimal ParseDecimal(string? text, decimal fallback)

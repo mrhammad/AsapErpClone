@@ -14,6 +14,70 @@ public sealed class PaymentAccountLookupService
         _schemaCatalog = schemaCatalog;
     }
 
+    /// <summary>
+    /// Payment account names for report filters (registry + accounts referenced on documents).
+    /// </summary>
+    public IReadOnlyList<string> LoadReportFilterAccountNames()
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var label in LoadPaymentAccountOptions(includePlaceholder: false, activeOnly: false))
+        {
+            var name = ExtractAccountName(label);
+            if (!string.IsNullOrWhiteSpace(name))
+            {
+                names.Add(name);
+            }
+        }
+
+        try
+        {
+            foreach (var payment in new DocumentPaymentStore().LoadAll())
+            {
+                var name = ExtractAccountName(payment.PaymentAccount);
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    names.Add(name);
+                }
+            }
+        }
+        catch
+        {
+            // Ignore payment store read failures.
+        }
+
+        AppendPaymentAccountsFromModule(names, "sales-list", "paymentAccount");
+        AppendPaymentAccountsFromModule(names, "purchases-list", "paymentAccount");
+
+        return names
+            .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    public bool MatchesPaymentAccountFilter(string? selectedPaymentAccount, string ledgerAccountName)
+    {
+        if (string.IsNullOrWhiteSpace(selectedPaymentAccount) ||
+            selectedPaymentAccount.Equals("All", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(ledgerAccountName))
+        {
+            return false;
+        }
+
+        var paymentAccountName = ExtractAccountName(selectedPaymentAccount);
+        if (ledgerAccountName.Equals(paymentAccountName, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var linkedChartAccount = TryResolveLinkedChartAccountName(paymentAccountName);
+        return !string.IsNullOrWhiteSpace(linkedChartAccount) &&
+               ledgerAccountName.Equals(linkedChartAccount, StringComparison.OrdinalIgnoreCase);
+    }
+
     public IReadOnlyList<string> LoadPaymentAccountOptions(bool includePlaceholder = true, bool activeOnly = true)
     {
         var options = new List<string>();
@@ -222,7 +286,7 @@ public sealed class PaymentAccountLookupService
         var name = ReadText(row, "accountName");
         if (string.IsNullOrWhiteSpace(name))
         {
-            name = ReadText(row, "accountNo");
+            name = ReadText(row, "accountNumber");
         }
 
         if (!activeOnly && !IsActivePaymentAccount(row))
@@ -308,6 +372,35 @@ public sealed class PaymentAccountLookupService
             ]
         };
     }
+
+    private void AppendPaymentAccountsFromModule(HashSet<string> names, string moduleId, string columnName)
+    {
+        try
+        {
+            var table = _recordStore.Load(ResolveModuleSchema(moduleId));
+            if (!table.Columns.Contains(columnName))
+            {
+                return;
+            }
+
+            foreach (DataRow row in table.Rows)
+            {
+                var name = ExtractAccountName(ReadText(row, columnName));
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    names.Add(name);
+                }
+            }
+        }
+        catch
+        {
+            // Ignore module read failures.
+        }
+    }
+
+    private ModuleSchema ResolveModuleSchema(string moduleId) =>
+        _schemaCatalog?.GetSchemaOrDefault(moduleId, moduleId) ??
+        new ModuleSchema { Id = moduleId, Title = moduleId, StorageFile = $"{moduleId}.json" };
 
     private static string ReadText(DataRow row, string column, string fallback = "")
     {

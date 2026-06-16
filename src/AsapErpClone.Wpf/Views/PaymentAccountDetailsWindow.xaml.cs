@@ -85,8 +85,8 @@ public partial class PaymentAccountDetailsWindow : Window
             }
 
             AccountUpdated = true;
-            RenderAccountDetails();
             RefreshLedger();
+            RenderAccountDetails();
         }
     }
 

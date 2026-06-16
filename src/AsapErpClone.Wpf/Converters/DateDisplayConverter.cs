@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Windows.Data;
+using AsapErpClone.Wpf.Services;
 
 namespace AsapErpClone.Wpf.Converters;
 
@@ -13,12 +14,13 @@ public sealed class DateDisplayConverter : IValueConverter
             return string.Empty;
         }
 
-        if (!DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var date))
+        if (!DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var date) &&
+            !TransactionDateTimeHelper.TryParse(text, out date))
         {
             return text;
         }
 
-        return date.ToString("dd MMM, yyyy", CultureInfo.InvariantCulture);
+        return TransactionDateTimeHelper.FormatGridDateTime(date);
     }
 
     public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>

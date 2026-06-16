@@ -29,6 +29,16 @@ public sealed class PaymentRecordingService
         string? chequeBankName,
         DateTime? chequeExpectedCreditDate)
     {
+        if (!string.IsNullOrWhiteSpace(chequeNumber))
+        {
+            var duplicate = _paymentStore.FindChequePayment(chequeNumber);
+            if (duplicate is not null)
+            {
+                throw new InvalidOperationException(
+                    DocumentPaymentStore.FormatChequeDuplicateMessage(chequeNumber, duplicate));
+            }
+        }
+
         var payment = new DocumentPaymentRecord
         {
             DocumentType = documentType,
@@ -50,6 +60,83 @@ public sealed class PaymentRecordingService
         documentRow["pendingPaymentId"] = payment.PaymentId;
         AppendPaymentNote(documentRow, payment, isPending: true);
         return payment;
+    }
+
+    public DocumentPaymentRecord RecordPendingContactOpeningPayment(
+        string documentKey,
+        string partyName,
+        DataRow contactRow,
+        decimal amount,
+        DateTime paymentDate,
+        string paymentMethod,
+        string paymentAccount,
+        string referenceNo,
+        string notes,
+        string? chequeNumber,
+        string? chequeBankName,
+        DateTime? chequeExpectedCreditDate)
+    {
+        if (!string.IsNullOrWhiteSpace(chequeNumber))
+        {
+            var duplicate = _paymentStore.FindChequePayment(chequeNumber);
+            if (duplicate is not null)
+            {
+                throw new InvalidOperationException(
+                    DocumentPaymentStore.FormatChequeDuplicateMessage(chequeNumber, duplicate));
+            }
+        }
+
+        var payment = new DocumentPaymentRecord
+        {
+            DocumentType = DocumentPaymentStore.ContactOpeningDocumentType,
+            DocumentNo = documentKey,
+            PartyName = partyName,
+            Amount = amount,
+            PaymentDate = paymentDate,
+            PaymentMethod = paymentMethod,
+            PaymentAccount = paymentAccount,
+            ReferenceNo = referenceNo,
+            Notes = notes,
+            ChequeNumber = chequeNumber ?? string.Empty,
+            ChequeBankName = chequeBankName ?? string.Empty,
+            ChequeExpectedCreditDate = chequeExpectedCreditDate
+        };
+
+        _paymentStore.Add(payment);
+        AppendContactPaymentNote(contactRow, payment, isPending: true);
+        return payment;
+    }
+
+    public string? ApproveContactOpeningPayment(
+        DocumentPaymentRecord payment,
+        PaymentApprovalResult approval,
+        DataRow contactRow,
+        Func<DocumentPaymentRecord, string?>? postJournal = null)
+    {
+        payment.Status = "Approved";
+        payment.ApprovedAt = DateTime.Now;
+        payment.CreditDate = approval.CreditDate;
+        payment.ApprovalNotes = approval.ApprovalNotes;
+        payment.Wht = approval.Wht;
+        payment.AdvanceTax = approval.AdvanceTax;
+        payment.BankCharges = approval.BankCharges;
+        payment.OtherDeduction = approval.OtherDeduction;
+        _paymentStore.Update(payment);
+        AppendContactPaymentNote(contactRow, payment, isPending: false);
+        return postJournal?.Invoke(payment);
+    }
+
+    public void RejectContactOpeningPayment(DocumentPaymentRecord payment, DataRow contactRow)
+    {
+        payment.Status = "Rejected";
+        payment.ApprovedAt = DateTime.Now;
+        _paymentStore.Update(payment);
+
+        var existingNotes = ReadText(contactRow, "notes");
+        var note = $"Opening balance payment {payment.Amount:0.00} ({payment.PaymentId}) rejected on {DateTime.Now:yyyy-MM-dd HH:mm:ss}";
+        contactRow["notes"] = string.IsNullOrWhiteSpace(existingNotes)
+            ? note
+            : $"{existingNotes}{Environment.NewLine}{note}";
     }
 
     public string? ApprovePayment(
@@ -156,6 +243,31 @@ public sealed class PaymentRecordingService
         {
             row.Table.Columns.Add("pendingPaymentId", typeof(string));
         }
+    }
+
+    private static void AppendContactPaymentNote(DataRow row, DocumentPaymentRecord payment, bool isPending)
+    {
+        if (!row.Table.Columns.Contains("notes"))
+        {
+            return;
+        }
+
+        var existingNotes = ReadText(row, "notes");
+        var statusLabel = isPending ? "submitted for approval" : "approved";
+        var note = $"Opening balance payment {payment.Amount:0.00} {statusLabel} on {TransactionDateTimeHelper.ToStorage(payment.PaymentDate)} ({payment.PaymentId})";
+        if (!string.IsNullOrWhiteSpace(payment.Notes))
+        {
+            note += $" — {payment.Notes}";
+        }
+
+        if (payment.IsCheque)
+        {
+            note += $" | Cheque {payment.ChequeNumber} / {payment.ChequeBankName}";
+        }
+
+        row["notes"] = string.IsNullOrWhiteSpace(existingNotes)
+            ? note
+            : $"{existingNotes}{Environment.NewLine}{note}";
     }
 
     private static void AppendPaymentNote(DataRow row, DocumentPaymentRecord payment, bool isPending)

@@ -136,7 +136,7 @@ public sealed class AgeingBalanceReportService
                 continue;
             }
 
-            if (document.Balance <= 0 && !document.IsOpening)
+            if (document.Balance == 0 && !document.IsOpening && !document.IsCreditNote)
             {
                 continue;
             }
@@ -162,8 +162,12 @@ public sealed class AgeingBalanceReportService
                 Col3 = document.Party,
                 Col4 = document.Location,
                 Col5 = document.Reference,
-                Col6 = ReportDataHelper.FormatDate(document.Date),
-                Col7 = document.IsOpening ? "Opening Balance" : isReceivable ? "Receivable" : "Payable",
+                Col6 = ReportDataHelper.FormatTransactionDateTime(document.Date),
+                Col7 = document.IsOpening
+                    ? "Opening Balance"
+                    : document.IsCreditNote
+                        ? "Credit Note"
+                        : isReceivable ? "Receivable" : "Payable",
                 Col8 = document.Status,
                 Col9 = ReportDataHelper.FormatAmount(document.Total),
                 Col10 = ReportDataHelper.FormatAmount(document.Paid),
@@ -200,8 +204,35 @@ public sealed class AgeingBalanceReportService
             })
             .ToList();
 
+        rows.AddRange(LoadSalesReturnCredits());
         AddOpeningRows(rows, isReceivable: true);
         return rows;
+    }
+
+    private IEnumerable<DocumentRow> LoadSalesReturnCredits()
+    {
+        var schema = _schemaCatalog.GetSchemaOrDefault("sales-returns", "Sales Returns");
+        foreach (DataRow row in _recordStore.Load(schema).Rows)
+        {
+            var amount = ReportDataHelper.ReadDecimal(row, "returnAmount");
+            if (amount <= 0)
+            {
+                continue;
+            }
+
+            yield return new DocumentRow
+            {
+                Party = ReportDataHelper.ReadText(row, "customer"),
+                Location = "All Locations",
+                Reference = $"{ReportDataHelper.ReadText(row, "returnNo")} (Inv #{ReportDataHelper.ReadText(row, "invoiceNo")})",
+                Date = ReportDataHelper.ReadDate(row, "returnDate") ?? DateTime.Today,
+                Total = amount,
+                Paid = 0,
+                Balance = -amount,
+                Status = "Credit Note",
+                IsCreditNote = true
+            };
+        }
     }
 
     private IReadOnlyList<DocumentRow> LoadPurchaseDocuments()
@@ -229,8 +260,35 @@ public sealed class AgeingBalanceReportService
             })
             .ToList();
 
+        rows.AddRange(LoadPurchaseReturnCredits());
         AddOpeningRows(rows, isReceivable: false);
         return rows;
+    }
+
+    private IEnumerable<DocumentRow> LoadPurchaseReturnCredits()
+    {
+        var schema = _schemaCatalog.GetSchemaOrDefault("purchase-returns", "Purchase Returns");
+        foreach (DataRow row in _recordStore.Load(schema).Rows)
+        {
+            var amount = ReportDataHelper.ReadDecimal(row, "returnAmount");
+            if (amount <= 0)
+            {
+                continue;
+            }
+
+            yield return new DocumentRow
+            {
+                Party = ReportDataHelper.ReadText(row, "supplier"),
+                Location = "All Locations",
+                Reference = ReportDataHelper.ReadText(row, "returnNo"),
+                Date = ReportDataHelper.ReadDate(row, "returnDate") ?? DateTime.Today,
+                Total = amount,
+                Paid = 0,
+                Balance = -amount,
+                Status = "Return",
+                IsCreditNote = true
+            };
+        }
     }
 
     private void AddOpeningRows(List<DocumentRow> rows, bool isReceivable)
@@ -292,5 +350,6 @@ public sealed class AgeingBalanceReportService
         public decimal Balance { get; init; }
         public string Status { get; init; } = string.Empty;
         public bool IsOpening { get; init; }
+        public bool IsCreditNote { get; init; }
     }
 }

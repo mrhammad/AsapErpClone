@@ -44,11 +44,19 @@
     ]
   },
   {
+    "title": "Finance",
+    "children": [
+      { "title": "Payment Supervision", "moduleId": "finance-payment-supervision" }
+    ]
+  },
+  {
     "title": "Accounting",
     "children": [
       { "title": "Chart of Accounts", "moduleId": "accounting-chart-of-accounts" },
       { "title": "Payment Accounts", "moduleId": "accounting-payment-accounts" },
-      { "title": "Journal Vouchers", "moduleId": "accounting-journal-vouchers" }
+      { "title": "Journal Vouchers", "moduleId": "accounting-journal-vouchers" },
+      { "title": "Fiscal Year", "moduleId": "accounting-fiscal-years" },
+      { "title": "Tax Schedules", "moduleId": "accounting-tax-schedules" }
     ]
   },
   {

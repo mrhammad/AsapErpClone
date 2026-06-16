@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace AsapErpClone.Wpf.Models;
 
 public sealed class DocumentLine
@@ -33,4 +35,7 @@ public sealed class DocumentLine
     public decimal GstRate { get; set; }
 
     public string? Warehouse { get; set; }
+
+    [JsonIgnore]
+    public decimal AvailableQuantity { get; set; }
 }

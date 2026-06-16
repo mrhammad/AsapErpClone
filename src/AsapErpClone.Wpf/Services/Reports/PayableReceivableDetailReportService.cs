@@ -27,7 +27,9 @@ public sealed class PayableReceivableDetailReportService
         var groups = new Dictionary<string, List<DetailLine>>(StringComparer.OrdinalIgnoreCase);
 
         AddSalesGroups(groups, contacts, filter);
+        AddSalesReturnGroups(groups, contacts, filter);
         AddPurchaseGroups(groups, contacts, filter);
+        AddPurchaseReturnGroups(groups, contacts, filter);
         AddOpeningGroups(groups, contacts, filter);
 
         var rows = new List<ReportTableRow>();
@@ -45,7 +47,7 @@ public sealed class PayableReceivableDetailReportService
             {
                 rows.Add(new ReportTableRow
                 {
-                    Col2 = ReportDataHelper.FormatDate(line.Date),
+                    Col2 = ReportDataHelper.FormatTransactionDateTime(line.Date),
                     Col3 = line.Reference,
                     Col4 = line.Type,
                     Col5 = line.Status,
@@ -173,6 +175,92 @@ public sealed class PayableReceivableDetailReportService
                 Type = "purchase",
                 Status = NormalizeDueStatus(ReportDataHelper.ReadText(row, "paymentStatus")),
                 Amount = balance > 0 ? balance : total
+            });
+        }
+    }
+
+    private void AddSalesReturnGroups(
+        Dictionary<string, List<DetailLine>> groups,
+        IReadOnlyDictionary<string, ReportLookupService.ContactInfo> contacts,
+        DateRangeFilter filter)
+    {
+        if (!MatchesStatusFilter(filter.OptionTwo, "Sell"))
+        {
+            return;
+        }
+
+        var schema = _schemaCatalog.GetSchemaOrDefault("sales-returns", "Sales Returns");
+        foreach (DataRow row in _recordStore.Load(schema).Rows)
+        {
+            var amount = ReportDataHelper.ReadDecimal(row, "returnAmount");
+            if (amount <= 0)
+            {
+                continue;
+            }
+
+            var customer = ReportDataHelper.ReadText(row, "customer");
+            if (!ReportFilterHelper.MatchesOption(filter.OptionOne, customer, "All"))
+            {
+                continue;
+            }
+
+            var date = ReportDataHelper.ReadDate(row, "returnDate") ?? DateTime.Today;
+            if (!ReportFilterHelper.InDateRange(date, filter))
+            {
+                continue;
+            }
+
+            contacts.TryGetValue(customer, out var contact);
+            AddLine(groups, contact, customer, new DetailLine
+            {
+                Date = date,
+                Reference = $"{ReportDataHelper.ReadText(row, "returnNo")} (Inv #{ReportDataHelper.ReadText(row, "invoiceNo")})",
+                Type = "credit note",
+                Status = "credit",
+                Amount = -amount
+            });
+        }
+    }
+
+    private void AddPurchaseReturnGroups(
+        Dictionary<string, List<DetailLine>> groups,
+        IReadOnlyDictionary<string, ReportLookupService.ContactInfo> contacts,
+        DateRangeFilter filter)
+    {
+        if (!MatchesStatusFilter(filter.OptionTwo, "Purchase"))
+        {
+            return;
+        }
+
+        var schema = _schemaCatalog.GetSchemaOrDefault("purchase-returns", "Purchase Returns");
+        foreach (DataRow row in _recordStore.Load(schema).Rows)
+        {
+            var amount = ReportDataHelper.ReadDecimal(row, "returnAmount");
+            if (amount <= 0)
+            {
+                continue;
+            }
+
+            var supplier = ReportDataHelper.ReadText(row, "supplier");
+            if (!ReportFilterHelper.MatchesOption(filter.OptionOne, supplier, "All"))
+            {
+                continue;
+            }
+
+            var date = ReportDataHelper.ReadDate(row, "returnDate") ?? DateTime.Today;
+            if (!ReportFilterHelper.InDateRange(date, filter))
+            {
+                continue;
+            }
+
+            contacts.TryGetValue(supplier, out var contact);
+            AddLine(groups, contact, supplier, new DetailLine
+            {
+                Date = date,
+                Reference = ReportDataHelper.ReadText(row, "returnNo"),
+                Type = "return",
+                Status = "credit",
+                Amount = -amount
             });
         }
     }

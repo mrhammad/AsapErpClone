@@ -29,7 +29,9 @@ public partial class ApprovePaymentWindow : Window
         ContactLineText.Text = $"Contact: {_payment.PartyName}";
         ChequeRefLineText.Text = $"Cheque/Ref: {_payment.DisplayReference}";
 
-        CreditDatePicker.SelectedDate = _payment.ChequeExpectedCreditDate ?? DateTime.Today;
+        CreditDatePicker.SelectedDate = _payment.IsCheque
+            ? _payment.ChequeExpectedCreditDate ?? _payment.PaymentDate.Date
+            : _payment.PaymentDate.Date;
         ApprovalNotesTextBox.Text = _payment.Notes ?? string.Empty;
 
         UpdateDeductionSummary();
@@ -66,13 +68,43 @@ public partial class ApprovePaymentWindow : Window
 
     private void UpdateDeductionSummary()
     {
-        var total = ReadDecimal(WhtTextBox.Text) +
-                    ReadDecimal(AdvanceTaxTextBox.Text) +
-                    ReadDecimal(BankChargesTextBox.Text) +
-                    ReadDecimal(OtherDeductionTextBox.Text);
-        TotalDeductionsText.Text = $"- Rs. {total:0.00}";
-        NetToBankText.Text = $"Rs. {Math.Max(_payment.Amount - total, 0):0.00}";
+        var deductions = CalculateDeductionAmounts(applyDeductions: BankDeductionsCheckBox.IsChecked == true);
+        UpdatePercentHints(deductions.WhtAmount, deductions.AdvanceTaxAmount);
+
+        TotalDeductionsText.Text = $"- Rs. {deductions.Total:0.00}";
+        NetToBankText.Text = $"Rs. {Math.Max(_payment.Amount - deductions.Total, 0):0.00}";
     }
+
+    private void UpdatePercentHints(decimal whtAmount, decimal advanceTaxAmount)
+    {
+        WhtAmountHintText.Text = whtAmount > 0
+            ? $"= Rs. {whtAmount:0.00}"
+            : string.Empty;
+        AdvanceTaxAmountHintText.Text = advanceTaxAmount > 0
+            ? $"= Rs. {advanceTaxAmount:0.00}"
+            : string.Empty;
+    }
+
+    private DeductionAmounts CalculateDeductionAmounts(bool applyDeductions)
+    {
+        if (!applyDeductions)
+        {
+            return new DeductionAmounts(0, 0, 0, 0);
+        }
+
+        var whtAmount = CalculatePercentAmount(ReadPercent(WhtTextBox.Text));
+        var advanceTaxAmount = CalculatePercentAmount(ReadPercent(AdvanceTaxTextBox.Text));
+        var bankCharges = ReadDecimal(BankChargesTextBox.Text);
+        var other = ReadDecimal(OtherDeductionTextBox.Text);
+        return new DeductionAmounts(
+            whtAmount,
+            advanceTaxAmount,
+            bankCharges,
+            other);
+    }
+
+    private decimal CalculatePercentAmount(decimal percent) =>
+        Math.Round(_payment.Amount * percent / 100m, 2, MidpointRounding.AwayFromZero);
 
     private void ApproveButton_OnClick(object sender, RoutedEventArgs e)
     {
@@ -83,15 +115,27 @@ public partial class ApprovePaymentWindow : Window
         }
 
         var applyDeductions = BankDeductionsCheckBox.IsChecked == true;
+        var deductions = CalculateDeductionAmounts(applyDeductions);
+        if (deductions.Total > _payment.Amount)
+        {
+            MessageBox.Show(
+                this,
+                $"Total deductions (Rs. {deductions.Total:0.00}) cannot exceed the payment amount (Rs. {_payment.Amount:0.00}).",
+                "Validation",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return;
+        }
+
         Result = new PaymentApprovalResult
         {
             Approved = true,
             CreditDate = CreditDatePicker.SelectedDate.Value,
             ApprovalNotes = ApprovalNotesTextBox.Text.Trim(),
-            Wht = applyDeductions ? ReadDecimal(WhtTextBox.Text) : 0,
-            AdvanceTax = applyDeductions ? ReadDecimal(AdvanceTaxTextBox.Text) : 0,
-            BankCharges = applyDeductions ? ReadDecimal(BankChargesTextBox.Text) : 0,
-            OtherDeduction = applyDeductions ? ReadDecimal(OtherDeductionTextBox.Text) : 0
+            Wht = deductions.WhtAmount,
+            AdvanceTax = deductions.AdvanceTaxAmount,
+            BankCharges = deductions.BankCharges,
+            OtherDeduction = deductions.OtherDeduction
         };
 
         DialogResult = true;
@@ -106,4 +150,29 @@ public partial class ApprovePaymentWindow : Window
 
     private static decimal ReadDecimal(string text) =>
         decimal.TryParse(text, NumberStyles.Any, CultureInfo.InvariantCulture, out var value) ? value : 0;
+
+    private static decimal ReadPercent(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return 0;
+        }
+
+        var normalized = text.Trim();
+        if (normalized.EndsWith('%'))
+        {
+            normalized = normalized[..^1].Trim();
+        }
+
+        return ReadDecimal(normalized);
+    }
+
+    private readonly record struct DeductionAmounts(
+        decimal WhtAmount,
+        decimal AdvanceTaxAmount,
+        decimal BankCharges,
+        decimal OtherDeduction)
+    {
+        public decimal Total => WhtAmount + AdvanceTaxAmount + BankCharges + OtherDeduction;
+    }
 }

@@ -35,6 +35,12 @@ internal static class ReportDataHelper
 
     public static string FormatDateTime(DateTime date) => TransactionDateTimeHelper.FormatDisplay(date);
 
+    public static string FormatTransactionDateTime(DateTime date) => TransactionDateTimeHelper.FormatDisplay(date);
+
+    public static string FormatTransactionDate(DateTime date) => TransactionDateTimeHelper.FormatDateOnly(date);
+
+    public static string FormatTransactionTime(DateTime date) => TransactionDateTimeHelper.FormatTimeOnly(date);
+
     public static bool IsPosted(DataRow row) =>
         ReadText(row, "postingStatus", "Draft").Equals("Posted", StringComparison.OrdinalIgnoreCase);
 

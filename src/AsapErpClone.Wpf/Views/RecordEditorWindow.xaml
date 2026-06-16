@@ -4,7 +4,7 @@
         Title="Record Editor"
         Height="620"
         Width="560"
-        WindowStartupLocation="CenterOwner"
+        WindowStartupLocation="CenterScreen"
         ResizeMode="CanMinimize">
     <Grid Margin="12">
         <Grid.RowDefinitions>
@@ -19,8 +19,8 @@
                    Margin="0,0,0,8" />
 
         <ScrollViewer Grid.Row="1"
-                      VerticalScrollBarVisibility="Auto"
-                      Margin="0,0,0,8">
+                              VerticalScrollBarVisibility="Auto"
+                              Margin="0,0,0,8">
             <StackPanel x:Name="FormPanel" />
         </ScrollViewer>
 

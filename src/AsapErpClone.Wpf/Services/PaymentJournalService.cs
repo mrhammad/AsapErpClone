@@ -1,5 +1,6 @@
 using System.Data;
 using System.Globalization;
+using AsapErpClone.Wpf.Models;
 
 namespace AsapErpClone.Wpf.Services;
 
@@ -33,7 +34,8 @@ public sealed class PaymentJournalService
         string paymentMethod,
         string paymentAccountLabel,
         string sourceModule,
-        bool isPosted = true)
+        bool isPosted = true,
+        DocumentPaymentRecord? paymentDetails = null)
     {
         if (string.IsNullOrWhiteSpace(invoiceNo) || amount <= 0)
         {
@@ -43,6 +45,25 @@ public sealed class PaymentJournalService
         _postingSetup.EnsureRequiredAccounts();
         var cashAccount = ResolveCashOrBankAccount(paymentMethod, paymentAccountLabel);
         var receivableAccount = _chartAccountValidation.ResolvePostingAccount("Accounts Receivable", "Asset");
+
+        if (paymentDetails is not null && paymentDetails.TotalDeductions > 0)
+        {
+            return TryCreatePaymentVoucherWithDeductions(
+                voucherPrefix: "PAY-SAL",
+                documentNo: invoiceNo,
+                paymentDate: paymentDate,
+                sourceModule: sourceModule,
+                isPosted: isPosted,
+                receivableAccount: receivableAccount.AccountName,
+                cashAccount: cashAccount,
+                grossAmount: amount,
+                netToBank: paymentDetails.NetToBank,
+                wht: paymentDetails.Wht,
+                advanceTax: paymentDetails.AdvanceTax,
+                bankCharges: paymentDetails.BankCharges,
+                otherDeduction: paymentDetails.OtherDeduction,
+                isSale: true);
+        }
 
         return TryAppendPaymentVoucher(
             voucherPrefix: "PAY-SAL",
@@ -58,6 +79,60 @@ public sealed class PaymentJournalService
             isAutoPosted: isPosted);
     }
 
+    public string? TryCreateContactOpeningPaymentVoucher(
+        string contactKey,
+        string customerName,
+        decimal amount,
+        DateTime paymentDate,
+        string paymentMethod,
+        string paymentAccountLabel,
+        string sourceModule,
+        bool isPosted = true,
+        DocumentPaymentRecord? paymentDetails = null)
+    {
+        if (string.IsNullOrWhiteSpace(contactKey) || amount <= 0)
+        {
+            return null;
+        }
+
+        _postingSetup.EnsureRequiredAccounts();
+        var cashAccount = ResolveCashOrBankAccount(paymentMethod, paymentAccountLabel);
+        var receivableAccount = _chartAccountValidation.ResolvePostingAccount("Accounts Receivable", "Asset");
+        var reference = string.IsNullOrWhiteSpace(customerName) ? contactKey : $"{contactKey} ({customerName})";
+
+        if (paymentDetails is not null && paymentDetails.TotalDeductions > 0)
+        {
+            return TryCreatePaymentVoucherWithDeductions(
+                voucherPrefix: "PAY-OB",
+                documentNo: contactKey,
+                paymentDate: paymentDate,
+                sourceModule: sourceModule,
+                isPosted: isPosted,
+                receivableAccount: receivableAccount.AccountName,
+                cashAccount: cashAccount,
+                grossAmount: amount,
+                netToBank: paymentDetails.NetToBank,
+                wht: paymentDetails.Wht,
+                advanceTax: paymentDetails.AdvanceTax,
+                bankCharges: paymentDetails.BankCharges,
+                otherDeduction: paymentDetails.OtherDeduction,
+                isSale: true);
+        }
+
+        return TryAppendPaymentVoucher(
+            voucherPrefix: "PAY-OB",
+            documentNo: contactKey,
+            paymentDate: paymentDate,
+            debitAccount: cashAccount,
+            creditAccount: receivableAccount.AccountName,
+            amount: amount,
+            narration: isPosted
+                ? $"Opening balance payment received from {reference}"
+                : $"Opening balance payment received from {reference} (awaiting GL post)",
+            sourceModule: sourceModule,
+            isAutoPosted: isPosted);
+    }
+
     public string? TryCreatePurchasePaymentVoucher(
         string purchaseNo,
         decimal amount,
@@ -65,7 +140,8 @@ public sealed class PaymentJournalService
         string paymentMethod,
         string paymentAccountLabel,
         string sourceModule,
-        bool isPosted = true)
+        bool isPosted = true,
+        DocumentPaymentRecord? paymentDetails = null)
     {
         if (string.IsNullOrWhiteSpace(purchaseNo) || amount <= 0)
         {
@@ -75,6 +151,25 @@ public sealed class PaymentJournalService
         _postingSetup.EnsureRequiredAccounts();
         var payableAccount = _chartAccountValidation.ResolvePostingAccount("Accounts Payable", "Liability");
         var cashAccount = ResolveCashOrBankAccount(paymentMethod, paymentAccountLabel);
+
+        if (paymentDetails is not null && paymentDetails.TotalDeductions > 0)
+        {
+            return TryCreatePaymentVoucherWithDeductions(
+                voucherPrefix: "PAY-PUR",
+                documentNo: purchaseNo,
+                paymentDate: paymentDate,
+                sourceModule: sourceModule,
+                isPosted: isPosted,
+                receivableAccount: payableAccount.AccountName,
+                cashAccount: cashAccount,
+                grossAmount: amount,
+                netToBank: paymentDetails.NetToBank,
+                wht: paymentDetails.Wht,
+                advanceTax: paymentDetails.AdvanceTax,
+                bankCharges: paymentDetails.BankCharges,
+                otherDeduction: paymentDetails.OtherDeduction,
+                isSale: false);
+        }
 
         return TryAppendPaymentVoucher(
             voucherPrefix: "PAY-PUR",
@@ -88,6 +183,175 @@ public sealed class PaymentJournalService
                 : $"Payment made for purchase {purchaseNo} (awaiting GL post)",
             sourceModule: sourceModule,
             isAutoPosted: isPosted);
+    }
+
+    private string? TryCreatePaymentVoucherWithDeductions(
+        string voucherPrefix,
+        string documentNo,
+        DateTime paymentDate,
+        string sourceModule,
+        bool isPosted,
+        string receivableAccount,
+        string cashAccount,
+        decimal grossAmount,
+        decimal netToBank,
+        decimal wht,
+        decimal advanceTax,
+        decimal bankCharges,
+        decimal otherDeduction,
+        bool isSale)
+    {
+        var created = new List<string>();
+        var narrationBase = isSale
+            ? $"Payment received for sales invoice {documentNo}"
+            : $"Payment made for purchase {documentNo}";
+
+        if (netToBank > 0)
+        {
+            var voucher = TryAppendPaymentVoucher(
+                voucherPrefix,
+                documentNo,
+                paymentDate,
+                isSale ? cashAccount : receivableAccount,
+                isSale ? receivableAccount : cashAccount,
+                netToBank,
+                $"{narrationBase} (net to bank)",
+                sourceModule,
+                isPosted,
+                suffix: "NET");
+            if (!string.IsNullOrWhiteSpace(voucher))
+            {
+                created.Add(voucher);
+            }
+        }
+
+        created.AddRange(AppendDeductionVoucher(voucherPrefix, documentNo, paymentDate, sourceModule, isPosted, receivableAccount, wht, "WHT", "Withholding Tax Receivable", isSale));
+        created.AddRange(AppendDeductionVoucher(voucherPrefix, documentNo, paymentDate, sourceModule, isPosted, receivableAccount, advanceTax, "ADV-TAX", "Withholding Tax Receivable", isSale));
+        created.AddRange(AppendDeductionVoucher(voucherPrefix, documentNo, paymentDate, sourceModule, isPosted, receivableAccount, bankCharges, "BANK-CHG", "Bank Charges", isSale));
+        created.AddRange(AppendDeductionVoucher(voucherPrefix, documentNo, paymentDate, sourceModule, isPosted, receivableAccount, otherDeduction, "OTHER", "Bank Charges", isSale));
+
+        if (created.Count == 0)
+        {
+            return TryAppendPaymentVoucher(
+                voucherPrefix,
+                documentNo,
+                paymentDate,
+                isSale ? cashAccount : receivableAccount,
+                isSale ? receivableAccount : cashAccount,
+                grossAmount,
+                narrationBase,
+                sourceModule,
+                isPosted);
+        }
+
+        return string.Join(", ", created);
+    }
+
+    private IEnumerable<string> AppendDeductionVoucher(
+        string voucherPrefix,
+        string documentNo,
+        DateTime paymentDate,
+        string sourceModule,
+        bool isPosted,
+        string offsetAccount,
+        decimal amount,
+        string suffix,
+        string deductionAccountName,
+        bool isSale)
+    {
+        if (amount <= 0)
+        {
+            yield break;
+        }
+
+        if (!TryResolveDeductionAccount(deductionAccountName, out var deductionAccount))
+        {
+            yield break;
+        }
+
+        var voucher = TryAppendPaymentVoucher(
+            voucherPrefix,
+            documentNo,
+            paymentDate,
+            isSale ? deductionAccount : offsetAccount,
+            isSale ? offsetAccount : deductionAccount,
+            amount,
+            $"{voucherPrefix} deduction ({suffix}) for {documentNo}",
+            sourceModule,
+            isPosted,
+            suffix: suffix);
+        if (!string.IsNullOrWhiteSpace(voucher))
+        {
+            yield return voucher;
+        }
+    }
+
+    private bool TryResolveDeductionAccount(string accountName, out string resolved)
+    {
+        resolved = string.Empty;
+        try
+        {
+            var accountType = accountName.Contains("Tax", StringComparison.OrdinalIgnoreCase) ? "Asset" : "Expense";
+            resolved = _chartAccountValidation.ResolvePostingAccount(accountName, accountType).AccountName;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private string? TryAppendPaymentVoucher(
+        string voucherPrefix,
+        string documentNo,
+        DateTime paymentDate,
+        string debitAccount,
+        string creditAccount,
+        decimal amount,
+        string narration,
+        string sourceModule,
+        bool isAutoPosted,
+        string suffix = "")
+    {
+        var journalSchema = _schemaCatalog.GetSchemaOrDefault("accounting-journal-vouchers", "Journal Vouchers");
+        var journalTable = _recordStore.Load(journalSchema);
+
+        if (HasMatchingPaymentVoucher(journalTable, documentNo, voucherPrefix, amount))
+        {
+            return null;
+        }
+
+        var preferred = string.IsNullOrWhiteSpace(suffix)
+            ? $"{voucherPrefix}-{documentNo}"
+            : $"{voucherPrefix}-{suffix}-{documentNo}";
+        var voucherNo = ResolveUniqueVoucherNumber(journalTable, preferred);
+        var row = journalTable.NewRow();
+        row["voucherNo"] = voucherNo;
+        row["voucherDate"] = TransactionDateTimeHelper.ToStorage(paymentDate);
+        row["reference"] = documentNo;
+        row["debitAccount"] = debitAccount;
+        row["creditAccount"] = creditAccount;
+        row["amount"] = amount.ToString("0.00", CultureInfo.InvariantCulture);
+        row["narration"] = narration;
+
+        if (journalTable.Columns.Contains("sourceModule"))
+        {
+            row["sourceModule"] = sourceModule;
+        }
+
+        if (journalTable.Columns.Contains("sourceDocument"))
+        {
+            row["sourceDocument"] = documentNo;
+        }
+
+        if (journalTable.Columns.Contains("isAutoPosted"))
+        {
+            row["isAutoPosted"] = isAutoPosted ? "true" : "false";
+        }
+
+        journalTable.Rows.Add(row);
+        _recordStore.Save(journalSchema, journalTable);
+        return voucherNo;
     }
 
     private string ResolveCashOrBankAccount(string paymentMethod, string paymentAccountLabel)
@@ -153,55 +417,6 @@ public sealed class PaymentJournalService
         }
 
         return PaymentAccountLookupService.ExtractChartAccountName(trimmed);
-    }
-
-    private string? TryAppendPaymentVoucher(
-        string voucherPrefix,
-        string documentNo,
-        DateTime paymentDate,
-        string debitAccount,
-        string creditAccount,
-        decimal amount,
-        string narration,
-        string sourceModule,
-        bool isAutoPosted)
-    {
-        var journalSchema = _schemaCatalog.GetSchemaOrDefault("accounting-journal-vouchers", "Journal Vouchers");
-        var journalTable = _recordStore.Load(journalSchema);
-
-        if (HasMatchingPaymentVoucher(journalTable, documentNo, voucherPrefix, amount))
-        {
-            return null;
-        }
-
-        var voucherNo = ResolveUniqueVoucherNumber(journalTable, $"{voucherPrefix}-{documentNo}");
-        var row = journalTable.NewRow();
-        row["voucherNo"] = voucherNo;
-        row["voucherDate"] = paymentDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        row["reference"] = documentNo;
-        row["debitAccount"] = debitAccount;
-        row["creditAccount"] = creditAccount;
-        row["amount"] = amount.ToString("0.00", CultureInfo.InvariantCulture);
-        row["narration"] = narration;
-
-        if (journalTable.Columns.Contains("sourceModule"))
-        {
-            row["sourceModule"] = sourceModule;
-        }
-
-        if (journalTable.Columns.Contains("sourceDocument"))
-        {
-            row["sourceDocument"] = documentNo;
-        }
-
-        if (journalTable.Columns.Contains("isAutoPosted"))
-        {
-            row["isAutoPosted"] = isAutoPosted ? "true" : "false";
-        }
-
-        journalTable.Rows.Add(row);
-        _recordStore.Save(journalSchema, journalTable);
-        return voucherNo;
     }
 
     private static bool HasMatchingPaymentVoucher(

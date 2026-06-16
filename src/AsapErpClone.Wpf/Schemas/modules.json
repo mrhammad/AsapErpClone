@@ -121,16 +121,24 @@
           "options": ["Unpaid", "Partial", "Paid"],
           "defaultValue": "Unpaid"
         },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "enum",
+          "options": ["Draft", "Posted", "Received"],
+          "defaultValue": "Draft"
+        },
         { "key": "postingStatus", "label": "Posting Status", "type": "enum", "options": ["Draft", "Posted"], "defaultValue": "Draft" },
         { "key": "postedOn", "label": "Posted On", "type": "datetime" },
         { "key": "journalReference", "label": "Journal Reference" }
       ],
       "searchFields": ["purchaseNo", "supplier", "warehouse", "journalReference"],
-      "filterFields": ["supplier", "warehouse", "paymentStatus", "postingStatus"],
+      "filterFields": ["supplier", "warehouse", "paymentStatus", "postingStatus", "status"],
       "summaryMetrics": [
         { "key": "total", "label": "Total", "type": "count" },
         { "key": "unpaid", "label": "Unpaid", "type": "count", "field": "paymentStatus", "equals": "Unpaid" },
         { "key": "posted", "label": "Posted", "type": "count", "field": "postingStatus", "equals": "Posted" },
+        { "key": "received", "label": "Received", "type": "count", "field": "status", "equals": "Received" },
         { "key": "value", "label": "Value", "type": "sum", "field": "grandTotal" }
       ]
     },
@@ -178,16 +186,24 @@
           "options": ["Unpaid", "Partial", "Paid"],
           "defaultValue": "Unpaid"
         },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "enum",
+          "options": ["Draft", "Posted", "Received"],
+          "defaultValue": "Draft"
+        },
         { "key": "postingStatus", "label": "Posting Status", "type": "enum", "options": ["Draft", "Posted"], "defaultValue": "Draft" },
         { "key": "postedOn", "label": "Posted On", "type": "datetime" },
         { "key": "journalReference", "label": "Journal Reference" }
       ],
       "searchFields": ["purchaseNo", "supplier", "warehouse", "journalReference"],
-      "filterFields": ["supplier", "warehouse", "paymentStatus", "postingStatus"],
+      "filterFields": ["supplier", "warehouse", "paymentStatus", "postingStatus", "status"],
       "summaryMetrics": [
         { "key": "total", "label": "Total", "type": "count" },
         { "key": "draft", "label": "Draft", "type": "count", "field": "postingStatus", "equals": "Draft" },
         { "key": "posted", "label": "Posted", "type": "count", "field": "postingStatus", "equals": "Posted" },
+        { "key": "received", "label": "Received", "type": "count", "field": "status", "equals": "Received" },
         { "key": "value", "label": "Value", "type": "sum", "field": "grandTotal" }
       ]
     },
@@ -323,6 +339,7 @@
       "fields": [
         { "key": "invoiceNo", "label": "Invoice No", "required": true },
         { "key": "socPoNo", "label": "Customer PO No." },
+        { "key": "salesOrderNo", "label": "Sales Order No." },
         { "key": "invoiceDate", "label": "Date", "type": "date", "required": true },
         { "key": "termDays", "label": "Terms (Days)", "type": "number", "defaultValue": "0" },
         { "key": "customer", "label": "Customer", "required": true },
@@ -375,6 +392,7 @@
       "fields": [
         { "key": "invoiceNo", "label": "Invoice No", "required": true },
         { "key": "socPoNo", "label": "Customer PO No." },
+        { "key": "salesOrderNo", "label": "Sales Order No." },
         { "key": "invoiceDate", "label": "Date", "type": "date", "required": true },
         { "key": "termDays", "label": "Terms (Days)", "type": "number", "defaultValue": "0" },
         { "key": "customer", "label": "Customer", "required": true },
@@ -427,6 +445,7 @@
       "fields": [
         { "key": "invoiceNo", "label": "Invoice No", "required": true },
         { "key": "socPoNo", "label": "Customer PO No." },
+        { "key": "salesOrderNo", "label": "Sales Order No." },
         { "key": "invoiceDate", "label": "Date", "type": "date", "required": true },
         { "key": "termDays", "label": "Terms (Days)", "type": "number", "defaultValue": "0" },
         { "key": "customer", "label": "Customer", "required": true },
@@ -559,6 +578,7 @@
         { "key": "marginPercent", "label": "Margin %", "type": "number", "defaultValue": "0" },
         { "key": "maxDiscountPercent", "label": "Max Discount %", "type": "number", "defaultValue": "0" },
         { "key": "purchaseDiscountPercent", "label": "Purchase Discount %", "type": "number", "defaultValue": "0" },
+        { "key": "taxSchedule", "label": "Tax Schedule" },
         { "key": "taxStructure", "label": "Tax Structure", "type": "enum", "options": ["None", "GST 5%", "GST 10%", "GST 15%", "Custom"], "defaultValue": "None" },
         { "key": "manualTaxRate", "label": "Manual Tax Rate %", "type": "number", "defaultValue": "0" },
         { "key": "taxType", "label": "Tax Type", "type": "enum", "options": ["Exclusive", "Inclusive"], "defaultValue": "Exclusive" },
@@ -612,6 +632,7 @@
         { "key": "marginPercent", "label": "Margin %", "type": "number", "defaultValue": "0" },
         { "key": "maxDiscountPercent", "label": "Max Discount %", "type": "number", "defaultValue": "0" },
         { "key": "purchaseDiscountPercent", "label": "Purchase Discount %", "type": "number", "defaultValue": "0" },
+        { "key": "taxSchedule", "label": "Tax Schedule" },
         { "key": "taxStructure", "label": "Tax Structure", "type": "enum", "options": ["None", "GST 5%", "GST 10%", "GST 15%", "Custom"], "defaultValue": "None" },
         { "key": "manualTaxRate", "label": "Manual Tax Rate %", "type": "number", "defaultValue": "0" },
         { "key": "taxType", "label": "Tax Type", "type": "enum", "options": ["Exclusive", "Inclusive"], "defaultValue": "Exclusive" },
@@ -853,6 +874,51 @@
         { "key": "sourceModule", "label": "Source Module" },
         { "key": "sourceDocument", "label": "Source Document" },
         { "key": "isAutoPosted", "label": "Auto Posted", "type": "bool", "defaultValue": "false" }
+      ]
+    },
+    {
+      "id": "accounting-tax-schedules",
+      "title": "Tax Schedules",
+      "description": "Configure GST and ADT rates by schedule for products and sales.",
+      "storageFile": "tax-schedules.json",
+      "fields": [
+        { "key": "scheduleName", "label": "Schedule Name", "required": true },
+        { "key": "scheduleCode", "label": "Code", "required": true },
+        { "key": "sortOrder", "label": "Sort Order", "type": "number", "defaultValue": "0" },
+        { "key": "description", "label": "Description", "type": "textarea" },
+        { "key": "gstRateFiler", "label": "GST (Filer)", "type": "number", "defaultValue": "0" },
+        { "key": "gstRateNonFiler", "label": "GST (Non-Filer)", "type": "number", "defaultValue": "0" },
+        { "key": "adtRateFiler", "label": "ADT (Filer)", "type": "number", "defaultValue": "0" },
+        { "key": "adtRateNonFiler", "label": "ADT (Non-Filer)", "type": "number", "defaultValue": "0" },
+        { "key": "isDefault", "label": "Default", "type": "enum", "options": ["Yes", "No"], "defaultValue": "No" },
+        { "key": "status", "label": "Status", "type": "enum", "options": ["Active", "Inactive"], "defaultValue": "Active" }
+      ],
+      "searchFields": ["scheduleName", "scheduleCode", "description"],
+      "filterFields": ["status", "isDefault"],
+      "summaryMetrics": [
+        { "key": "total", "label": "Schedules", "type": "count" },
+        { "key": "active", "label": "Active", "type": "count", "field": "status", "equals": "Active" }
+      ]
+    },
+    {
+      "id": "accounting-fiscal-years",
+      "title": "Fiscal Years",
+      "description": "Manage fiscal periods. Only one year can be active at a time.",
+      "storageFile": "fiscal-years.json",
+      "fields": [
+        { "key": "yearName", "label": "Year Name", "required": true },
+        { "key": "startDate", "label": "Start Date", "type": "date", "required": true },
+        { "key": "endDate", "label": "End Date", "type": "date", "required": true },
+        { "key": "status", "label": "Status", "type": "enum", "options": ["Active", "Inactive"], "defaultValue": "Inactive" },
+        { "key": "isActive", "label": "Is Active", "type": "enum", "options": ["Active", "Inactive"], "defaultValue": "Inactive" },
+        { "key": "isClosed", "label": "Is Closed", "type": "enum", "options": ["Open", "Closed"], "defaultValue": "Open" },
+        { "key": "notes", "label": "Notes", "type": "textarea" }
+      ],
+      "searchFields": ["yearName", "notes"],
+      "filterFields": ["status", "isActive", "isClosed"],
+      "summaryMetrics": [
+        { "key": "total", "label": "Fiscal Years", "type": "count" },
+        { "key": "active", "label": "Active Year", "type": "count", "field": "isActive", "equals": "Active" }
       ]
     },
     {

@@ -125,7 +125,7 @@ public sealed class ProductLocationInventoryService
                 continue;
             }
 
-            if (ReadText(row, "stockType").Equals("Non Stock", StringComparison.OrdinalIgnoreCase))
+            if (!TracksInventory(ReadRowValues(row)))
             {
                 continue;
             }
@@ -439,10 +439,25 @@ public sealed class ProductLocationInventoryService
             BinLocation = entry.BinLocation
         };
 
-    private static bool IsStockItem(IDictionary<string, string?> values)
+    public static bool TracksInventory(IDictionary<string, string?> values)
     {
         var stockType = ReadNullableField(values, "stockType");
-        return !stockType.Equals("Non Stock", StringComparison.OrdinalIgnoreCase);
+        var productType = ReadNullableField(values, "productType");
+        return !stockType.Equals("Non Stock", StringComparison.OrdinalIgnoreCase) &&
+               !productType.Equals("Service", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsStockItem(IDictionary<string, string?> values) => TracksInventory(values);
+
+    private static Dictionary<string, string?> ReadRowValues(DataRow row)
+    {
+        var values = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (DataColumn column in row.Table.Columns)
+        {
+            values[column.ColumnName] = row[column]?.ToString();
+        }
+
+        return values;
     }
 
     private static string ResolveStockStatus(decimal quantity, int minimumLevel)

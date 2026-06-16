@@ -6,7 +6,7 @@
         Height="560"
         MinWidth="860"
         MinHeight="520"
-        WindowStartupLocation="CenterOwner"
+        WindowStartupLocation="CenterScreen"
         ResizeMode="NoResize">
     <Grid>
         <Grid.RowDefinitions>
@@ -132,12 +132,26 @@
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
                             <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,6,8">
-                                <TextBlock Text="WHT" Margin="0,0,0,4" />
-                                <TextBox x:Name="WhtTextBox" Text="0" TextChanged="DeductionField_OnTextChanged" />
+                                <TextBlock Text="WHT (%)" Margin="0,0,0,4" />
+                                <TextBox x:Name="WhtTextBox"
+                                         Text="0"
+                                         ToolTip="Withholding tax percentage withheld at client side"
+                                         TextChanged="DeductionField_OnTextChanged" />
+                                <TextBlock x:Name="WhtAmountHintText"
+                                          Margin="0,4,0,0"
+                                          FontSize="11"
+                                          Foreground="#64748B" />
                             </StackPanel>
                             <StackPanel Grid.Row="0" Grid.Column="1" Margin="6,0,0,8">
-                                <TextBlock Text="Advance Tax" Margin="0,0,0,4" />
-                                <TextBox x:Name="AdvanceTaxTextBox" Text="0" TextChanged="DeductionField_OnTextChanged" />
+                                <TextBlock Text="Advance Tax (%)" Margin="0,0,0,4" />
+                                <TextBox x:Name="AdvanceTaxTextBox"
+                                         Text="0"
+                                         ToolTip="Advance tax percentage"
+                                         TextChanged="DeductionField_OnTextChanged" />
+                                <TextBlock x:Name="AdvanceTaxAmountHintText"
+                                          Margin="0,4,0,0"
+                                          FontSize="11"
+                                          Foreground="#64748B" />
                             </StackPanel>
                             <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,6,0">
                                 <TextBlock Text="Bank Charges" Margin="0,0,0,4" />

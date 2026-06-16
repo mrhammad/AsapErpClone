@@ -6,7 +6,7 @@
         Height="700"
         MinWidth="900"
         MinHeight="620"
-        WindowStartupLocation="CenterOwner">
+        WindowStartupLocation="CenterScreen">
     <Grid Margin="12">
         <Grid.RowDefinitions>
             <RowDefinition Height="*" />
@@ -110,7 +110,6 @@
             <Button x:Name="SaveButton"
                     Content="Create"
                     Style="{StaticResource PrimaryActionButtonStyle}"
-                    Width="120"
                     Margin="0,0,8,0"
                     Click="SaveButton_OnClick" />
             <Button Content="Cancel"

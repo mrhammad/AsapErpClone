@@ -1,5 +1,6 @@
 using System.Data;
 using System.Globalization;
+using AsapErpClone.Wpf.Models;
 
 namespace AsapErpClone.Wpf.Services;
 
@@ -7,6 +8,9 @@ public static class TransactionDateTimeHelper
 {
     public const string StorageFormat = "yyyy-MM-dd HH:mm:ss";
     public const string DisplayFormat = "dd MMM, yyyy HH:mm:ss";
+    public const string DisplayDateFormat = "dd/MM/yyyy";
+    public const string DisplayTimeFormat = "hh:mm tt";
+    public const string DisplayShortDateFormat = "dd MMM, yyyy";
 
     private static readonly string[] ParseFormats =
     [
@@ -47,6 +51,22 @@ public static class TransactionDateTimeHelper
     public static string FormatDisplay(DateTime value) =>
         value.ToString(DisplayFormat, CultureInfo.InvariantCulture);
 
+    public static string FormatDateOnly(DateTime value) =>
+        value.ToString(DisplayDateFormat, CultureInfo.InvariantCulture);
+
+    public static string FormatShortDateOnly(DateTime value) =>
+        value.ToString(DisplayShortDateFormat, CultureInfo.InvariantCulture);
+
+    public static string FormatTimeOnly(DateTime value) =>
+        HasMeaningfulTime(value)
+            ? value.ToString(DisplayTimeFormat, CultureInfo.InvariantCulture)
+            : string.Empty;
+
+    public static string FormatGridDateTime(DateTime value) =>
+        HasMeaningfulTime(value)
+            ? FormatDisplay(value)
+            : FormatShortDateOnly(value);
+
     public static bool TryParse(string? text, out DateTime value)
     {
         value = DateTime.Today;
@@ -80,29 +100,14 @@ public static class TransactionDateTimeHelper
         string documentDateColumn,
         DateTime? fallback = null)
     {
-        if (IsPosted(row) && TryReadColumn(row, "postedOn", out var postedOn))
-        {
-            return postedOn;
-        }
-
         if (TryReadColumn(row, documentDateColumn, out var documentDate))
         {
-            if (HasMeaningfulTime(documentDate))
-            {
-                return documentDate;
-            }
-
-            if (TryReadColumn(row, "postedOn", out var postedFallback))
-            {
-                return postedFallback;
-            }
-
             return documentDate;
         }
 
-        if (TryReadColumn(row, "postedOn", out var postedOnly))
+        if (TryReadColumn(row, "postedOn", out var postedOn))
         {
-            return postedOnly;
+            return postedOn;
         }
 
         return fallback ?? DateTime.Now;
@@ -118,6 +123,31 @@ public static class TransactionDateTimeHelper
         return documentFallback;
     }
 
+    public static DateTime ResolveDocumentPaymentLedgerDate(
+        DocumentPaymentRecord payment,
+        DateTime documentFallback)
+    {
+        if (payment.IsCheque)
+        {
+            var chequeAt = payment.CreditDate
+                ?? payment.ChequeExpectedCreditDate
+                ?? payment.PaymentDate;
+            return AlignPaymentDateTime(chequeAt, documentFallback);
+        }
+
+        if (payment.PaymentDate != default)
+        {
+            return AlignPaymentDateTime(payment.PaymentDate, documentFallback);
+        }
+
+        return documentFallback;
+    }
+
+    private static DateTime AlignPaymentDateTime(DateTime paymentDate, DateTime documentFallback) =>
+        HasMeaningfulTime(paymentDate)
+            ? paymentDate
+            : paymentDate.Date.Add(documentFallback.TimeOfDay);
+
     public static bool TryReadColumn(DataRow row, string column, out DateTime value)
     {
         value = DateTime.Today;
@@ -128,11 +158,4 @@ public static class TransactionDateTimeHelper
 
         return TryParse(row[column]?.ToString(), out value);
     }
-
-    private static bool IsPosted(DataRow row) =>
-        row.Table.Columns.Contains("postingStatus") &&
-        string.Equals(
-            row["postingStatus"]?.ToString()?.Trim(),
-            "Posted",
-            StringComparison.OrdinalIgnoreCase);
 }

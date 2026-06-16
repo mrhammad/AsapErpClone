@@ -46,7 +46,7 @@ public static class LedgerExportService
     {
         var columns = new[]
         {
-            new ReportColumnDefinition { Header = "DATE", BindingPath = nameof(ReportTableRow.Col1), Width = 170 },
+            new ReportColumnDefinition { Header = "DATE & TIME", BindingPath = nameof(ReportTableRow.Col1), Width = 190 },
             new ReportColumnDefinition { Header = "TYPE", BindingPath = nameof(ReportTableRow.Col2), Width = 140 },
             new ReportColumnDefinition { Header = "REFERENCE", BindingPath = nameof(ReportTableRow.Col3), Width = 130 },
             new ReportColumnDefinition { Header = "PARTY / NOTES", BindingPath = nameof(ReportTableRow.Col4), IsStarWidth = true },

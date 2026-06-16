@@ -84,6 +84,50 @@ public sealed class SalesPersonLookupService
         comboBox.SelectedIndex = names.Count > 0 ? 0 : -1;
     }
 
+    public void BindClientManagerComboBox(System.Windows.Controls.ComboBox comboBox, string? selectedValue = null)
+    {
+        comboBox.IsEditable = true;
+        var names = LoadActiveSalesPersonNames().ToList();
+
+        if (!string.IsNullOrWhiteSpace(selectedValue))
+        {
+            var trimmed = selectedValue.Trim();
+            if (!trimmed.Equals("All Managers", StringComparison.OrdinalIgnoreCase) &&
+                !names.Any(name => name.Equals(trimmed, StringComparison.OrdinalIgnoreCase)))
+            {
+                names.Add(trimmed);
+                names.Sort(StringComparer.OrdinalIgnoreCase);
+            }
+        }
+
+        comboBox.ItemsSource = names;
+
+        if (string.IsNullOrWhiteSpace(selectedValue))
+        {
+            comboBox.SelectedIndex = -1;
+            comboBox.Text = string.Empty;
+            return;
+        }
+
+        var selected = selectedValue.Trim();
+        if (selected.Equals("All Managers", StringComparison.OrdinalIgnoreCase))
+        {
+            comboBox.SelectedIndex = -1;
+            comboBox.Text = string.Empty;
+            return;
+        }
+
+        var match = names.FirstOrDefault(name => name.Equals(selected, StringComparison.OrdinalIgnoreCase));
+        if (match is not null)
+        {
+            comboBox.SelectedItem = match;
+            comboBox.Text = match;
+            return;
+        }
+
+        comboBox.Text = selected;
+    }
+
     private ModuleSchema ResolveSchema()
     {
         if (_schemaCatalog is not null)

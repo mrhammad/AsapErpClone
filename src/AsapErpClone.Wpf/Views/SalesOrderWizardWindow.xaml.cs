@@ -16,7 +16,11 @@ public partial class SalesOrderWizardWindow : Window
     private readonly JsonRecordStore _recordStore;
     private readonly LocationLookupService _locationLookup;
     private readonly SalesPersonLookupService _salesPersonLookup;
+    private readonly ModuleSchemaCatalog _schemaCatalog;
+    private readonly SalesStockAvailabilityService _stockAvailability;
+    private readonly TaxScheduleService _taxScheduleService;
     private readonly Dictionary<string, ProductCatalogItem> _productLookup = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DataRow> _productRowsByName = new(StringComparer.OrdinalIgnoreCase);
     private ObservableCollection<DocumentLine> _lines = new();
     private List<string> _productOptions = [];
     private string _orderStatus = "Draft";
@@ -32,8 +36,11 @@ public partial class SalesOrderWizardWindow : Window
         _lineStore = lineStore;
         _calculationService = calculationService;
         _recordStore = new JsonRecordStore("AsapErpClone");
+        _schemaCatalog = new ConfigurationService(AppContext.BaseDirectory).LoadSchemaCatalog();
         _locationLookup = new LocationLookupService(_recordStore);
         _salesPersonLookup = new SalesPersonLookupService(_recordStore);
+        _stockAvailability = new SalesStockAvailabilityService(_recordStore, _schemaCatalog);
+        _taxScheduleService = new TaxScheduleService(_recordStore, _schemaCatalog);
 
         HeaderTitleText.Text = isEditMode ? "Edit Sale Order" : "Create Sale Order";
         LoadCustomerOptions();
@@ -55,8 +62,9 @@ public partial class SalesOrderWizardWindow : Window
             ResetCreateForm(initialValues);
         }
 
+        UpdateAvailableQuantities();
         UpdateLineSummary();
-        RecalculateTotals();
+        RefreshLineTaxRates();
     }
 
     public Dictionary<string, string?> Values { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -76,6 +84,7 @@ public partial class SalesOrderWizardWindow : Window
         }
 
         RefreshSalesOrderItemsGrid();
+        UpdateAvailableQuantities();
     }
 
     private void ApplyDefaults()
@@ -159,24 +168,10 @@ public partial class SalesOrderWizardWindow : Window
     {
         try
         {
-            var schema = new ModuleSchema
-            {
-                Id = "products-list",
-                Title = "Products",
-                StorageFile = "products.json",
-                Fields =
-                [
-                    new FieldSchema { Key = "name", Label = "Name" },
-                    new FieldSchema { Key = "sku", Label = "SKU" },
-                    new FieldSchema { Key = "hscCode", Label = "HS Code" },
-                    new FieldSchema { Key = "unit", Label = "Unit" },
-                    new FieldSchema { Key = "costPrice", Label = "Cost Price" },
-                    new FieldSchema { Key = "salePrice", Label = "Sale Price" }
-                ]
-            };
-
+            var schema = _schemaCatalog.GetSchemaOrDefault("products-list", "Products");
             var products = _recordStore.Load(schema);
             _productLookup.Clear();
+            _productRowsByName.Clear();
             _productOptions = products.Rows
                 .Cast<DataRow>()
                 .Select(row => new ProductCatalogItem
@@ -186,7 +181,8 @@ public partial class SalesOrderWizardWindow : Window
                     HsCode = row.Table.Columns.Contains("hscCode") ? row["hscCode"]?.ToString()?.Trim() ?? string.Empty : string.Empty,
                     Unit = row.Table.Columns.Contains("unit") ? row["unit"]?.ToString()?.Trim() ?? string.Empty : string.Empty,
                     CostPrice = row.Table.Columns.Contains("costPrice") ? ParseDecimal(row["costPrice"]?.ToString()) : 0m,
-                    SalePrice = row.Table.Columns.Contains("salePrice") ? ParseDecimal(row["salePrice"]?.ToString()) : 0m
+                    SalePrice = row.Table.Columns.Contains("salePrice") ? ParseDecimal(row["salePrice"]?.ToString()) : 0m,
+                    TaxSchedule = row.Table.Columns.Contains("taxSchedule") ? row["taxSchedule"]?.ToString()?.Trim() ?? string.Empty : string.Empty
                 })
                 .Where(item => !string.IsNullOrWhiteSpace(item.Name))
                 .GroupBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
@@ -195,6 +191,12 @@ public partial class SalesOrderWizardWindow : Window
                 .Select(item =>
                 {
                     _productLookup[item.Name] = item;
+                    if (products.Rows.Cast<DataRow>().FirstOrDefault(row =>
+                            string.Equals(row["name"]?.ToString()?.Trim(), item.Name, StringComparison.OrdinalIgnoreCase)) is DataRow productRow)
+                    {
+                        _productRowsByName[item.Name] = productRow;
+                    }
+
                     return item.Name;
                 })
                 .ToList();
@@ -202,8 +204,104 @@ public partial class SalesOrderWizardWindow : Window
         catch
         {
             _productLookup.Clear();
+            _productRowsByName.Clear();
             _productOptions = [];
         }
+    }
+
+    private void CustomerComboBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e) =>
+        RefreshLineTaxRates();
+
+    private void CustomerComboBox_OnLostFocus(object sender, RoutedEventArgs e) =>
+        RefreshLineTaxRates();
+
+    private void RefreshLineTaxRates()
+    {
+        foreach (var line in _lines)
+        {
+            ApplyLineTaxRates(line);
+        }
+
+        RecalculateTotals();
+        ScheduleSalesOrderItemsGridRefresh();
+    }
+
+    private void ApplyLineTaxRates(DocumentLine line)
+    {
+        if (string.IsNullOrWhiteSpace(line.ProductName))
+        {
+            return;
+        }
+
+        if (_productRowsByName.TryGetValue(line.ProductName, out var productRow))
+        {
+            var rates = _taxScheduleService.ResolveProductLineRates(productRow, ResolveCustomerIsFiler());
+            line.GstRate = rates.GstRate;
+            line.AdtRate = rates.AdtRate;
+            return;
+        }
+
+        if (_productLookup.TryGetValue(line.ProductName, out var product) &&
+            !string.IsNullOrWhiteSpace(product.TaxSchedule))
+        {
+            var resolved = _taxScheduleService.ResolveRates(product.TaxSchedule, ResolveCustomerIsFiler());
+            if (resolved is not null)
+            {
+                line.GstRate = resolved.GstRate;
+                line.AdtRate = resolved.AdtRate;
+            }
+        }
+    }
+
+    private bool ResolveCustomerIsFiler()
+    {
+        var customerName = CustomerComboBox.Text.Trim();
+        if (string.IsNullOrWhiteSpace(customerName))
+        {
+            return true;
+        }
+
+        try
+        {
+            var contactsSchema = _schemaCatalog.GetSchemaOrDefault("contacts", "Contacts");
+            var contacts = _recordStore.Load(contactsSchema);
+            var row = contacts.Rows.Cast<DataRow>().FirstOrDefault(contact =>
+            {
+                var name = contact.Table.Columns.Contains("contactName")
+                    ? contact["contactName"]?.ToString()?.Trim() ?? string.Empty
+                    : string.Empty;
+                var business = contact.Table.Columns.Contains("businessName")
+                    ? contact["businessName"]?.ToString()?.Trim() ?? string.Empty
+                    : string.Empty;
+                return name.Equals(customerName, StringComparison.OrdinalIgnoreCase) ||
+                       business.Equals(customerName, StringComparison.OrdinalIgnoreCase);
+            });
+
+            if (row is null)
+            {
+                return true;
+            }
+
+            var filer = row.Table.Columns.Contains("filer") ? row["filer"]?.ToString() : null;
+            return TaxScheduleService.IsCustomerFiler(filer);
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    private static decimal CalculateLineTax(IReadOnlyList<DocumentLine> lines)
+    {
+        decimal tax = 0;
+        foreach (var line in lines)
+        {
+            var baseAmount = line.Quantity * line.UnitPrice;
+            tax += baseAmount * (line.GstRate / 100m);
+            tax += baseAmount * (line.AdtRate / 100m);
+        }
+
+        return tax;
     }
 
     private static bool IsCustomerContact(DataRow row)
@@ -271,6 +369,7 @@ public partial class SalesOrderWizardWindow : Window
             Warehouse = LocationComboBox.Text.Trim()
         });
 
+        UpdateAvailableQuantities();
         UpdateLineSummary();
         RecalculateTotals();
     }
@@ -282,6 +381,8 @@ public partial class SalesOrderWizardWindow : Window
             ? new ObservableCollection<DocumentLine>()
             : new ObservableCollection<DocumentLine>(_lineStore.Load("sales-orders-lines.json", orderNo));
         RefreshSalesOrderItemsGrid();
+        UpdateAvailableQuantities();
+        RefreshLineTaxRates();
     }
 
     private void RefreshSalesOrderItemsGrid() =>
@@ -304,10 +405,36 @@ public partial class SalesOrderWizardWindow : Window
         Dispatcher.BeginInvoke(new Action(() =>
         {
             NormalizeLineNumbers();
+            UpdateAvailableQuantities();
             UpdateLineSummary();
             RecalculateTotals();
             ScheduleSalesOrderItemsGridRefresh();
         }), System.Windows.Threading.DispatcherPriority.Background);
+    }
+
+    private void LocationComboBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e) =>
+        UpdateAvailableQuantities();
+
+    private void LocationComboBox_OnLostFocus(object sender, RoutedEventArgs e) =>
+        UpdateAvailableQuantities();
+
+    private void UpdateAvailableQuantities()
+    {
+        var location = LocationComboBox.Text.Trim();
+        if (string.IsNullOrWhiteSpace(location))
+        {
+            location = _locationLookup.ResolveDefaultLocation();
+        }
+
+        foreach (var line in _lines)
+        {
+            line.Warehouse = location;
+            line.AvailableQuantity = string.IsNullOrWhiteSpace(line.Sku)
+                ? 0
+                : _stockAvailability.GetAvailableQuantity(line.Sku, location);
+        }
+
+        ScheduleSalesOrderItemsGridRefresh();
     }
 
     private void ProductComboBox_OnSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
@@ -330,6 +457,7 @@ public partial class SalesOrderWizardWindow : Window
         combo.GetBindingExpression(System.Windows.Controls.ComboBox.TextProperty)?.UpdateSource();
         ApplyProductText(line, combo.Text);
         NormalizeLineNumbers();
+        UpdateAvailableQuantities();
         UpdateLineSummary();
         RecalculateTotals();
         ScheduleSalesOrderItemsGridRefresh();
@@ -375,6 +503,19 @@ public partial class SalesOrderWizardWindow : Window
         {
             line.Quantity = 1;
         }
+
+        var location = LocationComboBox.Text.Trim();
+        if (string.IsNullOrWhiteSpace(location))
+        {
+            location = _locationLookup.ResolveDefaultLocation();
+        }
+
+        line.Warehouse = location;
+        line.AvailableQuantity = string.IsNullOrWhiteSpace(line.Sku)
+            ? 0
+            : _stockAvailability.GetAvailableQuantity(line.Sku, location);
+
+        ApplyLineTaxRates(line);
     }
 
     private void RemoveSalesOrderItemButton_OnClick(object sender, RoutedEventArgs e)
@@ -386,6 +527,7 @@ public partial class SalesOrderWizardWindow : Window
 
         _lines.Remove(line);
         NormalizeLineNumbers();
+        UpdateAvailableQuantities();
         UpdateLineSummary();
         RecalculateTotals();
     }
@@ -418,7 +560,7 @@ public partial class SalesOrderWizardWindow : Window
     private void RecalculateTotals()
     {
         var subtotal = _lines.Sum(line => line.Quantity * line.UnitPrice);
-        var tax = _lines.Sum(line => (line.Quantity * line.UnitPrice) * (line.GstRate / 100m));
+        var tax = CalculateLineTax(_lines);
         var shipping = ParseDecimal(ShippingChargesTextBox.Text);
         var total = subtotal + tax + shipping;
 
@@ -457,7 +599,7 @@ public partial class SalesOrderWizardWindow : Window
         }
 
         var subtotal = _lines.Sum(line => line.Quantity * line.UnitPrice);
-        var tax = _lines.Sum(line => (line.Quantity * line.UnitPrice) * (line.GstRate / 100m));
+        var tax = CalculateLineTax(_lines);
         var shipping = ParseDecimal(ShippingChargesTextBox.Text);
         var total = subtotal + tax + shipping;
         var qty = _lines.Sum(line => line.Quantity);
@@ -503,6 +645,8 @@ public partial class SalesOrderWizardWindow : Window
         public decimal CostPrice { get; init; }
 
         public decimal SalePrice { get; init; }
+
+        public string TaxSchedule { get; init; } = string.Empty;
     }
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)
@@ -510,4 +654,46 @@ public partial class SalesOrderWizardWindow : Window
         DialogResult = false;
         Close();
     }
+
+    private void PrintDocumentButton_OnClick(object sender, RoutedEventArgs e) =>
+        ErpDocumentPrintService.Print(this, BuildPrintModel());
+
+    private void SavePdfButton_OnClick(object sender, RoutedEventArgs e) =>
+        ErpDocumentPrintService.ExportPdf(this, BuildPrintModel());
+
+    private ErpDocumentPrintModel BuildPrintModel()
+    {
+        var subtotal = _lines.Sum(line => line.Quantity * line.UnitPrice);
+        var tax = CalculateLineTax(_lines);
+        var shipping = ParseDecimal(ShippingChargesTextBox.Text);
+        var total = subtotal + tax + shipping;
+
+        return new ErpDocumentPrintModel
+        {
+            DocumentTitle = "Sale Order",
+            DocumentNumber = OrderNoTextBox.Text.Trim(),
+            PartyLabel = "Customer",
+            PartyName = CustomerComboBox.Text.Trim(),
+            HeaderFields =
+            [
+                new ErpDocumentPrintField { Label = "Order Date", Value = FormatPrintDate(OrderDatePicker.SelectedDate) },
+                new ErpDocumentPrintField { Label = "Expected Delivery", Value = FormatPrintDate(ExpectedDeliveryPicker.SelectedDate) },
+                new ErpDocumentPrintField { Label = "Customer PO", Value = CustomerPoTextBox.Text.Trim() },
+                new ErpDocumentPrintField { Label = "Location", Value = LocationComboBox.Text.Trim() },
+                new ErpDocumentPrintField { Label = "Sales Person", Value = GetSalesPersonValue(SalesPersonComboBox) }
+            ],
+            Lines = _lines.ToList(),
+            AmountLines =
+            [
+                new ErpDocumentPrintAmountLine { Label = "Subtotal", Value = subtotal.ToString("0.00", CultureInfo.InvariantCulture) },
+                new ErpDocumentPrintAmountLine { Label = "Tax", Value = tax.ToString("0.00", CultureInfo.InvariantCulture) },
+                new ErpDocumentPrintAmountLine { Label = "Shipping", Value = shipping.ToString("0.00", CultureInfo.InvariantCulture) },
+                new ErpDocumentPrintAmountLine { Label = "Grand Total", Value = total.ToString("0.00", CultureInfo.InvariantCulture), IsGrandTotal = true }
+            ],
+            Notes = NotesTextBox.Text.Trim()
+        };
+    }
+
+    private static string FormatPrintDate(DateTime? date) =>
+        date?.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) ?? "—";
 }

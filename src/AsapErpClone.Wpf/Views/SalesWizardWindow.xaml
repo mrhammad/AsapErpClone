@@ -6,9 +6,9 @@
         Title="Create Invoice"
         Width="1160"
         Height="820"
-        MinWidth="1020"
-        MinHeight="700"
-        WindowStartupLocation="CenterOwner">
+        MinWidth="720"
+        MinHeight="520"
+        WindowStartupLocation="CenterScreen">
     <Window.Resources>
         <converters:LineAmountConverter x:Key="LineAmountConverter" />
         <Style x:Key="InlineItemsHeaderStyle" TargetType="DataGridColumnHeader">
@@ -53,11 +53,27 @@
 
         <ScrollViewer VerticalScrollBarVisibility="Auto">
             <StackPanel>
-                <TextBlock x:Name="HeaderTitleText"
-                           FontSize="22"
-                           FontWeight="Bold"
-                           Margin="0,0,0,12"
-                           Text="Sales Create" />
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="HeaderTitleText"
+                               Grid.Column="0"
+                               FontSize="22"
+                               FontWeight="Bold"
+                               VerticalAlignment="Center"
+                               Text="Sales Create" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                        <Button x:Name="PrintDocumentButton"
+                                Content="Print"
+                                Margin="0,0,8,0"
+                                Click="PrintDocumentButton_OnClick" />
+                        <Button x:Name="SavePdfButton"
+                                Content="Save PDF"
+                                Click="SavePdfButton_OnClick" />
+                    </StackPanel>
+                </Grid>
 
                 <Border BorderBrush="#D6DCE2"
                         BorderThickness="1"
@@ -66,6 +82,7 @@
                         Margin="0,0,0,10">
                     <Grid>
                         <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
@@ -87,12 +104,18 @@
                         <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,8,8">
                             <TextBlock Text="Customer *" Margin="0,0,0,4" />
                             <ComboBox x:Name="CustomerComboBox"
+                                      SelectionChanged="CustomerComboBox_OnSelectionChanged"
+                                      LostFocus="CustomerComboBox_OnLostFocus"
                                       IsEditable="True"
                                       IsTextSearchEnabled="True" />
                         </StackPanel>
                         <StackPanel Grid.Row="1" Grid.Column="1" Margin="8,0,8,8">
-                            <TextBlock Text="Customer PO No." Margin="0,0,0,4" />
-                            <TextBox x:Name="CustomerPoTextBox" />
+                            <TextBlock Text="Sales Order" Margin="0,0,0,4" />
+                            <ComboBox x:Name="SalesOrderComboBox"
+                                      DisplayMemberPath="DisplayText"
+                                      SelectedValuePath="OrderNo"
+                                      SelectionChanged="SalesOrderComboBox_OnSelectionChanged"
+                                      IsEditable="False" />
                         </StackPanel>
                         <StackPanel Grid.Row="1" Grid.Column="2" Margin="8,0,8,8">
                             <TextBlock Text="Invoice Date *" Margin="0,0,0,4" />
@@ -106,7 +129,14 @@
                         <StackPanel Grid.Row="1" Grid.Column="4" Margin="8,0,0,8">
                             <TextBlock Text="Location *" Margin="0,0,0,4" />
                             <ComboBox x:Name="LocationComboBox"
-                                      IsEditable="True" />
+                                      IsEditable="True"
+                                      SelectionChanged="LocationComboBox_OnSelectionChanged"
+                                      LostFocus="LocationComboBox_OnLostFocus" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" Margin="0,0,8,0">
+                            <TextBlock Text="Sales Person" Margin="0,0,0,4" />
+                            <ComboBox x:Name="SalesPersonComboBox" />
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -188,6 +218,10 @@
                                     </DataGridTemplateColumn.CellEditingTemplate>
                                 </DataGridTemplateColumn>
                                 <DataGridTextColumn Header="HS Code" Binding="{Binding HsCode, UpdateSourceTrigger=PropertyChanged}" Width="100" />
+                                <DataGridTextColumn Header="Avail. Qty"
+                                                    Binding="{Binding AvailableQuantity, StringFormat={}{0:0.##}}"
+                                                    Width="90"
+                                                    IsReadOnly="True" />
                                 <DataGridTextColumn Header="Unit" Binding="{Binding UnitName, UpdateSourceTrigger=PropertyChanged}" Width="80" />
                                 <DataGridTextColumn Header="Qty" Binding="{Binding Quantity, UpdateSourceTrigger=PropertyChanged}" Width="80" />
                                 <DataGridTextColumn Header="Rate" Binding="{Binding UnitPrice, UpdateSourceTrigger=PropertyChanged}" Width="110" />
@@ -387,7 +421,6 @@
                             Content="Create Invoice"
                             Grid.Column="0"
                             Style="{StaticResource PrimaryActionButtonStyle}"
-                            Width="140"
                             Margin="0,0,8,0"
                             Click="SaveButton_OnClick" />
                     <TextBlock Grid.Column="1"

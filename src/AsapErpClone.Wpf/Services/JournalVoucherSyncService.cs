@@ -282,9 +282,42 @@ public sealed class JournalVoucherSyncService
                 returnNo,
                 isAutoPosted: true);
             added++;
+
+            var costAmount = ResolveSalesReturnCostAmount(returnNo, invoiceNo);
+            if (costAmount > 0 && !DocumentHasReturnVoucher(journalTable, returnNo, "RET-COGS"))
+            {
+                var inventoryAccount = chartAccountValidation.ResolvePostingAccount("Inventory", "Asset");
+                var cogsAccount = chartAccountValidation.ResolvePostingAccount("Cost of Goods Sold", "Expense");
+                var cogsVoucherNo = ResolveUniqueVoucherNumber(existingVoucherNumbers, $"RET-COGS-{returnNo}", $"RET-COGS-{returnNo}");
+                AddVoucherRow(
+                    journalTable,
+                    cogsVoucherNo,
+                    returnDate,
+                    returnNo,
+                    inventoryAccount.AccountName,
+                    cogsAccount.AccountName,
+                    costAmount,
+                    $"COGS reversal for sales return {returnNo}",
+                    returnsSchema.Id,
+                    returnNo,
+                    isAutoPosted: true);
+                added++;
+            }
         }
 
         return added;
+    }
+
+    private decimal ResolveSalesReturnCostAmount(string returnNo, string invoiceNo)
+    {
+        var lineStore = new DocumentLineStore("AsapErpClone");
+        var lines = lineStore.Load("sales-return-lines.json", returnNo);
+        if (lines.Count == 0)
+        {
+            return 0;
+        }
+
+        return ReturnPostingService.CalculateReturnCost(lines);
     }
 
     private int SyncPurchaseReturnDocuments(
@@ -301,11 +334,6 @@ public sealed class JournalVoucherSyncService
             var returnNo = ReportDataHelper.ReadText(row, "returnNo");
             var returnAmount = ReportDataHelper.ReadDecimal(row, "returnAmount");
             if (string.IsNullOrWhiteSpace(returnNo) || returnAmount <= 0)
-            {
-                continue;
-            }
-
-            if (!ReportDataHelper.ReadText(row, "status").Equals("Completed", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -632,7 +660,7 @@ public sealed class JournalVoucherSyncService
     {
         var row = journalTable.NewRow();
         row["voucherNo"] = voucherNo;
-        row["voucherDate"] = voucherDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        row["voucherDate"] = TransactionDateTimeHelper.ToStorage(voucherDate);
         row["reference"] = reference;
         row["debitAccount"] = debitAccount;
         row["creditAccount"] = creditAccount;

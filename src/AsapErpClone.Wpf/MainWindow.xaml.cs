@@ -17,6 +17,7 @@ public partial class MainWindow : Window
 {
     private static readonly BalanceBrushConverter ClosingBalanceBrushConverter = new();
     private static readonly OutstandingAmountConverter OutstandingAmountValueConverter = new();
+    private static readonly TrueStringVisibilityConverter TrueStringVisibilityConverter = new();
     private static readonly ContactPrefixSettings DefaultContactPrefixes = new("Cust", "Sup");
 
     private readonly ConfigurationService _configurationService;
@@ -40,6 +41,9 @@ public partial class MainWindow : Window
     private readonly ProductStockMovementLedgerService _productStockMovementLedgerService;
     private readonly DocumentPaymentStore _documentPaymentStore;
     private readonly PaymentRecordingService _paymentRecordingService;
+    private readonly ContactOpeningBalanceService _contactOpeningBalanceService;
+    private readonly PaymentSupervisionService _paymentSupervisionService;
+    private readonly TaxScheduleService _taxScheduleService;
 
     private ModuleSchema? _selectedSchema;
     private DataTable? _selectedTable;
@@ -85,10 +89,14 @@ public partial class MainWindow : Window
             _schemaCatalog);
         _documentPaymentStore = new DocumentPaymentStore();
         _paymentRecordingService = new PaymentRecordingService(_documentPaymentStore);
+        _contactOpeningBalanceService = new ContactOpeningBalanceService(_documentPaymentStore);
+        _paymentSupervisionService = new PaymentSupervisionService(_documentPaymentStore, _recordStore, _schemaCatalog);
+        _taxScheduleService = new TaxScheduleService(_recordStore, _schemaCatalog);
         _salesStockAvailability = new SalesStockAvailabilityService(_recordStore, _schemaCatalog);
 
         SearchTextBox.TextChanged += SearchTextBox_OnTextChanged;
         ReportsHostPanel.Initialize(_recordStore, _documentLineStore, _stockMovementLineStore, _schemaCatalog);
+        InitializePaymentSupervisionPanel();
 
         ApplySignedInUserDisplay();
         LoadNavigationTree();
@@ -175,6 +183,7 @@ public partial class MainWindow : Window
             SetDashboardMode(false);
             SetPosMode(false);
             SetReportsMode(null);
+            SetPaymentSupervisionMode(false);
             return;
         }
 
@@ -230,6 +239,22 @@ public partial class MainWindow : Window
         try
         {
             _selectedSchema = _schemaCatalog.GetSchemaOrDefault(node.ModuleId!, node.Title);
+
+            if (IsPaymentSupervisionModule(_selectedSchema.Id))
+            {
+                _selectedTable = null;
+                _activeView = null;
+                ModuleTitleText.Text = _selectedSchema.Title;
+                SetDashboardMode(false);
+                SetPosMode(false);
+                SetReportsMode(null);
+                SetPaymentSupervisionMode(true);
+                SetButtonsEnabled(false);
+                StatusText.Text = "Payment supervision queue ready.";
+                return;
+            }
+
+            SetPaymentSupervisionMode(false);
             _selectedTable = _recordStore.Load(_selectedSchema);
             _activeView = _selectedTable.DefaultView;
 
@@ -245,6 +270,10 @@ public partial class MainWindow : Window
             if (_selectedSchema.Id.Equals("contacts", StringComparison.OrdinalIgnoreCase))
             {
                 NormalizeContactRows(_selectedTable);
+                if (SyncContactBalances(_selectedTable))
+                {
+                    _recordStore.Save(_selectedSchema, _selectedTable);
+                }
             }
 
             if (IsChartOfAccountsModule(_selectedSchema.Id))
@@ -255,6 +284,20 @@ public partial class MainWindow : Window
             if (IsPaymentAccountsModule(_selectedSchema.Id))
             {
                 NormalizePaymentAccountRows(_selectedTable);
+                if (SyncPaymentAccountBalances(_selectedTable))
+                {
+                    _recordStore.Save(_selectedSchema, _selectedTable);
+                }
+            }
+
+            if (IsFiscalYearModule(_selectedSchema.Id))
+            {
+                FiscalYearService.EnsureDefaults(_selectedTable);
+            }
+
+            if (IsTaxScheduleModule(_selectedSchema.Id))
+            {
+                _taxScheduleService.EnsureDefaults(_selectedTable);
             }
 
             if (IsSalesInvoiceModule(_selectedSchema.Id) || IsPurchaseModule(_selectedSchema.Id))
@@ -414,6 +457,10 @@ public partial class MainWindow : Window
                                             ? "Create Account"
                                             : IsPaymentAccountsModule(_selectedSchema.Id)
                                                 ? "Add Payment Account"
+                                            : IsFiscalYearModule(_selectedSchema.Id)
+                                                ? "Add Fiscal Year"
+                                            : IsTaxScheduleModule(_selectedSchema.Id)
+                                                ? "Add New Schedule"
                                             : "Add";
             UpdateSelectionButtonState();
             UpdateChartOfAccountsToolbar();
@@ -556,6 +603,7 @@ public partial class MainWindow : Window
             var wizard = new SalesReturnWizardWindow(
                 isEditMode: false,
                 _documentLineStore,
+                _workflowService,
                 defaults) { Owner = this };
             if (wizard.ShowDialog() != true)
             {
@@ -575,6 +623,7 @@ public partial class MainWindow : Window
             var wizard = new PurchaseReturnWizardWindow(
                 isEditMode: false,
                 _documentLineStore,
+                _workflowService,
                 defaults) { Owner = this };
             if (wizard.ShowDialog() != true)
             {
@@ -737,6 +786,26 @@ public partial class MainWindow : Window
 
             values = wizard.Values;
         }
+        else if (IsFiscalYearModule(_selectedSchema.Id))
+        {
+            var wizard = new FiscalYearWizardWindow(isEditMode: false) { Owner = this };
+            if (wizard.ShowDialog() != true)
+            {
+                return;
+            }
+
+            values = wizard.Values;
+        }
+        else if (IsTaxScheduleModule(_selectedSchema.Id))
+        {
+            var wizard = new TaxScheduleWizardWindow(isEditMode: false) { Owner = this };
+            if (wizard.ShowDialog() != true)
+            {
+                return;
+            }
+
+            values = wizard.Values;
+        }
         else
         {
             var editor = new RecordEditorWindow(_selectedSchema) { Owner = this };
@@ -768,6 +837,22 @@ public partial class MainWindow : Window
                 return;
             }
         }
+        else if (IsFiscalYearModule(_selectedSchema.Id))
+        {
+            if (!FiscalYearService.TryValidateValues(values, out var fiscalValidationMessage))
+            {
+                MessageBox.Show(this, fiscalValidationMessage, "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+        }
+        else if (IsTaxScheduleModule(_selectedSchema.Id))
+        {
+            if (!TaxScheduleService.TryValidateValues(values, out var taxScheduleValidationMessage))
+            {
+                MessageBox.Show(this, taxScheduleValidationMessage, "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+        }
 
         var row = _selectedTable.NewRow();
         foreach (var field in _selectedSchema.Fields)
@@ -784,6 +869,7 @@ public partial class MainWindow : Window
         if (_selectedSchema.Id.Equals("contacts", StringComparison.OrdinalIgnoreCase))
         {
             NormalizeContactRows(_selectedTable);
+            SyncContactBalances(_selectedTable);
         }
         else if (IsChartOfAccountsModule(_selectedSchema.Id))
         {
@@ -792,17 +878,63 @@ public partial class MainWindow : Window
         else if (IsPaymentAccountsModule(_selectedSchema.Id))
         {
             NormalizePaymentAccountRows(_selectedTable);
+            SyncPaymentAccountBalances(_selectedTable);
+        }
+        else if (IsFiscalYearModule(_selectedSchema.Id))
+        {
+            FiscalYearService.ApplyValuesToRow(row, values);
+            FiscalYearService.ApplyActivationRules(_selectedTable!, row);
+        }
+        else if (IsTaxScheduleModule(_selectedSchema.Id))
+        {
+            _taxScheduleService.ApplyValuesToRow(row, values);
+            _taxScheduleService.ApplyDefaultRules(_selectedTable!, row);
+            _taxScheduleService.InvalidateCache();
         }
 
+        TryApplyInlineDocumentPayment(_selectedSchema, row, values);
         var addAutoPostResult = TryAutoPostOnSave(row);
         ApplyCurrentFilter();
         PersistSelectedModule();
+        RefreshPaymentAccountBalances();
+        RefreshContactBalances();
         SyncPurchaseOrderFromPurchaseValues(values);
         SyncProductLocationInventory(values);
         StatusText.Text = BuildSaveStatusMessage(
             $"Added one record to '{_selectedSchema.Title}'. Changes were saved automatically.",
             addAutoPostResult);
         ShowAutoPostWarningIfNeeded(addAutoPostResult);
+    }
+
+    private void ViewButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (RecordsGrid.SelectedItem is not DataRowView selectedRow)
+        {
+            MessageBox.Show(this, "Select a row to view.", "View", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (_selectedSchema is null)
+        {
+            return;
+        }
+
+        if (IsTaxScheduleModule(_selectedSchema.Id))
+        {
+            OpenTaxScheduleWizard(selectedRow, isViewMode: true);
+            return;
+        }
+
+        if (IsFiscalYearModule(_selectedSchema.Id))
+        {
+            OpenFiscalYearWizard(selectedRow, isViewMode: true);
+            return;
+        }
+
+        if (IsPaymentAccountsModule(_selectedSchema.Id))
+        {
+            OpenPaymentAccountWizard(selectedRow, isViewMode: true);
+        }
     }
 
     private void EditButton_OnClick(object sender, RoutedEventArgs e)
@@ -880,7 +1012,11 @@ public partial class MainWindow : Window
 
     private void OpenPosTerminal()
     {
-        var registerWindow = new PosOpenRegisterWindow { Owner = this };
+        var registerWindow = new PosOpenRegisterWindow
+        {
+            Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterScreen
+        };
         if (registerWindow.ShowDialog() != true)
         {
             StatusText.Text = "POS register open cancelled.";
@@ -892,10 +1028,7 @@ public partial class MainWindow : Window
             _schemaCatalog,
             _documentLineStore,
             _workflowService,
-            registerWindow.OpeningCashAmount)
-        {
-            Owner = this
-        };
+            registerWindow.OpeningCashAmount);
 
         posWindow.ShowDialog();
         if (_selectedNode is not null && IsPosModule(_selectedNode.ModuleId ?? string.Empty))
@@ -930,6 +1063,14 @@ public partial class MainWindow : Window
         if (ReadRowText(row, "postingStatus").Equals("Posted", StringComparison.OrdinalIgnoreCase))
         {
             return AutoPostResult.NotApplicable;
+        }
+
+        if (HasPendingPayment(row))
+        {
+            return new AutoPostResult(
+                Posted: false,
+                Summary: "Posting deferred until payment is approved.",
+                ErrorMessage: null);
         }
 
         if (IsSalesModule(schema.Id) || IsSalesInvoiceModule(schema.Id) || IsPosModule(schema.Id))
@@ -977,6 +1118,11 @@ public partial class MainWindow : Window
         if (autoPostResult.Posted && !string.IsNullOrWhiteSpace(autoPostResult.Summary))
         {
             return $"{baseMessage} Auto-post completed: {autoPostResult.Summary}";
+        }
+
+        if (!autoPostResult.Posted && !string.IsNullOrWhiteSpace(autoPostResult.Summary))
+        {
+            return $"{baseMessage} {autoPostResult.Summary}";
         }
 
         if (!string.IsNullOrWhiteSpace(autoPostResult.ErrorMessage))
@@ -1294,6 +1440,7 @@ public partial class MainWindow : Window
         AddButton.Content = "Add";
         if (!enabled)
         {
+            ViewButton.IsEnabled = false;
             EditButton.IsEnabled = false;
             DeleteButton.IsEnabled = false;
             UpdateChartOfAccountsToolbar();
@@ -1423,6 +1570,7 @@ public partial class MainWindow : Window
         {
             PosLauncherPanel.Visibility = Visibility.Collapsed;
             ReportsHostPanel.Visibility = Visibility.Collapsed;
+            PaymentSupervisionPanel.Visibility = Visibility.Collapsed;
         }
 
         DashboardScrollViewer.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
@@ -1435,6 +1583,7 @@ public partial class MainWindow : Window
         {
             DashboardScrollViewer.Visibility = Visibility.Collapsed;
             ReportsHostPanel.Visibility = Visibility.Collapsed;
+            PaymentSupervisionPanel.Visibility = Visibility.Collapsed;
         }
 
         PosLauncherPanel.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
@@ -1447,6 +1596,7 @@ public partial class MainWindow : Window
         {
             DashboardScrollViewer.Visibility = Visibility.Collapsed;
             PosLauncherPanel.Visibility = Visibility.Collapsed;
+            PaymentSupervisionPanel.Visibility = Visibility.Collapsed;
             ReportsHostPanel.Visibility = Visibility.Visible;
             ReportsHostPanel.ShowReport(moduleId);
         }
@@ -1459,11 +1609,30 @@ public partial class MainWindow : Window
         UpdateStandardModuleChromeVisibility();
     }
 
+    private void SetPaymentSupervisionMode(bool enabled)
+    {
+        if (enabled)
+        {
+            DashboardScrollViewer.Visibility = Visibility.Collapsed;
+            PosLauncherPanel.Visibility = Visibility.Collapsed;
+            ReportsHostPanel.Visibility = Visibility.Collapsed;
+            PaymentSupervisionPanel.Visibility = Visibility.Visible;
+            PaymentSupervisionPanel.RefreshQueue();
+        }
+        else
+        {
+            PaymentSupervisionPanel.Visibility = Visibility.Collapsed;
+        }
+
+        UpdateStandardModuleChromeVisibility();
+    }
+
     private void UpdateStandardModuleChromeVisibility()
     {
         var showStandardGrid = DashboardScrollViewer.Visibility != Visibility.Visible &&
                                PosLauncherPanel.Visibility != Visibility.Visible &&
-                               ReportsHostPanel.Visibility != Visibility.Visible;
+                               ReportsHostPanel.Visibility != Visibility.Visible &&
+                               PaymentSupervisionPanel.Visibility != Visibility.Visible;
         var chromeVisibility = showStandardGrid ? Visibility.Visible : Visibility.Collapsed;
 
         RecordsGrid.Visibility = chromeVisibility;
@@ -1489,6 +1658,13 @@ public partial class MainWindow : Window
     {
         var hasSelection = RecordsGrid.SelectedItem is DataRowView;
         var hasModule = _selectedSchema is not null && _selectedTable is not null;
+        var showViewButton = hasModule &&
+                             _selectedSchema is not null &&
+                             (IsTaxScheduleModule(_selectedSchema.Id) ||
+                              IsFiscalYearModule(_selectedSchema.Id) ||
+                              IsPaymentAccountsModule(_selectedSchema.Id));
+        ViewButton.Visibility = showViewButton ? Visibility.Visible : Visibility.Collapsed;
+        ViewButton.IsEnabled = showViewButton && hasSelection;
         EditButton.IsEnabled = hasModule && hasSelection;
         DeleteButton.IsEnabled = hasModule && hasSelection;
         if (hasModule &&
@@ -1526,12 +1702,29 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (HasPendingPayment(selectedRow.Row))
+        {
+            MessageBox.Show(
+                this,
+                "This document has a payment pending approval. Post it after the payment is approved.",
+                "Post Transaction",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
         try
         {
             var result = _workflowService.Post(_selectedSchema, _selectedTable, selectedRow.Row);
             PersistSelectedModule();
+            if (IsPurchaseModule(_selectedSchema.Id))
+            {
+                SyncPurchaseOrderFromPurchaseRow(selectedRow.Row);
+            }
             _generalLedgerLink.LinkSystem(_workflowService);
             RefreshLiveProductStockAfterInventoryChange();
+            RefreshPaymentAccountBalances();
+            RefreshContactBalances();
             RecordsGrid.Items.Refresh();
             ApplyCurrentFilter();
             StatusText.Text = result.Summary;
@@ -1719,6 +1912,9 @@ public partial class MainWindow : Window
     private static bool IsReportsModule(string moduleId) =>
         moduleId.StartsWith("reports-", StringComparison.OrdinalIgnoreCase);
 
+    private static bool IsPaymentSupervisionModule(string moduleId) =>
+        moduleId.Equals("finance-payment-supervision", StringComparison.OrdinalIgnoreCase);
+
     private static bool IsSalesModule(string moduleId) =>
         moduleId.StartsWith("sales", StringComparison.OrdinalIgnoreCase) &&
         !IsSalesOrderModule(moduleId) &&
@@ -1751,6 +1947,12 @@ public partial class MainWindow : Window
 
     private static bool IsJournalVoucherModule(string moduleId) =>
         moduleId.Equals("accounting-journal-vouchers", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsFiscalYearModule(string moduleId) =>
+        moduleId.Equals("accounting-fiscal-years", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsTaxScheduleModule(string moduleId) =>
+        moduleId.Equals("accounting-tax-schedules", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsSettingsPrefixModule(string moduleId) =>
         moduleId.Equals("settings-prefixes", StringComparison.OrdinalIgnoreCase);
@@ -1919,6 +2121,31 @@ public partial class MainWindow : Window
             EnsureContactDefaults(row, table);
             EnsureContactCode(row, table, prefixes);
         }
+
+        SyncContactOpeningPaymentFlags(table);
+    }
+
+    private void SyncContactOpeningPaymentFlags(DataTable table)
+    {
+        if (!table.Columns.Contains("canReceiveOpeningPayment"))
+        {
+            table.Columns.Add("canReceiveOpeningPayment", typeof(string));
+        }
+
+        var schema = _schemaCatalog.GetSchemaOrDefault("contacts", "Contacts");
+        foreach (DataRow row in table.Rows)
+        {
+            var values = schema.Fields.ToDictionary(
+                field => field.Key,
+                field => row.Table.Columns.Contains(field.Key)
+                    ? row[field.Key]?.ToString()
+                    : null,
+                StringComparer.OrdinalIgnoreCase);
+
+            row["canReceiveOpeningPayment"] = _contactOpeningBalanceService.ShouldShowOpeningPaymentButton(values)
+                ? "true"
+                : "false";
+        }
     }
 
     private static void EnsureContactCode(DataRow row, DataTable table, ContactPrefixSettings prefixes)
@@ -2079,25 +2306,6 @@ public partial class MainWindow : Window
                 ? parsedAdvance
                 : 0m;
             row["advance"] = advance.ToString("0.00", CultureInfo.InvariantCulture);
-        }
-
-        if (table.Columns.Contains("closing"))
-        {
-            var opening = decimal.TryParse(table.Columns.Contains("opening") ? row["opening"]?.ToString() : "0", NumberStyles.Any, CultureInfo.InvariantCulture, out var parsedOpening)
-                ? parsedOpening
-                : 0m;
-            var advance = decimal.TryParse(table.Columns.Contains("advance") ? row["advance"]?.ToString() : "0", NumberStyles.Any, CultureInfo.InvariantCulture, out var parsedAdvance)
-                ? parsedAdvance
-                : 0m;
-            row["closing"] = (opening + advance).ToString("0.00", CultureInfo.InvariantCulture);
-        }
-
-        if (table.Columns.Contains("balance"))
-        {
-            var closing = decimal.TryParse(table.Columns.Contains("closing") ? row["closing"]?.ToString() : "0", NumberStyles.Any, CultureInfo.InvariantCulture, out var parsedClosing)
-                ? parsedClosing
-                : 0m;
-            row["balance"] = closing.ToString("0.00", CultureInfo.InvariantCulture);
         }
     }
 
@@ -2267,6 +2475,79 @@ public partial class MainWindow : Window
         foreach (DataRow row in table.Rows)
         {
             row["status"] = NormalizePaymentAccountStatus(ReadRowText(row, "status"));
+        }
+    }
+
+    private bool SyncContactBalances(DataTable table)
+    {
+        if (_selectedSchema is null ||
+            !_selectedSchema.Id.Equals("contacts", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return _contactLedgerService.SyncStoredBalances(_selectedSchema, table);
+    }
+
+    private void RefreshContactBalances()
+    {
+        var schema = _schemaCatalog.GetSchemaOrDefault("contacts", "Contacts");
+
+        if (_selectedSchema is not null &&
+            _selectedSchema.Id.Equals("contacts", StringComparison.OrdinalIgnoreCase) &&
+            _selectedTable is not null)
+        {
+            if (SyncContactBalances(_selectedTable))
+            {
+                _recordStore.Save(_selectedSchema, _selectedTable);
+            }
+
+            SyncContactOpeningPaymentFlags(_selectedTable);
+            RecordsGrid.Items.Refresh();
+            return;
+        }
+
+        var table = _recordStore.Load(schema);
+        if (_contactLedgerService.SyncStoredBalances(schema, table))
+        {
+            _recordStore.Save(schema, table);
+        }
+
+        SyncContactOpeningPaymentFlags(table);
+        _recordStore.Save(schema, table);
+    }
+
+    private bool SyncPaymentAccountBalances(DataTable table)
+    {
+        if (_selectedSchema is null || !IsPaymentAccountsModule(_selectedSchema.Id))
+        {
+            return false;
+        }
+
+        return _paymentAccountLedgerService.SyncStoredBalances(_selectedSchema, table);
+    }
+
+    private void RefreshPaymentAccountBalances()
+    {
+        var schema = _schemaCatalog.GetSchemaOrDefault("accounting-payment-accounts", "Payment Accounts");
+
+        if (_selectedSchema is not null &&
+            IsPaymentAccountsModule(_selectedSchema.Id) &&
+            _selectedTable is not null)
+        {
+            if (SyncPaymentAccountBalances(_selectedTable))
+            {
+                _recordStore.Save(_selectedSchema, _selectedTable);
+            }
+
+            RecordsGrid.Items.Refresh();
+            return;
+        }
+
+        var table = _recordStore.Load(schema);
+        if (_paymentAccountLedgerService.SyncStoredBalances(schema, table))
+        {
+            _recordStore.Save(schema, table);
         }
     }
 
@@ -2520,7 +2801,7 @@ public partial class MainWindow : Window
         }
 
         values["voucherNo"] = voucherNo;
-        values["voucherDate"] = voucherDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        values["voucherDate"] = TransactionDateTimeHelper.ToStorage(voucherDate);
         values["reference"] = reference;
         values["amount"] = amount.ToString("0.00", CultureInfo.InvariantCulture);
         values["narration"] = narration;
@@ -2673,6 +2954,18 @@ public partial class MainWindow : Window
         if (IsPaymentAccountsModule(_selectedSchema.Id))
         {
             ConfigurePaymentAccountsGridColumns();
+            return;
+        }
+
+        if (IsFiscalYearModule(_selectedSchema.Id))
+        {
+            ConfigureFiscalYearsGridColumns();
+            return;
+        }
+
+        if (IsTaxScheduleModule(_selectedSchema.Id))
+        {
+            ConfigureTaxSchedulesGridColumns();
             return;
         }
 
@@ -2929,7 +3222,7 @@ public partial class MainWindow : Window
         public static readonly DataGridLength Amount = new(98);
         public static readonly DataGridLength Filer = new(68);
         public static readonly DataGridLength Status = new(76);
-        public static readonly DataGridLength Actions = new(132);
+        public static readonly DataGridLength Actions = new(164);
     }
 
     private DataTemplate BuildContactsActionsTemplate()
@@ -2980,9 +3273,27 @@ public partial class MainWindow : Window
         ledger.SetValue(Button.ToolTipProperty, "View Ledger");
         ledger.AddHandler(Button.ClickEvent, new RoutedEventHandler(RowContactLedgerButton_OnClick));
 
+        var receivePayment = new FrameworkElementFactory(typeof(Button));
+        receivePayment.SetValue(Button.ContentProperty, "\uE8C7");
+        receivePayment.SetValue(Button.FontFamilyProperty, new FontFamily("Segoe MDL2 Assets"));
+        receivePayment.SetValue(Button.FontSizeProperty, 12.0);
+        receivePayment.SetValue(Button.WidthProperty, 28.0);
+        receivePayment.SetValue(Button.HeightProperty, 24.0);
+        receivePayment.SetValue(Button.PaddingProperty, new Thickness(0));
+        receivePayment.SetValue(Button.MarginProperty, new Thickness(4, 0, 0, 0));
+        receivePayment.SetValue(Button.ForegroundProperty, Brushes.White);
+        receivePayment.SetValue(Button.BackgroundProperty, new SolidColorBrush(Color.FromRgb(14, 116, 144)));
+        receivePayment.SetValue(Button.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(8, 89, 110)));
+        receivePayment.SetValue(Button.ToolTipProperty, "Receive Opening Balance Payment");
+        receivePayment.SetBinding(
+            UIElement.VisibilityProperty,
+            new Binding("canReceiveOpeningPayment") { Converter = TrueStringVisibilityConverter });
+        receivePayment.AddHandler(Button.ClickEvent, new RoutedEventHandler(RowReceiveOpeningPaymentButton_OnClick));
+
         panel.AppendChild(view);
         panel.AppendChild(edit);
         panel.AppendChild(ledger);
+        panel.AppendChild(receivePayment);
         return new DataTemplate { VisualTree = panel };
     }
 
@@ -3466,7 +3777,7 @@ public partial class MainWindow : Window
             RecordsGrid.Columns.Add(CreateContactTextColumn(
                 "customer",
                 "CUSTOMER",
-                new DataGridLength(280),
+                new DataGridLength(1.2, DataGridLengthUnitType.Star),
                 TextAlignment.Left,
                 FontWeights.SemiBold));
         }
@@ -3488,6 +3799,16 @@ public partial class MainWindow : Window
                 Header = "TOTAL",
                 Width = new DataGridLength(110),
                 CellTemplate = BuildContactAmountTemplate("invoiceTotal", new SolidColorBrush(Color.FromRgb(15, 23, 42)))
+            });
+        }
+
+        if (_selectedTable.Columns.Contains("onHoldSupervisionAmount"))
+        {
+            RecordsGrid.Columns.Add(new DataGridTemplateColumn
+            {
+                Header = "On Hold/Under Superv.",
+                Width = new DataGridLength(130),
+                CellTemplate = BuildOnHoldSupervisionAmountTemplate()
             });
         }
 
@@ -3664,6 +3985,387 @@ public partial class MainWindow : Window
         return new DataTemplate { VisualTree = panel };
     }
 
+    private void ConfigureFiscalYearsGridColumns()
+    {
+        if (_selectedTable is null)
+        {
+            return;
+        }
+
+        RecordsGrid.Columns.Add(CreateContactTextColumn(
+            "yearName",
+            "YEAR NAME",
+            new DataGridLength(1.5, DataGridLengthUnitType.Star),
+            TextAlignment.Left,
+            FontWeights.SemiBold));
+        RecordsGrid.Columns.Add(CreateFiscalYearDateColumn("startDate", "START DATE"));
+        RecordsGrid.Columns.Add(CreateFiscalYearDateColumn("endDate", "END DATE"));
+        RecordsGrid.Columns.Add(new DataGridTemplateColumn
+        {
+            Header = "STATUS",
+            Width = new DataGridLength(100),
+            CellTemplate = BuildRecordStatusTemplate("status")
+        });
+        RecordsGrid.Columns.Add(new DataGridTemplateColumn
+        {
+            Header = "IS ACTIVE",
+            Width = new DataGridLength(100),
+            CellTemplate = BuildRecordStatusTemplate("isActive")
+        });
+        RecordsGrid.Columns.Add(new DataGridTemplateColumn
+        {
+            Header = "IS CLOSED",
+            Width = new DataGridLength(100),
+            CellTemplate = BuildFiscalYearClosedTemplate()
+        });
+        RecordsGrid.Columns.Add(new DataGridTemplateColumn
+        {
+            Header = "ACTION",
+            Width = new DataGridLength(130),
+            CellTemplate = BuildFiscalYearActionsTemplate()
+        });
+    }
+
+    private static DataGridTextColumn CreateFiscalYearDateColumn(string fieldKey, string header)
+    {
+        var binding = new Binding($"[{fieldKey}]")
+        {
+            Converter = new DateDisplayConverter()
+        };
+
+        return new DataGridTextColumn
+        {
+            Header = header,
+            Binding = binding,
+            Width = new DataGridLength(120),
+            IsReadOnly = true
+        };
+    }
+
+    private static DataTemplate BuildFiscalYearClosedTemplate()
+    {
+        var border = new FrameworkElementFactory(typeof(Border));
+        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
+        border.SetValue(Border.PaddingProperty, new Thickness(8, 2, 8, 2));
+        border.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+        border.SetValue(Border.BackgroundProperty, new SolidColorBrush(Color.FromRgb(219, 234, 254)));
+        border.SetValue(Border.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(147, 197, 253)));
+        border.SetValue(Border.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+
+        var text = new FrameworkElementFactory(typeof(TextBlock));
+        text.SetBinding(TextBlock.TextProperty, new Binding("[isClosed]"));
+        text.SetValue(TextBlock.FontSizeProperty, 11.0);
+        text.SetValue(TextBlock.FontWeightProperty, FontWeights.Bold);
+        text.SetValue(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromRgb(29, 78, 216)));
+        text.SetValue(TextBlock.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+
+        var borderStyle = new Style(typeof(Border));
+        var closedTrigger = new DataTrigger
+        {
+            Binding = new Binding("[isClosed]"),
+            Value = FiscalYearService.ClosedValue
+        };
+        closedTrigger.Setters.Add(new Setter(Border.BackgroundProperty, new SolidColorBrush(Color.FromRgb(241, 245, 249))));
+        closedTrigger.Setters.Add(new Setter(Border.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(203, 213, 225))));
+        borderStyle.Triggers.Add(closedTrigger);
+
+        var textStyle = new Style(typeof(TextBlock));
+        textStyle.Setters.Add(new Setter(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromRgb(29, 78, 216))));
+        var closedTextTrigger = new DataTrigger
+        {
+            Binding = new Binding("[isClosed]"),
+            Value = FiscalYearService.ClosedValue
+        };
+        closedTextTrigger.Setters.Add(new Setter(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromRgb(100, 116, 139))));
+        textStyle.Triggers.Add(closedTextTrigger);
+
+        border.SetValue(Border.StyleProperty, borderStyle);
+        text.SetValue(TextBlock.StyleProperty, textStyle);
+        border.AppendChild(text);
+        return new DataTemplate { VisualTree = border };
+    }
+
+    private DataTemplate BuildFiscalYearActionsTemplate()
+    {
+        var panel = new FrameworkElementFactory(typeof(StackPanel));
+        panel.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
+        panel.SetValue(StackPanel.MarginProperty, new Thickness(2, 0, 2, 0));
+        panel.SetValue(StackPanel.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+
+        var view = new FrameworkElementFactory(typeof(Button));
+        view.SetValue(Button.ContentProperty, "\uE890");
+        view.SetValue(Button.FontFamilyProperty, new FontFamily("Segoe MDL2 Assets"));
+        view.SetValue(Button.FontSizeProperty, 12.0);
+        view.SetValue(Button.WidthProperty, 28.0);
+        view.SetValue(Button.HeightProperty, 24.0);
+        view.SetValue(Button.PaddingProperty, new Thickness(0));
+        view.SetValue(Button.MarginProperty, new Thickness(0, 0, 4, 0));
+        view.SetValue(Button.ForegroundProperty, Brushes.White);
+        view.SetValue(Button.BackgroundProperty, new SolidColorBrush(Color.FromRgb(59, 130, 246)));
+        view.SetValue(Button.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(37, 99, 235)));
+        view.SetValue(Button.ToolTipProperty, "View");
+        view.AddHandler(Button.ClickEvent, new RoutedEventHandler(RowViewButton_OnClick));
+
+        var edit = new FrameworkElementFactory(typeof(Button));
+        edit.SetValue(Button.ContentProperty, "\uE70F");
+        edit.SetValue(Button.FontFamilyProperty, new FontFamily("Segoe MDL2 Assets"));
+        edit.SetValue(Button.FontSizeProperty, 12.0);
+        edit.SetValue(Button.WidthProperty, 28.0);
+        edit.SetValue(Button.HeightProperty, 24.0);
+        edit.SetValue(Button.PaddingProperty, new Thickness(0));
+        edit.SetValue(Button.MarginProperty, new Thickness(0, 0, 4, 0));
+        edit.SetValue(Button.ForegroundProperty, Brushes.White);
+        edit.SetValue(Button.BackgroundProperty, new SolidColorBrush(Color.FromRgb(245, 158, 11)));
+        edit.SetValue(Button.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(217, 119, 6)));
+        edit.SetValue(Button.ToolTipProperty, "Edit");
+        edit.AddHandler(Button.ClickEvent, new RoutedEventHandler(RowEditButton_OnClick));
+
+        var activate = new FrameworkElementFactory(typeof(Button));
+        activate.SetValue(Button.ContentProperty, "\uE73E");
+        activate.SetValue(Button.FontFamilyProperty, new FontFamily("Segoe MDL2 Assets"));
+        activate.SetValue(Button.FontSizeProperty, 12.0);
+        activate.SetValue(Button.WidthProperty, 28.0);
+        activate.SetValue(Button.HeightProperty, 24.0);
+        activate.SetValue(Button.PaddingProperty, new Thickness(0));
+        activate.SetValue(Button.ForegroundProperty, Brushes.White);
+        activate.SetValue(Button.BackgroundProperty, new SolidColorBrush(Color.FromRgb(34, 197, 94)));
+        activate.SetValue(Button.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(22, 163, 74)));
+        activate.SetValue(Button.ToolTipProperty, "Activate");
+        activate.AddHandler(Button.ClickEvent, new RoutedEventHandler(RowActivateFiscalYearButton_OnClick));
+        var activateStyle = new Style(typeof(Button));
+        var hideWhenActive = new DataTrigger
+        {
+            Binding = new Binding("[isActive]"),
+            Value = FiscalYearService.ActiveValue
+        };
+        hideWhenActive.Setters.Add(new Setter(Button.VisibilityProperty, Visibility.Collapsed));
+        activateStyle.Triggers.Add(hideWhenActive);
+        activate.SetValue(Button.StyleProperty, activateStyle);
+
+        panel.AppendChild(view);
+        panel.AppendChild(edit);
+        panel.AppendChild(activate);
+        return new DataTemplate { VisualTree = panel };
+    }
+
+    private void OpenFiscalYearWizard(DataRowView rowView, bool isViewMode = false)
+    {
+        if (_selectedSchema is null || _selectedTable is null)
+        {
+            return;
+        }
+
+        var initialValues = _selectedSchema.Fields.ToDictionary(
+            field => field.Key,
+            field => rowView.Row[field.Key]?.ToString() ?? string.Empty,
+            StringComparer.OrdinalIgnoreCase);
+
+        var wizard = new FiscalYearWizardWindow(
+            isEditMode: !isViewMode,
+            isViewMode: isViewMode,
+            initialValues: initialValues) { Owner = this };
+
+        if (isViewMode)
+        {
+            wizard.ShowDialog();
+            return;
+        }
+
+        if (wizard.ShowDialog() != true)
+        {
+            return;
+        }
+
+        if (!FiscalYearService.TryValidateValues(wizard.Values, out var validationMessage))
+        {
+            MessageBox.Show(this, validationMessage, "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        FiscalYearService.ApplyValuesToRow(rowView.Row, wizard.Values);
+        FiscalYearService.ApplyActivationRules(_selectedTable, rowView.Row);
+        ApplyCurrentFilter();
+        PersistSelectedModule();
+    }
+
+    private void ConfigureTaxSchedulesGridColumns()
+    {
+        if (_selectedTable is null)
+        {
+            return;
+        }
+
+        RecordsGrid.Columns.Add(CreateContactTextColumn(
+            "scheduleCode",
+            "CODE",
+            new DataGridLength(90),
+            TextAlignment.Left,
+            FontWeights.SemiBold));
+        RecordsGrid.Columns.Add(CreateContactTextColumn(
+            "scheduleName",
+            "NAME",
+            new DataGridLength(1.6, DataGridLengthUnitType.Star),
+            TextAlignment.Left,
+            FontWeights.SemiBold));
+        if (_selectedTable.Columns.Contains("gstRateFiler"))
+        {
+            RecordsGrid.Columns.Add(CreateTaxSchedulePercentColumn("gstRateFiler", "GST (FILER)"));
+        }
+
+        if (_selectedTable.Columns.Contains("gstRateNonFiler"))
+        {
+            RecordsGrid.Columns.Add(CreateTaxSchedulePercentColumn("gstRateNonFiler", "GST (NON-FILER)"));
+        }
+
+        if (_selectedTable.Columns.Contains("adtRateFiler"))
+        {
+            RecordsGrid.Columns.Add(CreateTaxSchedulePercentColumn("adtRateFiler", "ADT (FILER)"));
+        }
+
+        if (_selectedTable.Columns.Contains("adtRateNonFiler"))
+        {
+            RecordsGrid.Columns.Add(CreateTaxSchedulePercentColumn("adtRateNonFiler", "ADT (NON-FILER)"));
+        }
+        RecordsGrid.Columns.Add(CreateContactTextColumn(
+            "isDefault",
+            "DEFAULT",
+            new DataGridLength(90),
+            TextAlignment.Center,
+            FontWeights.SemiBold));
+        RecordsGrid.Columns.Add(new DataGridTemplateColumn
+        {
+            Header = "STATUS",
+            Width = new DataGridLength(100),
+            CellTemplate = BuildRecordStatusTemplate("status")
+        });
+        RecordsGrid.Columns.Add(new DataGridTemplateColumn
+        {
+            Header = "ACTION",
+            Width = new DataGridLength(118),
+            CellTemplate = BuildTaxScheduleActionsTemplate()
+        });
+    }
+
+    private static DataGridTemplateColumn CreateTaxSchedulePercentColumn(string fieldKey, string header)
+    {
+        var text = new FrameworkElementFactory(typeof(TextBlock));
+        text.SetBinding(TextBlock.TextProperty, new Binding($"[{fieldKey}]")
+        {
+            Converter = Converters.TaxSchedulePercentDisplayConverter.Instance
+        });
+        text.SetValue(TextBlock.TextAlignmentProperty, TextAlignment.Right);
+        text.SetValue(TextBlock.HorizontalAlignmentProperty, HorizontalAlignment.Stretch);
+        text.SetValue(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center);
+        text.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold);
+
+        return new DataGridTemplateColumn
+        {
+            Header = header,
+            Width = new DataGridLength(120),
+            CellTemplate = new DataTemplate { VisualTree = text }
+        };
+    }
+
+    private DataTemplate BuildTaxScheduleActionsTemplate() =>
+        BuildTextLabeledActionsTemplate(
+            ("View", Color.FromRgb(59, 130, 246), Color.FromRgb(37, 99, 235), RowViewButton_OnClick),
+            ("Edit", Color.FromRgb(245, 158, 11), Color.FromRgb(217, 119, 6), RowEditButton_OnClick));
+
+    private static DataTemplate BuildTextLabeledActionsTemplate(
+        params (string Label, Color Background, Color Border, RoutedEventHandler Click)[] actions)
+    {
+        var panel = new FrameworkElementFactory(typeof(StackPanel));
+        panel.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
+        panel.SetValue(StackPanel.MarginProperty, new Thickness(2, 0, 2, 0));
+        panel.SetValue(StackPanel.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+
+        for (var index = 0; index < actions.Length; index++)
+        {
+            var action = actions[index];
+            var button = new FrameworkElementFactory(typeof(Button));
+            button.SetValue(Button.ContentProperty, action.Label);
+            button.SetValue(Button.FontSizeProperty, 11.0);
+            button.SetValue(Button.FontWeightProperty, FontWeights.SemiBold);
+            button.SetValue(Button.PaddingProperty, new Thickness(8, 2, 8, 2));
+            button.SetValue(Button.MinWidthProperty, 46.0);
+            button.SetValue(Button.HeightProperty, 24.0);
+            button.SetValue(Button.ForegroundProperty, Brushes.White);
+            button.SetValue(Button.BackgroundProperty, new SolidColorBrush(action.Background));
+            button.SetValue(Button.BorderBrushProperty, new SolidColorBrush(action.Border));
+            button.SetValue(Button.BorderThicknessProperty, new Thickness(1));
+            button.SetValue(Button.ToolTipProperty, action.Label);
+            if (index < actions.Length - 1)
+            {
+                button.SetValue(Button.MarginProperty, new Thickness(0, 0, 4, 0));
+            }
+
+            button.AddHandler(Button.ClickEvent, action.Click);
+            panel.AppendChild(button);
+        }
+
+        return new DataTemplate { VisualTree = panel };
+    }
+
+    private void OpenTaxScheduleWizard(DataRowView rowView, bool isViewMode = false)
+    {
+        if (_selectedSchema is null)
+        {
+            return;
+        }
+
+        var initialValues = _selectedSchema.Fields.ToDictionary(
+            field => field.Key,
+            field => rowView.Row[field.Key]?.ToString() ?? string.Empty,
+            StringComparer.OrdinalIgnoreCase);
+
+        var wizard = new TaxScheduleWizardWindow(
+            isEditMode: !isViewMode,
+            isViewMode: isViewMode,
+            initialValues: initialValues) { Owner = this };
+
+        if (isViewMode)
+        {
+            wizard.ShowDialog();
+            return;
+        }
+
+        if (wizard.ShowDialog() != true)
+        {
+            return;
+        }
+
+        if (!TaxScheduleService.TryValidateValues(wizard.Values, out var validationMessage))
+        {
+            MessageBox.Show(this, validationMessage, "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        _taxScheduleService.ApplyValuesToRow(rowView.Row, wizard.Values);
+        _taxScheduleService.ApplyDefaultRules(_selectedTable!, rowView.Row);
+        _taxScheduleService.InvalidateCache();
+        ApplyCurrentFilter();
+        PersistSelectedModule();
+    }
+
+    private void RowActivateFiscalYearButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button || button.DataContext is not DataRowView rowView || _selectedTable is null)
+        {
+            return;
+        }
+
+        if (ReadRowText(rowView.Row, "isClosed").Equals(FiscalYearService.ClosedValue, StringComparison.OrdinalIgnoreCase))
+        {
+            MessageBox.Show(this, "Closed fiscal years cannot be activated.", "Activate Fiscal Year", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        FiscalYearService.ActivateRow(_selectedTable, rowView.Row);
+        ApplyCurrentFilter();
+        PersistSelectedModule();
+        StatusText.Text = $"Fiscal year {ReadRowText(rowView.Row, "yearName")} is now the active year.";
+    }
+
     private void OpenPaymentAccountWizard(DataRowView rowView, bool isViewMode)
     {
         if (_selectedSchema is null)
@@ -3689,12 +4391,15 @@ public partial class MainWindow : Window
                         rowView.Row[field.Key] = updated;
                     }
                 }
+            }
 
-                RecordsGrid.Items.Refresh();
-                ApplyCurrentFilter();
+            if (SyncPaymentAccountBalances(_selectedTable!))
+            {
                 PersistSelectedModule();
             }
 
+            RecordsGrid.Items.Refresh();
+            ApplyCurrentFilter();
             return;
         }
 
@@ -3817,6 +4522,16 @@ public partial class MainWindow : Window
             });
         }
 
+        if (_selectedTable.Columns.Contains("onHoldSupervisionAmount"))
+        {
+            RecordsGrid.Columns.Add(new DataGridTemplateColumn
+            {
+                Header = "On Hold/Under Superv.",
+                Width = new DataGridLength(130),
+                CellTemplate = BuildOnHoldSupervisionAmountTemplate()
+            });
+        }
+
         RecordsGrid.Columns.Add(new DataGridTemplateColumn
         {
             Header = "BALANCE",
@@ -3831,6 +4546,16 @@ public partial class MainWindow : Window
                 Header = "PAYMENT",
                 Width = new DataGridLength(110),
                 CellTemplate = BuildPurchasePaymentStatusTemplate()
+            });
+        }
+
+        if (_selectedTable.Columns.Contains("status"))
+        {
+            RecordsGrid.Columns.Add(new DataGridTemplateColumn
+            {
+                Header = "STATUS",
+                Width = new DataGridLength(110),
+                CellTemplate = BuildPurchaseOrderStatusTemplate("status")
             });
         }
 
@@ -4039,6 +4764,29 @@ public partial class MainWindow : Window
         };
         paidTrigger.Setters.Add(new Setter(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromRgb(22, 163, 74))));
         textStyle.Triggers.Add(paidTrigger);
+        text.SetValue(TextBlock.StyleProperty, textStyle);
+        return new DataTemplate { VisualTree = text };
+    }
+
+    private static DataTemplate BuildOnHoldSupervisionAmountTemplate()
+    {
+        var text = new FrameworkElementFactory(typeof(TextBlock));
+        text.SetBinding(TextBlock.TextProperty, new Binding("[onHoldSupervisionAmount]"));
+        text.SetValue(TextBlock.TextAlignmentProperty, TextAlignment.Right);
+        text.SetValue(TextBlock.HorizontalAlignmentProperty, HorizontalAlignment.Stretch);
+        text.SetValue(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center);
+        text.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold);
+        text.SetValue(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromRgb(180, 83, 9)));
+
+        var textStyle = new Style(typeof(TextBlock));
+        textStyle.Setters.Add(new Setter(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromRgb(180, 83, 9))));
+        var hasAmountTrigger = new DataTrigger
+        {
+            Binding = new Binding("[onHoldSupervisionAmount]"),
+            Value = string.Empty
+        };
+        hasAmountTrigger.Setters.Add(new Setter(TextBlock.ForegroundProperty, Brushes.Transparent));
+        textStyle.Triggers.Add(hasAmountTrigger);
         text.SetValue(TextBlock.StyleProperty, textStyle);
         return new DataTemplate { VisualTree = text };
     }
@@ -4504,11 +5252,26 @@ public partial class MainWindow : Window
         delete.SetValue(Button.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(217, 119, 6)));
         delete.SetValue(Button.ToolTipProperty, "Delete");
         delete.AddHandler(Button.ClickEvent, new RoutedEventHandler(RowDeleteButton_OnClick));
+        var deleteStyle = new Style(typeof(Button));
+        deleteStyle.Setters.Add(new Setter(Button.VisibilityProperty, Visibility.Visible));
+        AddPostedDocumentHideTrigger(deleteStyle);
+        delete.SetValue(Button.StyleProperty, deleteStyle);
 
         panel.AppendChild(view);
         panel.AppendChild(delete);
         AppendPaymentActionButtons(panel, RowRecordPaymentButton_OnClick, RowApprovePaymentButton_OnClick, RowRejectPaymentButton_OnClick);
         return new DataTemplate { VisualTree = panel };
+
+        static void AddPostedDocumentHideTrigger(Style style)
+        {
+            var trigger = new DataTrigger
+            {
+                Binding = new Binding("[postingStatus]"),
+                Value = "Posted"
+            };
+            trigger.Setters.Add(new Setter(Button.VisibilityProperty, Visibility.Collapsed));
+            style.Triggers.Add(trigger);
+        }
     }
 
     private DataTemplate BuildPurchaseActionsTemplate()
@@ -4545,11 +5308,26 @@ public partial class MainWindow : Window
         delete.SetValue(Button.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(217, 119, 6)));
         delete.SetValue(Button.ToolTipProperty, "Delete");
         delete.AddHandler(Button.ClickEvent, new RoutedEventHandler(RowDeleteButton_OnClick));
+        var deleteStyle = new Style(typeof(Button));
+        deleteStyle.Setters.Add(new Setter(Button.VisibilityProperty, Visibility.Visible));
+        AddPostedDocumentHideTrigger(deleteStyle);
+        delete.SetValue(Button.StyleProperty, deleteStyle);
 
         panel.AppendChild(view);
         panel.AppendChild(delete);
         AppendPaymentActionButtons(panel, RowRecordPurchasePaymentButton_OnClick, RowApprovePaymentButton_OnClick, RowRejectPaymentButton_OnClick);
         return new DataTemplate { VisualTree = panel };
+
+        static void AddPostedDocumentHideTrigger(Style style)
+        {
+            var trigger = new DataTrigger
+            {
+                Binding = new Binding("[postingStatus]"),
+                Value = "Posted"
+            };
+            trigger.Setters.Add(new Setter(Button.VisibilityProperty, Visibility.Collapsed));
+            style.Triggers.Add(trigger);
+        }
     }
 
     private static void AppendPaymentActionButtons(
@@ -4663,6 +5441,18 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (_selectedSchema is not null && IsFiscalYearModule(_selectedSchema.Id))
+        {
+            OpenFiscalYearWizard(rowView, isViewMode: true);
+            return;
+        }
+
+        if (_selectedSchema is not null && IsTaxScheduleModule(_selectedSchema.Id))
+        {
+            OpenTaxScheduleWizard(rowView, isViewMode: true);
+            return;
+        }
+
         if (_selectedSchema is not null && IsStockLevelsModule(_selectedSchema.Id))
         {
             ViewStockLevelRow(rowView);
@@ -4678,6 +5468,12 @@ public partial class MainWindow : Window
         if (_selectedSchema is not null && IsPurchaseModule(_selectedSchema.Id))
         {
             ViewPurchaseRow(rowView);
+            return;
+        }
+
+        if (_selectedSchema is not null && IsPurchaseOrderModule(_selectedSchema.Id))
+        {
+            ViewPurchaseOrderRow(rowView);
             return;
         }
 
@@ -4730,10 +5526,109 @@ public partial class MainWindow : Window
             var ledger = _contactLedgerService.Build(contactValues);
             var window = new ContactAccountLedgerWindow(ledger) { Owner = this };
             window.ShowDialog();
+
+            if (_selectedTable is not null && SyncContactBalances(_selectedTable))
+            {
+                PersistSelectedModule();
+            }
+
+            RecordsGrid.Items.Refresh();
         }
         catch (Exception ex)
         {
             MessageBox.Show(this, ex.Message, "Contact Ledger", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void RowReceiveOpeningPaymentButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button || button.DataContext is not DataRowView rowView)
+        {
+            return;
+        }
+
+        if (_selectedSchema is null || !_selectedSchema.Id.Equals("contacts", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        TryReceiveContactOpeningPayment(rowView.Row);
+    }
+
+    private void TryReceiveContactOpeningPayment(DataRow contactRow)
+    {
+        var contactValues = _selectedSchema!.Fields.ToDictionary(
+            field => field.Key,
+            field => contactRow[field.Key]?.ToString() ?? string.Empty,
+            StringComparer.OrdinalIgnoreCase);
+
+        var documentKey = ContactOpeningBalanceService.ResolveDocumentKey(contactRow);
+
+        if (!_contactOpeningBalanceService.CanRecordOpeningPayment(contactValues))
+        {
+            if (_contactOpeningBalanceService.GetLatestPending(documentKey) is not null)
+            {
+                MessageBox.Show(
+                    this,
+                    "This customer already has a pending opening balance payment awaiting approval in Payment Supervision.",
+                    "Receive Payment",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+                return;
+            }
+
+            MessageBox.Show(
+                this,
+                "This customer cannot receive an opening balance payment right now.",
+                "Receive Payment",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        var openingBalance = ContactOpeningBalanceService.GetReceivableOpening(contactValues);
+        var alreadyPaid = _contactOpeningBalanceService.SumApprovedOpeningPayments(documentKey);
+        var outstanding = Math.Max(openingBalance - alreadyPaid, 0);
+
+        var paymentWindow = new RecordContactOpeningPaymentWindow(
+            contactRow,
+            openingBalance,
+            alreadyPaid,
+            outstanding)
+        {
+            Owner = this
+        };
+
+        if (paymentWindow.ShowDialog() != true)
+        {
+            return;
+        }
+
+        try
+        {
+            var partyName = ReadRowText(contactRow, "contactName", ReadRowText(contactRow, "businessName"));
+            var payment = _paymentRecordingService.RecordPendingContactOpeningPayment(
+                documentKey,
+                partyName,
+                contactRow,
+                paymentWindow.PaymentAmount,
+                paymentWindow.PaymentDate,
+                paymentWindow.PaymentMethod,
+                paymentWindow.PaymentAccount,
+                paymentWindow.ReferenceNo,
+                paymentWindow.Notes,
+                paymentWindow.IsChequePayment ? paymentWindow.ChequeNumber : null,
+                paymentWindow.IsChequePayment ? paymentWindow.ChequeBankName : null,
+                paymentWindow.IsChequePayment ? paymentWindow.ChequeExpectedCreditDate : null);
+
+            PersistSelectedModule();
+            RefreshContactBalances();
+            RecordsGrid.Items.Refresh();
+            StatusText.Text = $"Opening balance payment {payment.PaymentId} submitted for approval for {partyName}.";
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Receive Payment", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -4816,6 +5711,7 @@ public partial class MainWindow : Window
 
         EnsureContactDefaults(selectedRow.Row, _selectedTable);
         NormalizeContactRows(_selectedTable);
+        SyncContactBalances(_selectedTable);
         ApplyCurrentFilter();
         PersistSelectedModule();
         StatusText.Text = $"Updated contact '{ReadRowText(selectedRow.Row, "contactName")}'. Changes were saved automatically.";
@@ -4897,7 +5793,14 @@ public partial class MainWindow : Window
             return;
         }
 
-        ApplyInvoicePayment(rowView.Row, paymentWindow);
+        try
+        {
+            ApplyInvoicePayment(rowView.Row, paymentWindow);
+        }
+        catch (InvalidOperationException ex)
+        {
+            MessageBox.Show(this, ex.Message, "Record Payment", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     private void RowRecordPurchasePaymentButton_OnClick(object sender, RoutedEventArgs e)
@@ -4942,7 +5845,14 @@ public partial class MainWindow : Window
             return;
         }
 
-        ApplyPurchasePayment(rowView.Row, paymentWindow);
+        try
+        {
+            ApplyPurchasePayment(rowView.Row, paymentWindow);
+        }
+        catch (InvalidOperationException ex)
+        {
+            MessageBox.Show(this, ex.Message, "Record Payment", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     private static bool IsInvoiceFullyPaid(DataRow row)
@@ -4971,6 +5881,110 @@ public partial class MainWindow : Window
         return total > 0 && paid >= total;
     }
 
+    private void TryApplyInlineDocumentPayment(ModuleSchema schema, DataRow row, IReadOnlyDictionary<string, string?> values)
+    {
+        if (!IsSalesModule(schema.Id) &&
+            !IsSalesInvoiceModule(schema.Id) &&
+            !IsPurchaseModule(schema.Id))
+        {
+            return;
+        }
+
+        var addPayment = ReadDocumentField(values, row, "addPayment")
+            .Equals("true", StringComparison.OrdinalIgnoreCase);
+        if (!addPayment)
+        {
+            return;
+        }
+
+        var paymentAmount = ParseDecimalValue(ReadDocumentField(values, row, "paymentAmount", "0"));
+        if (paymentAmount <= 0m)
+        {
+            return;
+        }
+
+        var isPurchase = IsPurchaseModule(schema.Id);
+        var documentType = isPurchase
+            ? DocumentPaymentStore.PurchaseDocumentType
+            : DocumentPaymentStore.SaleDocumentType;
+        var documentNoColumn = isPurchase ? "purchaseNo" : "invoiceNo";
+        var partyColumn = isPurchase ? "supplier" : "customer";
+        var totalColumn = isPurchase ? "grandTotal" : "invoiceTotal";
+        var documentNo = ReadRowText(row, documentNoColumn);
+        if (string.IsNullOrWhiteSpace(documentNo))
+        {
+            return;
+        }
+
+        if (_documentPaymentStore.SumApprovedAmount(documentType, documentNo) > 0m ||
+            _documentPaymentStore.GetLatestPending(documentType, documentNo) is not null)
+        {
+            return;
+        }
+
+        var paymentMethod = ReadDocumentField(values, row, "paymentMethod", "Cash");
+        var paymentAccount = PaymentAccountLookupService.ExtractAccountName(
+            ReadDocumentField(values, row, "paymentAccount"));
+        if (PaymentAccountLookupService.IsPlaceholderAccount(paymentAccount))
+        {
+            paymentAccount = string.Empty;
+        }
+
+        var referenceNo = ReadDocumentField(values, row, "paymentReferenceNo", documentNo);
+        var documentDateColumn = isPurchase ? "purchaseDate" : "invoiceDate";
+        var paymentDate = TransactionDateTimeHelper.TryParseNullable(ReadDocumentField(values, row, "paymentDate"))
+            ?? TransactionDateTimeHelper.TryParseNullable(ReadDocumentField(values, row, documentDateColumn))
+            ?? DateTime.Today;
+
+        DocumentPaymentRecord payment;
+        try
+        {
+            payment = _paymentRecordingService.RecordPendingPayment(
+                documentType,
+                row,
+                documentNoColumn,
+                partyColumn,
+                totalColumn,
+                paymentAmount,
+                paymentDate,
+                paymentMethod,
+                paymentAccount,
+                referenceNo,
+                "Recorded with document creation",
+                chequeNumber: null,
+                chequeBankName: null,
+                chequeExpectedCreditDate: null);
+        }
+        catch (InvalidOperationException ex)
+        {
+            MessageBox.Show(this, ex.Message, "Payment", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        UpdatePendingPaymentFlags(row, payment);
+    }
+
+    private static string ReadDocumentField(
+        IReadOnlyDictionary<string, string?> values,
+        DataRow row,
+        string key,
+        string fallback = "")
+    {
+        if (values.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value))
+        {
+            return value.Trim();
+        }
+
+        return ReadRowText(row, key, fallback);
+    }
+
+    private static decimal ParseDecimalValue(string? text)
+    {
+        return decimal.TryParse(text, NumberStyles.Any, CultureInfo.InvariantCulture, out var value)
+            ? value
+            : 0m;
+    }
+
     private void ApplyInvoicePayment(DataRow invoiceRow, RecordPaymentWindow paymentWindow)
     {
         var payment = _paymentRecordingService.RecordPendingPayment(
@@ -4991,6 +6005,8 @@ public partial class MainWindow : Window
 
         UpdatePendingPaymentFlags(invoiceRow, payment);
         PersistSelectedModule();
+        RefreshPaymentAccountBalances();
+        RefreshContactBalances();
         RefreshRecordsGridBindings();
         ApplyCurrentFilter();
         StatusText.Text = $"Payment {payment.PaymentId} submitted for approval against invoice {payment.DocumentNo}.";
@@ -5016,6 +6032,8 @@ public partial class MainWindow : Window
 
         UpdatePendingPaymentFlags(purchaseRow, payment);
         PersistSelectedModule();
+        RefreshPaymentAccountBalances();
+        RefreshContactBalances();
         RefreshRecordsGridBindings();
         ApplyCurrentFilter();
         StatusText.Text = $"Payment {payment.PaymentId} submitted for approval against purchase {payment.DocumentNo}.";
@@ -5047,21 +6065,13 @@ public partial class MainWindow : Window
             return;
         }
 
-        string? statusMessage = null;
-        if (documentType.Equals(DocumentPaymentStore.SaleDocumentType, StringComparison.OrdinalIgnoreCase))
+        if (!TryFinalizePaymentApproval(pending, approvalWindow.Result, out var statusMessage))
         {
-            statusMessage = ApproveSalePayment(rowView.Row, pending, approvalWindow.Result, totalColumn);
-        }
-        else if (documentType.Equals(DocumentPaymentStore.PurchaseDocumentType, StringComparison.OrdinalIgnoreCase))
-        {
-            statusMessage = ApprovePurchasePayment(rowView.Row, pending, approvalWindow.Result, totalColumn);
+            MessageBox.Show(this, statusMessage, "Approve Payment", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
         }
 
-        UpdatePendingPaymentFlags(rowView.Row, null);
-        PersistSelectedModule();
-        RefreshRecordsGridBindings();
-        ApplyCurrentFilter();
-        StatusText.Text = statusMessage ?? "Payment approved.";
+        StatusText.Text = statusMessage;
     }
 
     private void RowRejectPaymentButton_OnClick(object sender, RoutedEventArgs e)
@@ -5088,19 +6098,431 @@ public partial class MainWindow : Window
             return;
         }
 
-        _paymentRecordingService.RejectPayment(pending, rowView.Row);
-        UpdatePendingPaymentFlags(rowView.Row, null);
-        PersistSelectedModule();
-        RefreshRecordsGridBindings();
+        if (!TryFinalizePaymentRejection(pending, out var statusMessage))
+        {
+            MessageBox.Show(this, statusMessage, "Reject Payment", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        StatusText.Text = statusMessage;
+    }
+
+    private void InitializePaymentSupervisionPanel()
+    {
+        PaymentSupervisionPanel.Initialize(_paymentSupervisionService);
+        PaymentSupervisionPanel.ViewPaymentRequested += PaymentSupervisionPanel_OnViewPaymentRequested;
+        PaymentSupervisionPanel.ApprovePaymentRequested += PaymentSupervisionPanel_OnApprovePaymentRequested;
+        PaymentSupervisionPanel.RejectPaymentRequested += PaymentSupervisionPanel_OnRejectPaymentRequested;
+    }
+
+    private void PaymentSupervisionPanel_OnViewPaymentRequested(object? sender, PaymentQueueRow row) =>
+        ShowPaymentSupervisionDetail(row.Payment);
+
+    private void PaymentSupervisionPanel_OnApprovePaymentRequested(object? sender, PaymentQueueRow row) =>
+        ProcessSupervisionApprove(row.Payment);
+
+    private void PaymentSupervisionPanel_OnRejectPaymentRequested(object? sender, PaymentQueueRow row) =>
+        ProcessSupervisionReject(row.Payment);
+
+    private void ShowPaymentSupervisionDetail(DocumentPaymentRecord payment)
+    {
+        var context = _paymentSupervisionService.BuildDetailContext(payment);
+        var detailWindow = new PaymentSupervisionDetailWindow(context) { Owner = this };
+        detailWindow.ViewDocumentRequested += (_, _) => ViewDocumentForPayment(payment);
+        if (detailWindow.ShowDialog() == true)
+        {
+            if (detailWindow.ApproveRequested)
+            {
+                ProcessSupervisionApprove(payment);
+            }
+            else if (detailWindow.RejectRequested)
+            {
+                ProcessSupervisionReject(payment);
+            }
+        }
+        else
+        {
+            PaymentSupervisionPanel.RefreshQueue();
+        }
+    }
+
+    private void ProcessSupervisionApprove(DocumentPaymentRecord payment)
+    {
+        if (!payment.Status.Equals("Pending", StringComparison.OrdinalIgnoreCase))
+        {
+            MessageBox.Show(this, "Only pending payments can be approved.", "Approve Payment", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var approvalWindow = new ApprovePaymentWindow(payment) { Owner = this };
+        if (approvalWindow.ShowDialog() != true || approvalWindow.Result is null)
+        {
+            return;
+        }
+
+        if (!TryFinalizePaymentApproval(payment, approvalWindow.Result, out var statusMessage))
+        {
+            MessageBox.Show(this, statusMessage, "Approve Payment", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        PaymentSupervisionPanel.RefreshQueue();
+        StatusText.Text = statusMessage;
+    }
+
+    private void ProcessSupervisionReject(DocumentPaymentRecord payment)
+    {
+        if (!payment.Status.Equals("Pending", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var confirm = MessageBox.Show(
+            $"Reject payment {payment.PaymentId} for Rs. {payment.Amount:0.00}?",
+            "Reject Payment",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+        if (confirm != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        if (!TryFinalizePaymentRejection(payment, out var statusMessage))
+        {
+            MessageBox.Show(this, statusMessage, "Reject Payment", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        PaymentSupervisionPanel.RefreshQueue();
+        StatusText.Text = statusMessage;
+    }
+
+    private bool TryFinalizePaymentApproval(
+        DocumentPaymentRecord pending,
+        PaymentApprovalResult approval,
+        out string statusMessage)
+    {
+        if (pending.DocumentType.Equals(DocumentPaymentStore.ContactOpeningDocumentType, StringComparison.OrdinalIgnoreCase))
+        {
+            return TryFinalizeContactOpeningPaymentApproval(pending, approval, out statusMessage);
+        }
+
+        var document = _paymentSupervisionService.ResolveDocument(pending);
+        if (document?.Row is null)
+        {
+            statusMessage = $"Could not find document {pending.DocumentNo} for payment approval.";
+            return false;
+        }
+
+        if (!TryPostDocumentOnPaymentApproval(
+                document.Schema,
+                document.Table,
+                document.Row,
+                out var postSummary,
+                out var postError))
+        {
+            statusMessage = $"Could not post document before approving payment: {postError}";
+            return false;
+        }
+
+        if (pending.DocumentType.Equals(DocumentPaymentStore.SaleDocumentType, StringComparison.OrdinalIgnoreCase))
+        {
+            statusMessage = ApproveSalePayment(document.Row, pending, approval, document.TotalColumn, document.Schema);
+        }
+        else
+        {
+            statusMessage = ApprovePurchasePayment(document.Row, pending, approval, document.TotalColumn, document.Schema);
+            ErpWorkflowService.MarkPurchaseReceived(document.Row);
+            SyncPurchaseOrderFromPurchaseRow(document.Row);
+        }
+
+        if (!string.IsNullOrWhiteSpace(postSummary))
+        {
+            statusMessage += $" {postSummary}";
+        }
+
+        UpdatePendingPaymentFlags(document.Row, null);
+        SaveDocumentModule(document.Schema, document.Table);
+        RefreshSelectedModuleAfterDocumentPaymentChange(document.Schema);
+        RefreshPaymentAccountBalances();
+        RefreshContactBalances();
+        return true;
+    }
+
+    private bool TryPostDocumentOnPaymentApproval(
+        ModuleSchema schema,
+        DataTable table,
+        DataRow row,
+        out string? postSummary,
+        out string? errorMessage)
+    {
+        postSummary = null;
+        errorMessage = null;
+
+        if (ReadRowText(row, "postingStatus").Equals("Posted", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (IsSalesModule(schema.Id) || IsSalesInvoiceModule(schema.Id))
+        {
+            var invoiceNo = ReadRowText(row, "invoiceNo");
+            var warehouse = ReadRowText(row, "warehouse");
+            if (string.IsNullOrWhiteSpace(warehouse))
+            {
+                warehouse = _locationLookup.ResolveDefaultLocation();
+            }
+
+            var lines = _documentLineStore.Load("sales-lines.json", invoiceNo);
+            if (lines.Count > 0)
+            {
+                var stockError = _salesStockAvailability.ValidateSaleLines(lines, warehouse);
+                if (!string.IsNullOrWhiteSpace(stockError))
+                {
+                    errorMessage = stockError;
+                    return false;
+                }
+            }
+        }
+
+        try
+        {
+            var result = _workflowService.Post(schema, table, row);
+            postSummary = result.Summary;
+            RefreshLiveProductStockAfterInventoryChange();
+            _generalLedgerLink.LinkSystem(_workflowService);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+            return false;
+        }
+    }
+
+    private bool TryFinalizeContactOpeningPaymentApproval(
+        DocumentPaymentRecord pending,
+        PaymentApprovalResult approval,
+        out string statusMessage)
+    {
+        var document = _paymentSupervisionService.ResolveDocument(pending);
+        if (document?.Row is null)
+        {
+            statusMessage = $"Could not find customer {pending.DocumentNo} for payment approval.";
+            return false;
+        }
+
+        var contactValues = document.Schema.Fields.ToDictionary(
+            field => field.Key,
+            field => ReadRowText(document.Row, field.Key),
+            StringComparer.OrdinalIgnoreCase);
+        var openingBalance = ContactOpeningBalanceService.GetReceivableOpening(contactValues);
+        var approvedPaid = _contactOpeningBalanceService.SumApprovedOpeningPayments(pending.DocumentNo);
+        var outstanding = Math.Max(openingBalance - approvedPaid, 0);
+        if (pending.Amount > outstanding)
+        {
+            statusMessage = $"Payment amount ({pending.Amount:0.00}) exceeds outstanding opening balance ({outstanding:0.00}).";
+            return false;
+        }
+
+        statusMessage = ApproveContactOpeningPayment(document.Row, pending, approval, document.Schema);
+        SyncContactOpeningPaymentFlags(document.Table);
+        _recordStore.Save(document.Schema, document.Table);
+        RefreshSelectedModuleAfterContactPaymentChange(document.Schema);
+        RefreshPaymentAccountBalances();
+        RefreshContactBalances();
+        return true;
+    }
+
+    private string ApproveContactOpeningPayment(
+        DataRow contactRow,
+        DocumentPaymentRecord pending,
+        PaymentApprovalResult approval,
+        ModuleSchema schema)
+    {
+        var customerName = ReadRowText(contactRow, "contactName", ReadRowText(contactRow, "businessName"));
+        var statusMessage = $"Opening balance payment {pending.PaymentId} approved for {customerName}.";
+
+        var voucherNo = _paymentRecordingService.ApproveContactOpeningPayment(
+            pending,
+            approval,
+            contactRow,
+            payment =>
+            {
+                try
+                {
+                    return _workflowService.RecordContactOpeningPayment(
+                        pending.DocumentNo,
+                        customerName,
+                        payment.Amount,
+                        TransactionDateTimeHelper.ResolveDocumentPaymentLedgerDate(payment, payment.PaymentDate),
+                        payment.PaymentMethod,
+                        payment.PaymentAccount,
+                        paymentDetails: payment);
+                }
+                catch (Exception ex)
+                {
+                    statusMessage += $" GL payment voucher skipped: {ex.Message}";
+                    return null;
+                }
+            });
+
+        if (!string.IsNullOrWhiteSpace(voucherNo))
+        {
+            statusMessage += $" Journal voucher {voucherNo} created.";
+        }
+
+        if (_contactLedgerService.SyncStoredBalances(schema, contactRow.Table))
+        {
+            statusMessage += " Customer balance updated.";
+        }
+
+        return statusMessage;
+    }
+
+    private bool TryFinalizePaymentRejection(DocumentPaymentRecord pending, out string statusMessage)
+    {
+        if (pending.DocumentType.Equals(DocumentPaymentStore.ContactOpeningDocumentType, StringComparison.OrdinalIgnoreCase))
+        {
+            var contactDocument = _paymentSupervisionService.ResolveDocument(pending);
+            if (contactDocument?.Row is null)
+            {
+                statusMessage = $"Could not find customer {pending.DocumentNo} for payment rejection.";
+                return false;
+            }
+
+            _paymentRecordingService.RejectContactOpeningPayment(pending, contactDocument.Row);
+            _recordStore.Save(contactDocument.Schema, contactDocument.Table);
+            RefreshSelectedModuleAfterContactPaymentChange(contactDocument.Schema);
+            RefreshContactBalances();
+            statusMessage = $"Opening balance payment {pending.PaymentId} rejected.";
+            return true;
+        }
+
+        var document = _paymentSupervisionService.ResolveDocument(pending);
+        if (document?.Row is null)
+        {
+            statusMessage = $"Could not find document {pending.DocumentNo} for payment rejection.";
+            return false;
+        }
+
+        _paymentRecordingService.RejectPayment(pending, document.Row);
+        UpdatePendingPaymentFlags(document.Row, null);
+        SaveDocumentModule(document.Schema, document.Table);
+        RefreshSelectedModuleAfterDocumentPaymentChange(document.Schema);
+        RefreshPaymentAccountBalances();
+        RefreshContactBalances();
+        statusMessage = $"Payment {pending.PaymentId} rejected.";
+        return true;
+    }
+
+    private void RefreshSelectedModuleAfterDocumentPaymentChange(ModuleSchema documentSchema)
+    {
+        if (_selectedSchema is null || _selectedTable is null)
+        {
+            return;
+        }
+
+        if (!string.Equals(_selectedSchema.StorageFile, documentSchema.StorageFile, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        if (!IsSalesInvoiceModule(_selectedSchema.Id) && !IsPurchaseModule(_selectedSchema.Id))
+        {
+            return;
+        }
+
+        _selectedTable = _recordStore.Load(_selectedSchema);
+        _activeView = _selectedTable.DefaultView;
+        SyncDocumentPaymentColumns(_selectedTable, _selectedSchema.Id);
+        RecordsGrid.ItemsSource = _activeView;
         ApplyCurrentFilter();
-        StatusText.Text = $"Payment {pending.PaymentId} rejected.";
+        RecordsGrid.Items.Refresh();
+    }
+
+    private void RefreshSelectedModuleAfterContactPaymentChange(ModuleSchema documentSchema)
+    {
+        if (_selectedSchema is null || _selectedTable is null)
+        {
+            return;
+        }
+
+        if (!_selectedSchema.Id.Equals("contacts", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        if (!string.Equals(_selectedSchema.StorageFile, documentSchema.StorageFile, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        _selectedTable = _recordStore.Load(_selectedSchema);
+        _activeView = _selectedTable.DefaultView;
+        RecordsGrid.ItemsSource = _activeView;
+        ApplyCurrentFilter();
+        RecordsGrid.Items.Refresh();
+    }
+
+    private void SaveDocumentModule(ModuleSchema schema, DataTable table)
+    {
+        try
+        {
+            if (IsPurchaseModule(schema.Id))
+            {
+                _recordStore.Save(schema, table);
+                return;
+            }
+
+            _recordStore.Save(schema, table);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "Save Error", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void ViewDocumentForPayment(DocumentPaymentRecord payment)
+    {
+        var document = _paymentSupervisionService.ResolveDocument(payment);
+        if (document?.Row is null)
+        {
+            MessageBox.Show(this, "Linked document could not be found.", "View Document", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var rowView = document.Table.DefaultView.Cast<DataRowView>()
+            .FirstOrDefault(view => ReferenceEquals(view.Row, document.Row));
+        if (rowView is null)
+        {
+            return;
+        }
+
+        if (payment.DocumentType.Equals(DocumentPaymentStore.SaleDocumentType, StringComparison.OrdinalIgnoreCase))
+        {
+            ViewSalesInvoiceRow(rowView, document.Schema);
+        }
+        else if (payment.DocumentType.Equals(DocumentPaymentStore.ContactOpeningDocumentType, StringComparison.OrdinalIgnoreCase))
+        {
+            var contactValues = document.Schema.Fields.ToDictionary(
+                field => field.Key,
+                field => document.Row[field.Key]?.ToString() ?? string.Empty);
+            var viewWindow = new ContactViewWindow(contactValues, _contactLedgerService) { Owner = this };
+            viewWindow.ShowDialog();
+        }
+        else
+        {
+            ViewPurchaseRow(rowView, document.Schema);
+        }
     }
 
     private string ApproveSalePayment(
         DataRow invoiceRow,
         DocumentPaymentRecord pending,
         PaymentApprovalResult approval,
-        string totalColumn)
+        string totalColumn,
+        ModuleSchema schema)
     {
         var statusMessage = $"Payment {pending.PaymentId} approved for invoice {pending.DocumentNo}.";
         var voucherNo = _paymentRecordingService.ApprovePayment(
@@ -5110,20 +6532,18 @@ public partial class MainWindow : Window
             totalColumn,
             payment =>
             {
-                if (_selectedSchema is null)
-                {
-                    return null;
-                }
-
                 try
                 {
                     return _workflowService.RecordSalePayment(
                         invoiceRow,
-                        _selectedSchema,
+                        schema,
                         payment.Amount,
-                        payment.CreditDate ?? payment.PaymentDate,
+                        TransactionDateTimeHelper.ResolveDocumentPaymentLedgerDate(
+                            payment,
+                            TransactionDateTimeHelper.TryParseNullable(ReadRowText(invoiceRow, "invoiceDate")) ?? DateTime.Now),
                         payment.PaymentMethod,
-                        payment.PaymentAccount);
+                        payment.PaymentAccount,
+                        paymentDetails: payment);
                 }
                 catch (Exception ex)
                 {
@@ -5135,6 +6555,13 @@ public partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(voucherNo))
         {
             statusMessage += $" Journal voucher {voucherNo} created.";
+        }
+
+        var customer = ReadRowText(invoiceRow, "customer");
+        var balanceSummary = _workflowService.AdjustContactBalance(customer, "Customer", -pending.Amount);
+        if (!string.IsNullOrWhiteSpace(balanceSummary))
+        {
+            statusMessage += $" Contact balance updated: {balanceSummary}.";
         }
 
         return statusMessage;
@@ -5144,7 +6571,8 @@ public partial class MainWindow : Window
         DataRow purchaseRow,
         DocumentPaymentRecord pending,
         PaymentApprovalResult approval,
-        string totalColumn)
+        string totalColumn,
+        ModuleSchema schema)
     {
         var statusMessage = $"Payment {pending.PaymentId} approved for purchase {pending.DocumentNo}.";
         var voucherNo = _paymentRecordingService.ApprovePayment(
@@ -5154,20 +6582,18 @@ public partial class MainWindow : Window
             totalColumn,
             payment =>
             {
-                if (_selectedSchema is null)
-                {
-                    return null;
-                }
-
                 try
                 {
                     return _workflowService.RecordPurchasePayment(
                         purchaseRow,
-                        _selectedSchema,
+                        schema,
                         payment.Amount,
-                        payment.CreditDate ?? payment.PaymentDate,
+                        TransactionDateTimeHelper.ResolveDocumentPaymentLedgerDate(
+                            payment,
+                            TransactionDateTimeHelper.TryParseNullable(ReadRowText(purchaseRow, "purchaseDate")) ?? DateTime.Now),
                         payment.PaymentMethod,
-                        payment.PaymentAccount);
+                        payment.PaymentAccount,
+                        paymentDetails: payment);
                 }
                 catch (Exception ex)
                 {
@@ -5181,19 +6607,29 @@ public partial class MainWindow : Window
             statusMessage += $" Journal voucher {voucherNo} created.";
         }
 
+        var supplier = ReadRowText(purchaseRow, "supplier");
+        var balanceSummary = _workflowService.AdjustContactBalance(supplier, "Supplier", -pending.Amount);
+        if (!string.IsNullOrWhiteSpace(balanceSummary))
+        {
+            statusMessage += $" Contact balance updated: {balanceSummary}.";
+        }
+
         return statusMessage;
     }
 
-    private void ViewSalesInvoiceRow(DataRowView rowView)
+    private void ViewSalesInvoiceRow(DataRowView rowView) =>
+        ViewSalesInvoiceRow(rowView, _selectedSchema);
+
+    private void ViewSalesInvoiceRow(DataRowView rowView, ModuleSchema? schema)
     {
-        if (_selectedSchema is null)
+        if (schema is null)
         {
             return;
         }
 
         var invoiceNo = ReadRowText(rowView.Row, "invoiceNo");
         var chequePayment = ResolveChequePaymentForView(DocumentPaymentStore.SaleDocumentType, invoiceNo);
-        var initialValues = _selectedSchema.Fields.ToDictionary(
+        var initialValues = schema.Fields.ToDictionary(
             field => field.Key,
             field => rowView.Row[field.Key]?.ToString() ?? string.Empty);
 
@@ -5207,16 +6643,61 @@ public partial class MainWindow : Window
         wizard.ShowDialog();
     }
 
-    private void ViewPurchaseRow(DataRowView rowView)
+    private void ViewPurchaseRow(DataRowView rowView) =>
+        ViewPurchaseRow(rowView, _selectedSchema);
+
+    private void ViewPurchaseOrderRow(DataRowView rowView)
     {
         if (_selectedSchema is null)
         {
             return;
         }
 
+        var initialValues = _selectedSchema.Fields.ToDictionary(
+            field => field.Key,
+            field => rowView.Row[field.Key]?.ToString() ?? string.Empty);
+        var purchaseRecord = new PurchaseRecordService(_recordStore, _documentLineStore, _schemaCatalog);
+        var detailsWindow = new PurchaseOrderDetailsWindow(
+            initialValues,
+            _documentLineStore,
+            _documentCalculationService,
+            _purchaseOrderFulfillment,
+            purchaseRecord,
+            _schemaCatalog) { Owner = this };
+
+        detailsWindow.ShowDialog();
+        if (!detailsWindow.DataChanged)
+        {
+            return;
+        }
+
+        if (detailsWindow.PurchaseOrderDeleted)
+        {
+            if (_selectedTable is not null && rowView.Row.RowState != DataRowState.Deleted)
+            {
+                rowView.Row.Delete();
+                _recordStore.Save(_selectedSchema, _selectedTable);
+            }
+        }
+        else
+        {
+            RefreshPurchaseOrderRowFromStore(rowView, ReadRowText(rowView.Row, "poNo"));
+        }
+
+        ApplyCurrentFilter();
+        RecordsGrid.Items.Refresh();
+    }
+
+    private void ViewPurchaseRow(DataRowView rowView, ModuleSchema? schema)
+    {
+        if (schema is null)
+        {
+            return;
+        }
+
         var purchaseNo = ReadRowText(rowView.Row, "purchaseNo");
         var chequePayment = ResolveChequePaymentForView(DocumentPaymentStore.PurchaseDocumentType, purchaseNo);
-        var initialValues = _selectedSchema.Fields.ToDictionary(
+        var initialValues = schema.Fields.ToDictionary(
             field => field.Key,
             field => rowView.Row[field.Key]?.ToString() ?? string.Empty);
 
@@ -5278,17 +6759,23 @@ public partial class MainWindow : Window
             row.Table.Columns.Add("pendingPaymentId", typeof(string));
         }
 
+        EnsureOnHoldSupervisionAmountColumn(row.Table);
+
+        var (documentType, documentNo, totalColumn) = ResolvePaymentDocumentContext(row);
+
         if (pending is not null)
         {
             row["pendingPaymentFlag"] = "Yes";
             row["pendingPaymentId"] = pending.PaymentId;
+            row["onHoldSupervisionAmount"] = FormatOnHoldSupervisionAmount(pending);
+            _paymentRecordingService.ApplyApprovedTotals(row, documentType, documentNo, totalColumn);
             return;
         }
 
-        var (documentType, documentNo, totalColumn) = ResolvePaymentDocumentContext(row);
         var latestPending = _documentPaymentStore.GetLatestPending(documentType, documentNo);
         row["pendingPaymentFlag"] = latestPending is null ? string.Empty : "Yes";
         row["pendingPaymentId"] = latestPending?.PaymentId ?? string.Empty;
+        row["onHoldSupervisionAmount"] = FormatOnHoldSupervisionAmount(latestPending);
         _paymentRecordingService.ApplyApprovedTotals(row, documentType, documentNo, totalColumn);
     }
 
@@ -5303,6 +6790,8 @@ public partial class MainWindow : Window
         {
             table.Columns.Add("pendingPaymentId", typeof(string));
         }
+
+        EnsureOnHoldSupervisionAmountColumn(table);
 
         var documentType = IsSalesInvoiceModule(moduleId)
             ? DocumentPaymentStore.SaleDocumentType
@@ -5321,8 +6810,28 @@ public partial class MainWindow : Window
             var pending = _documentPaymentStore.GetLatestPending(documentType, documentNo);
             row["pendingPaymentFlag"] = pending is null ? string.Empty : "Yes";
             row["pendingPaymentId"] = pending?.PaymentId ?? string.Empty;
+            row["onHoldSupervisionAmount"] = FormatOnHoldSupervisionAmount(pending);
             _paymentRecordingService.ApplyApprovedTotals(row, documentType, documentNo, totalColumn);
         }
+    }
+
+    private static void EnsureOnHoldSupervisionAmountColumn(DataTable table)
+    {
+        if (!table.Columns.Contains("onHoldSupervisionAmount"))
+        {
+            table.Columns.Add("onHoldSupervisionAmount", typeof(string));
+        }
+    }
+
+    private static string FormatOnHoldSupervisionAmount(DocumentPaymentRecord? pendingPayment)
+    {
+        if (pendingPayment is null ||
+            !pendingPayment.Status.Equals("Pending", StringComparison.OrdinalIgnoreCase))
+        {
+            return string.Empty;
+        }
+
+        return pendingPayment.Amount.ToString("0.00", CultureInfo.InvariantCulture);
     }
 
     private void ConvertSalesOrderToInvoice(DataRowView salesOrderRow)
@@ -5378,11 +6887,13 @@ public partial class MainWindow : Window
         {
             ["invoiceNo"] = invoiceNo,
             ["customer"] = customer,
+            ["salesOrderNo"] = orderNo,
             ["socPoNo"] = ReadRowText(salesOrderRow.Row, "customerPo"),
             ["invoiceDate"] = TransactionDateTimeHelper.ToStorageNow(),
             ["warehouse"] = location,
             ["termDays"] = "0",
             ["status"] = "Draft",
+            ["salesRep"] = ReadRowText(salesOrderRow.Row, "salesPerson"),
             ["notes"] = ReadRowText(salesOrderRow.Row, "notes")
         };
 
@@ -5418,6 +6929,7 @@ public partial class MainWindow : Window
         }
 
         salesTable.Rows.Add(invoiceRow);
+        TryApplyInlineDocumentPayment(salesSchema, invoiceRow, values);
         var conversionAutoPostResult = TryAutoPostOnSave(salesSchema, salesTable, invoiceRow);
         _recordStore.Save(salesSchema, salesTable);
 
@@ -5467,6 +6979,46 @@ public partial class MainWindow : Window
         return string.IsNullOrWhiteSpace(value) ? fallback : value;
     }
 
+    private static bool IsPostedDocumentRow(DataRow row) =>
+        row.Table.Columns.Contains("postingStatus") &&
+        ReadRowText(row, "postingStatus").Equals("Posted", StringComparison.OrdinalIgnoreCase);
+
+    private bool TryOpenPostedDocumentAsViewOnly(DataRowView rowView)
+    {
+        if (_selectedSchema is null || !IsPostedDocumentRow(rowView.Row))
+        {
+            return false;
+        }
+
+        if (IsSalesModule(_selectedSchema.Id) ||
+            IsSalesInvoiceModule(_selectedSchema.Id) ||
+            IsPosModule(_selectedSchema.Id))
+        {
+            MessageBox.Show(
+                this,
+                "This invoice is posted and cannot be edited. Opening read-only view.",
+                "Posted Document",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            ViewSalesInvoiceRow(rowView);
+            return true;
+        }
+
+        if (IsPurchaseModule(_selectedSchema.Id))
+        {
+            MessageBox.Show(
+                this,
+                "This purchase is posted and cannot be edited. Opening read-only view.",
+                "Posted Document",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            ViewPurchaseRow(rowView);
+            return true;
+        }
+
+        return false;
+    }
+
     private static bool IsSalesOrderClosed(string status)
     {
         return status.Equals("Completed", StringComparison.OrdinalIgnoreCase) ||
@@ -5505,6 +7057,11 @@ public partial class MainWindow : Window
         }
 
         if (TryBlockProtectedSuperAdminEdit(selectedRow.Row))
+        {
+            return;
+        }
+
+        if (TryOpenPostedDocumentAsViewOnly(selectedRow))
         {
             return;
         }
@@ -5595,6 +7152,7 @@ public partial class MainWindow : Window
             var wizard = new SalesReturnWizardWindow(
                 isEditMode: true,
                 _documentLineStore,
+                _workflowService,
                 initialValues) { Owner = this };
             if (wizard.ShowDialog() != true)
             {
@@ -5608,6 +7166,7 @@ public partial class MainWindow : Window
             var wizard = new PurchaseReturnWizardWindow(
                 isEditMode: true,
                 _documentLineStore,
+                _workflowService,
                 initialValues) { Owner = this };
             if (wizard.ShowDialog() != true)
             {
@@ -5736,6 +7295,26 @@ public partial class MainWindow : Window
 
             values = wizard.Values;
         }
+        else if (IsFiscalYearModule(_selectedSchema.Id))
+        {
+            var wizard = new FiscalYearWizardWindow(isEditMode: true, initialValues: initialValues) { Owner = this };
+            if (wizard.ShowDialog() != true)
+            {
+                return;
+            }
+
+            values = wizard.Values;
+        }
+        else if (IsTaxScheduleModule(_selectedSchema.Id))
+        {
+            var wizard = new TaxScheduleWizardWindow(isEditMode: true, initialValues: initialValues) { Owner = this };
+            if (wizard.ShowDialog() != true)
+            {
+                return;
+            }
+
+            values = wizard.Values;
+        }
         else
         {
             var editor = new RecordEditorWindow(
@@ -5808,10 +7387,35 @@ public partial class MainWindow : Window
                 ReadRowText(selectedRow.Row, "accountName"));
             NormalizeChartOfAccountRows(_selectedTable);
         }
+        else if (IsFiscalYearModule(_selectedSchema.Id))
+        {
+            if (!FiscalYearService.TryValidateValues(values, out var fiscalValidationMessage))
+            {
+                MessageBox.Show(this, fiscalValidationMessage, "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            FiscalYearService.ApplyValuesToRow(selectedRow.Row, values);
+            FiscalYearService.ApplyActivationRules(_selectedTable!, selectedRow.Row);
+        }
+        else if (IsTaxScheduleModule(_selectedSchema.Id))
+        {
+            if (!TaxScheduleService.TryValidateValues(values, out var taxScheduleValidationMessage))
+            {
+                MessageBox.Show(this, taxScheduleValidationMessage, "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            _taxScheduleService.ApplyValuesToRow(selectedRow.Row, values);
+            _taxScheduleService.ApplyDefaultRules(_selectedTable!, selectedRow.Row);
+            _taxScheduleService.InvalidateCache();
+        }
 
         var editAutoPostResult = TryAutoPostOnSave(selectedRow.Row);
         ApplyCurrentFilter();
         PersistSelectedModule();
+        RefreshPaymentAccountBalances();
+        RefreshContactBalances();
         SyncPurchaseOrderFromPurchaseValues(values);
         SyncProductLocationInventory(values);
         StatusText.Text = BuildSaveStatusMessage(
@@ -5874,6 +7478,19 @@ public partial class MainWindow : Window
             MessageBox.Show(
                 this,
                 "Completed purchase orders are locked and cannot be deleted.",
+                "Delete",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        if (_selectedSchema is not null &&
+            IsPostedDocumentRow(selectedRow.Row) &&
+            (IsSalesInvoiceModule(_selectedSchema.Id) || IsPurchaseModule(_selectedSchema.Id)))
+        {
+            MessageBox.Show(
+                this,
+                "Posted sales and purchases cannot be deleted. They are locked after posting.",
                 "Delete",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
@@ -5977,6 +7594,10 @@ public partial class MainWindow : Window
             }
 
             _recordStore.Save(_selectedSchema, _selectedTable);
+            if (IsTaxScheduleModule(_selectedSchema.Id))
+            {
+                _taxScheduleService.InvalidateCache();
+            }
         }
         catch (Exception ex)
         {
@@ -6021,6 +7642,18 @@ public partial class MainWindow : Window
 
         values.TryGetValue("purchaseNo", out var purchaseNoValue);
         var purchaseNo = purchaseNoValue?.Trim();
+        _purchaseOrderFulfillment.SyncPurchaseOrderStatus(poNo, purchaseNo);
+    }
+
+    private void SyncPurchaseOrderFromPurchaseRow(DataRow row)
+    {
+        var poNo = ReadRowText(row, "purchaseOrderNo");
+        if (string.IsNullOrWhiteSpace(poNo))
+        {
+            return;
+        }
+
+        var purchaseNo = ReadRowText(row, "purchaseNo");
         _purchaseOrderFulfillment.SyncPurchaseOrderStatus(poNo, purchaseNo);
     }
 
@@ -6071,6 +7704,13 @@ public partial class MainWindow : Window
         if (_activeView is null)
         {
             return;
+        }
+
+        if (_selectedSchema is not null &&
+            _selectedTable is not null &&
+            (IsSalesInvoiceModule(_selectedSchema.Id) || IsPurchaseModule(_selectedSchema.Id)))
+        {
+            SyncDocumentPaymentColumns(_selectedTable, _selectedSchema.Id);
         }
 
         var source = RecordsGrid.ItemsSource;
@@ -6199,6 +7839,16 @@ public partial class MainWindow : Window
         if (_activeView is null || _selectedSchema is null)
         {
             return;
+        }
+
+        if (IsPaymentAccountsModule(_selectedSchema.Id) && _selectedTable is not null)
+        {
+            SyncPaymentAccountBalances(_selectedTable);
+        }
+
+        if (_selectedSchema.Id.Equals("contacts", StringComparison.OrdinalIgnoreCase) && _selectedTable is not null)
+        {
+            SyncContactBalances(_selectedTable);
         }
 
         var conditions = new List<string>();

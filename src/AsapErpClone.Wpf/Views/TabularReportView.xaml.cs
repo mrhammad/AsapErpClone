@@ -49,7 +49,11 @@ public partial class TabularReportView : UserControl
         LoadReport();
     }
 
-    public void RefreshReport() => LoadReport();
+    public void RefreshReport()
+    {
+        RefreshDynamicFilterItems();
+        LoadReport();
+    }
 
     private void BuildViewModeButtons()
     {
@@ -127,7 +131,10 @@ public partial class TabularReportView : UserControl
 
         if (_configuration.ShowOptionOne)
         {
-            AddFilterCombo(_configuration.OptionOneLabel, _configuration.OptionOneItems, out _optionOneCombo);
+            AddFilterCombo(
+                _configuration.OptionOneLabel,
+                ResolveOptionItems(_configuration.OptionOneItemsProvider, _configuration.OptionOneItems),
+                out _optionOneCombo);
         }
 
         if (_configuration.ShowOptionTwo)
@@ -137,12 +144,18 @@ public partial class TabularReportView : UserControl
 
         if (_configuration.ShowOptionThree)
         {
-            AddFilterCombo(_configuration.OptionThreeLabel, _configuration.OptionThreeItems, out _optionThreeCombo);
+            AddFilterCombo(
+                _configuration.OptionThreeLabel,
+                ResolveOptionItems(_configuration.OptionThreeItemsProvider, _configuration.OptionThreeItems),
+                out _optionThreeCombo);
         }
 
         if (_configuration.ShowOptionFour)
         {
-            AddFilterCombo(_configuration.OptionFourLabel, _configuration.OptionFourItems, out _optionFourCombo);
+            AddFilterCombo(
+                _configuration.OptionFourLabel,
+                ResolveOptionItems(_configuration.OptionFourItemsProvider, _configuration.OptionFourItems),
+                out _optionFourCombo);
         }
 
         if (_configuration.ShowOptionFive)
@@ -163,11 +176,69 @@ public partial class TabularReportView : UserControl
         }
     }
 
+    private void RefreshDynamicFilterItems()
+    {
+        if (_configuration is null)
+        {
+            return;
+        }
+
+        RefreshComboItems(_optionOneCombo, _configuration.OptionOneItemsProvider, _configuration.OptionOneItems);
+        RefreshComboItems(_optionThreeCombo, _configuration.OptionThreeItemsProvider, _configuration.OptionThreeItems);
+        RefreshComboItems(_optionFourCombo, _configuration.OptionFourItemsProvider, _configuration.OptionFourItems);
+    }
+
+    private static void RefreshComboItems(
+        ComboBox? comboBox,
+        Func<IReadOnlyList<string>>? provider,
+        IReadOnlyList<string> fallbackItems)
+    {
+        if (comboBox is null || provider is null)
+        {
+            return;
+        }
+
+        var selected = comboBox.SelectedItem?.ToString();
+        var items = provider();
+        comboBox.ItemsSource = items;
+
+        if (!string.IsNullOrWhiteSpace(selected))
+        {
+            var match = items.FirstOrDefault(item =>
+                item.Equals(selected, StringComparison.OrdinalIgnoreCase));
+            if (match is not null)
+            {
+                comboBox.SelectedItem = match;
+                return;
+            }
+        }
+
+        comboBox.SelectedIndex = items.Count > 0 ? 0 : -1;
+    }
+
+    private static IReadOnlyList<string> ResolveOptionItems(
+        Func<IReadOnlyList<string>>? provider,
+        IReadOnlyList<string> fallbackItems) =>
+        provider?.Invoke() ?? fallbackItems;
+
     private void AddFilterCombo(string label, IReadOnlyList<string> items, out ComboBox comboBox)
     {
-        var panel = new StackPanel { Width = 220, Margin = new Thickness(0, 0, 16, 8) };
+        var panel = new StackPanel
+        {
+            MinWidth = 150,
+            Width = 200,
+            MaxWidth = 320,
+            Margin = new Thickness(0, 0, 16, 8)
+        };
         panel.Children.Add(new TextBlock { Text = label, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 4) });
-        comboBox = new ComboBox { MinHeight = 34, ItemsSource = items };
+        comboBox = new ComboBox
+        {
+            MinHeight = 34,
+            MinWidth = 140,
+            MaxWidth = 300,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            ItemsSource = items
+        };
         if (items.Count > 0)
         {
             comboBox.SelectedIndex = 0;
@@ -613,6 +684,8 @@ public sealed class TabularReportConfiguration
 
     public IReadOnlyList<string> OptionOneItems { get; init; } = [];
 
+    public Func<IReadOnlyList<string>>? OptionOneItemsProvider { get; init; }
+
     public bool ShowOptionTwo { get; init; }
 
     public string OptionTwoLabel { get; init; } = "Option";
@@ -631,11 +704,15 @@ public sealed class TabularReportConfiguration
 
     public IReadOnlyList<string> OptionThreeItems { get; init; } = [];
 
+    public Func<IReadOnlyList<string>>? OptionThreeItemsProvider { get; init; }
+
     public bool ShowOptionFour { get; init; }
 
     public string OptionFourLabel { get; init; } = "Option";
 
     public IReadOnlyList<string> OptionFourItems { get; init; } = [];
+
+    public Func<IReadOnlyList<string>>? OptionFourItemsProvider { get; init; }
 
     public bool ShowOptionFive { get; init; }
 

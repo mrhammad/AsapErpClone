@@ -639,105 +639,34 @@ public partial class PurchaseOrderWizardWindow : Window
             return;
         }
 
-        if (_lines.Count == 0)
-        {
-            _lines = _lineStore.Load("purchase-order-lines.json", poNo);
-        }
-
-        if (_lines.Count == 0)
-        {
-            MessageBox.Show(this, "Add at least one item before converting to purchase.", "Convert to Purchase", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-
-        var purchaseNo = _purchaseRecordService.GenerateNextPurchaseNo();
-        var remainingLines = _purchaseOrderFulfillment.GetRemainingLinesForConversion(poNo, purchaseNo);
-        if (remainingLines.Count == 0)
-        {
-            MessageBox.Show(
+        var poValues = _poValuesFromForm();
+        if (PurchaseOrderReceiptHelper.TryCreateReceipt(
                 this,
-                $"Purchase Order {poNo} has no remaining quantity to receive.",
-                "Convert to Purchase",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
-            return;
-        }
-
-        var purchaseLines = remainingLines
-            .Select((line, index) => CloneLine(line, purchaseNo, index + 1))
-            .ToList();
-
-        var defaults = new Dictionary<string, string>
+                poNo,
+                poValues,
+                _lineStore,
+                _calculationService,
+                _purchaseOrderFulfillment,
+                _purchaseRecordService,
+                out _))
         {
-            ["purchaseNo"] = purchaseNo,
+            UpdateConvertButtonVisibility();
+            RefreshFulfillmentState();
+        }
+    }
+
+    private Dictionary<string, string> _poValuesFromForm()
+    {
+        return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["poNo"] = PoNoTextBox.Text.Trim(),
             ["supplier"] = SupplierComboBox.Text.Trim(),
-            ["referenceInvoiceNo"] = ReferenceNoTextBox.Text.Trim(),
-            ["purchaseDate"] = (PoDatePicker.SelectedDate ?? DateTime.Today).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            ["termDays"] = TermsDaysTextBox.Text.Trim(),
-            ["warehouse"] = LocationComboBox.Text.Trim(),
-            ["purchaseOrderNo"] = poNo,
-            ["status"] = "Draft",
+            ["referenceNo"] = ReferenceNoTextBox.Text.Trim(),
+            ["location"] = LocationComboBox.Text.Trim(),
+            ["termsDays"] = TermsDaysTextBox.Text.Trim(),
             ["discount"] = DiscountTextBox.Text.Trim(),
-            ["shippingCharges"] = ShippingChargesTextBox.Text.Trim(),
+            ["shipping"] = ShippingChargesTextBox.Text.Trim(),
             ["notes"] = NotesTextBox.Text.Trim()
-        };
-
-        var wizard = new PurchaseWizardWindow(
-            isEditMode: false,
-            _lineStore,
-            _calculationService,
-            defaults,
-            purchaseLines) { Owner = this };
-
-        if (wizard.ShowDialog() != true)
-        {
-            return;
-        }
-
-        var savedPurchaseNo = SaveConvertedPurchaseRecord(wizard.Values, purchaseNo);
-        SyncPurchaseOrderAfterReceipt(poNo, savedPurchaseNo);
-        UpdateConvertButtonVisibility();
-        var fulfillment = _purchaseOrderFulfillment.GetFulfillment(poNo);
-        var statusMessage = fulfillment.IsFullyReceived
-            ? $"Purchase {savedPurchaseNo} was created from PO {poNo}. The purchase order is now fully received."
-            : $"Purchase {savedPurchaseNo} was created from PO {poNo}. {fulfillment.PendingQty:0.##} quantity is still pending on this PO.";
-        MessageBox.Show(
-            this,
-            statusMessage,
-            "Converted to Purchase",
-            MessageBoxButton.OK,
-            MessageBoxImage.Information);
-    }
-
-    private void SyncPurchaseOrderAfterReceipt(string poNo, string purchaseNo)
-    {
-        _purchaseOrderFulfillment.SyncPurchaseOrderStatus(poNo, purchaseNo);
-        RefreshFulfillmentState();
-    }
-
-    private string SaveConvertedPurchaseRecord(IDictionary<string, string?> values, string fallbackPurchaseNo) =>
-        _purchaseRecordService.SaveNewPurchaseHeader(values, fallbackPurchaseNo);
-
-    private static DocumentLine CloneLine(DocumentLine source, string purchaseNo, int lineNo)
-    {
-        return new DocumentLine
-        {
-            DocumentNo = purchaseNo,
-            LineNo = lineNo,
-            Sku = source.Sku,
-            ProductName = source.ProductName,
-            Quantity = source.Quantity,
-            UnitPrice = source.UnitPrice,
-            UnitCost = source.UnitCost,
-            ConversionFactor = source.ConversionFactor,
-            ItemDiscount = source.ItemDiscount,
-            AdtRate = source.AdtRate,
-            HsCode = source.HsCode,
-            UnitName = source.UnitName,
-            BatchNumber = source.BatchNumber,
-            ExpiryDate = source.ExpiryDate,
-            GstRate = source.GstRate,
-            Warehouse = source.Warehouse
         };
     }
 
@@ -772,4 +701,52 @@ public partial class PurchaseOrderWizardWindow : Window
         DialogResult = false;
         Close();
     }
+
+    private void PrintDocumentButton_OnClick(object sender, RoutedEventArgs e) =>
+        ErpDocumentPrintService.Print(this, BuildPrintModel());
+
+    private void SavePdfButton_OnClick(object sender, RoutedEventArgs e) =>
+        ErpDocumentPrintService.ExportPdf(this, BuildPrintModel());
+
+    private ErpDocumentPrintModel BuildPrintModel()
+    {
+        var subtotal = _lines.Sum(line => line.Quantity * line.UnitPrice);
+        var tax = _lines.Sum(line => (line.Quantity * line.UnitPrice) * (line.GstRate / 100m));
+        var shipping = ParseDecimal(ShippingChargesTextBox.Text);
+        var discount = ParseDecimal(DiscountTextBox.Text);
+        var total = subtotal + tax + shipping - discount;
+        if (total < 0)
+        {
+            total = 0;
+        }
+
+        return new ErpDocumentPrintModel
+        {
+            DocumentTitle = "Purchase Order",
+            DocumentNumber = PoNoTextBox.Text.Trim(),
+            PartyLabel = "Supplier",
+            PartyName = SupplierComboBox.Text.Trim(),
+            HeaderFields =
+            [
+                new ErpDocumentPrintField { Label = "PO Date", Value = FormatPrintDate(PoDatePicker.SelectedDate) },
+                new ErpDocumentPrintField { Label = "Expected Delivery", Value = FormatPrintDate(ExpectedDeliveryPicker.SelectedDate) },
+                new ErpDocumentPrintField { Label = "Reference No", Value = ReferenceNoTextBox.Text.Trim() },
+                new ErpDocumentPrintField { Label = "Terms (Days)", Value = TermsDaysTextBox.Text.Trim() },
+                new ErpDocumentPrintField { Label = "Location", Value = LocationComboBox.Text.Trim() }
+            ],
+            Lines = _lines.ToList(),
+            AmountLines =
+            [
+                new ErpDocumentPrintAmountLine { Label = "Subtotal", Value = subtotal.ToString("0.00", CultureInfo.InvariantCulture) },
+                new ErpDocumentPrintAmountLine { Label = "Tax", Value = tax.ToString("0.00", CultureInfo.InvariantCulture) },
+                new ErpDocumentPrintAmountLine { Label = "Shipping", Value = shipping.ToString("0.00", CultureInfo.InvariantCulture) },
+                new ErpDocumentPrintAmountLine { Label = "Discount", Value = discount.ToString("0.00", CultureInfo.InvariantCulture) },
+                new ErpDocumentPrintAmountLine { Label = "Grand Total", Value = total.ToString("0.00", CultureInfo.InvariantCulture), IsGrandTotal = true }
+            ],
+            Notes = NotesTextBox.Text.Trim()
+        };
+    }
+
+    private static string FormatPrintDate(DateTime? date) =>
+        date?.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) ?? "—";
 }

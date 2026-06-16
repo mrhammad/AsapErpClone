@@ -89,7 +89,11 @@
                            DockPanel.Dock="Left" VerticalAlignment="Center" />
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
                     <TextBlock Text="Search:" VerticalAlignment="Center" Margin="0,0,6,0" />
-                    <TextBox x:Name="GridSearchTextBox" Width="220" TextChanged="GridSearchTextBox_OnTextChanged" />
+                    <TextBox x:Name="GridSearchTextBox"
+                              MinWidth="140"
+                              MaxWidth="360"
+                              Width="200"
+                              TextChanged="GridSearchTextBox_OnTextChanged" />
                 </StackPanel>
                 <ComboBox x:Name="PageSizeCombo" Width="150" Margin="0,0,12,0"
                           SelectionChanged="PageSizeCombo_OnSelectionChanged" />
@@ -98,6 +102,7 @@
 
         <DataGrid x:Name="ReportGrid" Grid.Row="5" AutoGenerateColumns="False" CanUserAddRows="False"
                   IsReadOnly="True" SelectionMode="Single" HeadersVisibility="Column" GridLinesVisibility="All"
+                  HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
                   Margin="0,0,0,8" MouseDoubleClick="ReportGrid_OnMouseDoubleClick"
                   LoadingRow="ReportGrid_OnLoadingRow" />
 

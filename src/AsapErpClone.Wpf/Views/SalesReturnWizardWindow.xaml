@@ -7,7 +7,7 @@
         Height="760"
         MinWidth="980"
         MinHeight="620"
-        WindowStartupLocation="CenterOwner">
+        WindowStartupLocation="CenterScreen">
     <Window.Resources>
         <converters:LineAmountConverter x:Key="LineAmountConverter" />
     </Window.Resources>
@@ -200,7 +200,6 @@
                                         Content="Process Refund"
                                         Style="{StaticResource SuccessActionButtonStyle}"
                                         HorizontalAlignment="Left"
-                                        Width="180"
                                         Click="ProcessRefundButton_OnClick" />
                             </StackPanel>
                         </Border>
@@ -215,7 +214,6 @@
                     Margin="0,12,0,0">
             <Button Content="Save Return &amp; Process Refund"
                     Style="{StaticResource PrimaryActionButtonStyle}"
-                    Width="240"
                     Margin="0,0,8,0"
                     Click="SaveButton_OnClick" />
             <Button Content="Cancel"

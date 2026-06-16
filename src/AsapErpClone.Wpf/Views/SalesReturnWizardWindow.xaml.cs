@@ -15,6 +15,8 @@ public partial class SalesReturnWizardWindow : Window
     private readonly bool _isEditMode;
     private readonly DocumentLineStore _lineStore;
     private readonly JsonRecordStore _recordStore;
+    private readonly ErpWorkflowService _workflowService;
+    private readonly ReturnPostingService _returnPostingService;
     private readonly SalesReturnQuantityService _returnQuantityService;
     private readonly PaymentAccountLookupService _paymentAccountLookup;
     private readonly ModuleSchema _salesSchema = BuildSalesSchema();
@@ -30,12 +32,16 @@ public partial class SalesReturnWizardWindow : Window
     public SalesReturnWizardWindow(
         bool isEditMode,
         DocumentLineStore lineStore,
+        ErpWorkflowService workflowService,
         IDictionary<string, string>? initialValues = null)
     {
         InitializeComponent();
         _isEditMode = isEditMode;
         _lineStore = lineStore;
+        _workflowService = workflowService;
         _recordStore = new JsonRecordStore("AsapErpClone");
+        var schemaCatalog = new ConfigurationService(AppContext.BaseDirectory).LoadSchemaCatalog();
+        _returnPostingService = new ReturnPostingService(_recordStore, schemaCatalog);
         _returnQuantityService = new SalesReturnQuantityService(_recordStore, _lineStore);
         _paymentAccountLookup = new PaymentAccountLookupService(_recordStore);
         HeaderTitleText.Text = isEditMode ? "Edit Sale Return" : "Create Sale Return";
@@ -352,6 +358,22 @@ public partial class SalesReturnWizardWindow : Window
             return;
         }
 
+        var previousLines = _lineStore.Load("sales-return-lines.json", context.ReturnNo);
+        var returnDate = TransactionDateTimeHelper.TryParseNullable(context.ReturnDate) ?? DateTime.Today;
+        try
+        {
+            _workflowService.ApplySalesReturnStock(
+                previousLines,
+                context.ReturnLines,
+                context.SelectedInvoice.Warehouse,
+                returnDate);
+        }
+        catch (InvalidOperationException ex)
+        {
+            MessageBox.Show(this, ex.Message, "Stock Update", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
         Values["returnNo"] = context.ReturnNo;
         Values["returnDate"] = context.ReturnDate;
         Values["customer"] = context.SelectedInvoice.Customer;
@@ -365,6 +387,48 @@ public partial class SalesReturnWizardWindow : Window
         Values["reason"] = NotesTextBox.Text.Trim();
 
         _lineStore.Save("sales-return-lines.json", context.ReturnNo, context.ReturnLines);
+
+        try
+        {
+            var costAmount = ReturnPostingService.CalculateReturnCost(context.ReturnLines);
+            _returnPostingService.PostSalesReturn(
+                context.ReturnNo,
+                returnDate,
+                context.SelectedInvoice.InvoiceNo,
+                context.ReturnAmount,
+                costAmount);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                this,
+                $"Return saved, but GL posting failed: {ex.Message}",
+                "Return Posting",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+
+        var returnBalanceDelta = context.ReturnAmount - _previousReturnAmount;
+        if (returnBalanceDelta != 0m)
+        {
+            try
+            {
+                _workflowService.AdjustContactBalance(
+                    context.SelectedInvoice.Customer,
+                    "Customer",
+                    -returnBalanceDelta);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    this,
+                    $"Return saved, but contact balance could not be updated: {ex.Message}",
+                    "Contact Balance",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+        }
+
         ProcessInvoiceRefund(
             context.SelectedInvoice.InvoiceNo,
             context.ReturnNo,

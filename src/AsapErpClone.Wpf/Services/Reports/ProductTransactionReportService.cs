@@ -66,7 +66,7 @@ public sealed class ProductTransactionReportService
                     Col3 = line.Sku,
                     Col4 = ReportDataHelper.ReadText(header, "customer"),
                     Col5 = line.DocumentNo,
-                    Col6 = ReportDataHelper.FormatDate(date),
+                    Col6 = ReportDataHelper.FormatTransactionDateTime(date),
                     Col7 = line.Quantity.ToString("0.###", CultureInfo.InvariantCulture),
                     Col8 = ReportDataHelper.FormatAmount(line.UnitPrice),
                     Col9 = ReportDataHelper.FormatAmount(total),
@@ -112,7 +112,7 @@ public sealed class ProductTransactionReportService
                     Col4 = ReportDataHelper.ReadText(header, "supplier"),
                     Col5 = ReportDataHelper.ReadText(header, "purchaseOrderNo"),
                     Col6 = line.DocumentNo,
-                    Col7 = ReportDataHelper.FormatDate(date),
+                    Col7 = ReportDataHelper.FormatTransactionDateTime(date),
                     Col8 = line.Quantity.ToString("0.###", CultureInfo.InvariantCulture),
                     Col9 = ReportDataHelper.FormatAmount(line.UnitCost),
                     Col10 = ReportDataHelper.FormatAmount(total)

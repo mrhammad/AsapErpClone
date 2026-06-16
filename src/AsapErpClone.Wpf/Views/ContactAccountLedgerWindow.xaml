@@ -6,7 +6,7 @@
         Width="1080"
         MinHeight="480"
         MinWidth="900"
-        WindowStartupLocation="CenterOwner">
+        WindowStartupLocation="CenterScreen">
     <Window.Resources>
         <Style TargetType="DataGridColumnHeader">
             <Setter Property="Background" Value="#1E3A8A" />

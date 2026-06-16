@@ -61,7 +61,7 @@ public partial class BrandingLogoView : UserControl
     private void ApplyPlacement()
     {
         var isSidebar = Placement == LogoPlacement.Sidebar;
-        SidebarFrame.Visibility = isSidebar ? Visibility.Visible : Visibility.Collapsed;
+        SidebarHost.Visibility = isSidebar ? Visibility.Visible : Visibility.Collapsed;
         LoginLogoImage.Visibility = isSidebar ? Visibility.Collapsed : Visibility.Visible;
     }
 }

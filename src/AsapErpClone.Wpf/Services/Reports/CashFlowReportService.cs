@@ -8,11 +8,15 @@ public sealed class CashFlowReportService
 {
     private readonly JsonRecordStore _recordStore;
     private readonly ModuleSchemaCatalog _schemaCatalog;
+    private readonly PaymentAccountLookupService _paymentAccountLookup;
+    private readonly DocumentPaymentStore _paymentStore;
 
     public CashFlowReportService(JsonRecordStore recordStore, ModuleSchemaCatalog schemaCatalog)
     {
         _recordStore = recordStore;
         _schemaCatalog = schemaCatalog;
+        _paymentAccountLookup = new PaymentAccountLookupService(recordStore, schemaCatalog);
+        _paymentStore = new DocumentPaymentStore();
     }
 
     public ReportTableResult Build(DateRangeFilter filter)
@@ -22,7 +26,7 @@ public sealed class CashFlowReportService
 
         foreach (DataRow row in LoadJournalRows().Rows.Cast<DataRow>())
         {
-            var date = ReportDataHelper.ReadDate(row, "voucherDate") ?? DateTime.Today;
+            var date = ResolveVoucherDateTime(row);
             if (!ReportFilterHelper.InDateRange(date, filter))
             {
                 continue;
@@ -36,8 +40,8 @@ public sealed class CashFlowReportService
             var voucherNo = ReportDataHelper.ReadText(row, "voucherNo");
             var transactionType = ResolveTransactionType(voucherNo, narration);
 
-            if (!ReportFilterHelper.MatchesOption(filter.OptionOne, debitAccount, "All") &&
-                !ReportFilterHelper.MatchesOption(filter.OptionOne, creditAccount, "All"))
+            if (!_paymentAccountLookup.MatchesPaymentAccountFilter(filter.OptionOne, debitAccount) &&
+                !_paymentAccountLookup.MatchesPaymentAccountFilter(filter.OptionOne, creditAccount))
             {
                 continue;
             }
@@ -78,15 +82,16 @@ public sealed class CashFlowReportService
             runningTotal += line.Credit - line.Debit;
             tableRows.Add(new ReportTableRow
             {
-                Col2 = line.Date.ToString("dd/MM/yyyy hh:mm tt", CultureInfo.InvariantCulture),
-                Col3 = line.Account,
-                Col4 = line.Description,
-                Col5 = line.PaymentMethod,
-                Col6 = line.PaymentDetails,
-                Col7 = line.Debit > 0 ? ReportDataHelper.FormatAmount(line.Debit) : string.Empty,
-                Col8 = line.Credit > 0 ? ReportDataHelper.FormatAmount(line.Credit) : string.Empty,
-                Col9 = ReportDataHelper.FormatAmount(runningAccount),
-                Col10 = ReportDataHelper.FormatAmount(runningTotal)
+                Col2 = ReportDataHelper.FormatTransactionDate(line.Date),
+                Col3 = ReportDataHelper.FormatTransactionTime(line.Date),
+                Col4 = line.Account,
+                Col5 = line.Description,
+                Col6 = line.PaymentMethod,
+                Col7 = line.PaymentDetails,
+                Col8 = line.Debit > 0 ? ReportDataHelper.FormatAmount(line.Debit) : string.Empty,
+                Col9 = line.Credit > 0 ? ReportDataHelper.FormatAmount(line.Credit) : string.Empty,
+                Col10 = ReportDataHelper.FormatAmount(runningAccount),
+                Col11 = ReportDataHelper.FormatAmount(runningTotal)
             });
         }
 
@@ -103,19 +108,83 @@ public sealed class CashFlowReportService
             Columns =
             [
                 new() { Header = "#", BindingPath = nameof(ReportTableRow.RowNo), Width = 45 },
-                new() { Header = "Date", BindingPath = nameof(ReportTableRow.Col2), Width = 150 },
-                new() { Header = "Account", BindingPath = nameof(ReportTableRow.Col3), Width = 160 },
-                new() { Header = "Description", BindingPath = nameof(ReportTableRow.Col4), IsStarWidth = true },
-                new() { Header = "Payment Method", BindingPath = nameof(ReportTableRow.Col5), Width = 120 },
-                new() { Header = "Payment Details", BindingPath = nameof(ReportTableRow.Col6), Width = 160 },
-                new() { Header = "Debit", BindingPath = nameof(ReportTableRow.Col7), Width = 100 },
-                new() { Header = "Credit", BindingPath = nameof(ReportTableRow.Col8), Width = 100 },
-                new() { Header = "Account B/L", BindingPath = nameof(ReportTableRow.Col9), Width = 110 },
-                new() { Header = "Total Balance", BindingPath = nameof(ReportTableRow.Col10), Width = 110 }
+                new() { Header = "Date", BindingPath = nameof(ReportTableRow.Col2), Width = 110 },
+                new() { Header = "Time", BindingPath = nameof(ReportTableRow.Col3), Width = 90 },
+                new() { Header = "Account", BindingPath = nameof(ReportTableRow.Col4), Width = 160 },
+                new() { Header = "Description", BindingPath = nameof(ReportTableRow.Col5), IsStarWidth = true },
+                new() { Header = "Payment Method", BindingPath = nameof(ReportTableRow.Col6), Width = 120 },
+                new() { Header = "Payment Details", BindingPath = nameof(ReportTableRow.Col7), Width = 160 },
+                new() { Header = "Debit", BindingPath = nameof(ReportTableRow.Col8), Width = 100 },
+                new() { Header = "Credit", BindingPath = nameof(ReportTableRow.Col9), Width = 100 },
+                new() { Header = "Account B/L", BindingPath = nameof(ReportTableRow.Col10), Width = 110 },
+                new() { Header = "Total Balance", BindingPath = nameof(ReportTableRow.Col11), Width = 110 }
             ],
             Rows = tableRows,
-            FooterSummary = $"{tableRows.Count} transaction(s) | Credit: {tableRows.Sum(r => Parse(r.Col8)):N2} | Debit: {tableRows.Sum(r => Parse(r.Col7)):N2}"
+            FooterSummary = $"{tableRows.Count} transaction(s) | Credit: {tableRows.Sum(r => Parse(r.Col9)):N2} | Debit: {tableRows.Sum(r => Parse(r.Col8)):N2}"
         };
+    }
+
+    private DateTime ResolveVoucherDateTime(DataRow row)
+    {
+        var date = ReportDataHelper.ReadDateTime(row, "voucherDate") ?? DateTime.Today;
+        if (TransactionDateTimeHelper.HasMeaningfulTime(date))
+        {
+            return date;
+        }
+
+        var enriched = TryResolvePaymentDateTime(row, ReportDataHelper.ReadDecimal(row, "amount"));
+        if (enriched.HasValue)
+        {
+            return enriched.Value;
+        }
+
+        if (ReportDataHelper.ReadDateTime(row, "postedOn") is { } postedOn &&
+            TransactionDateTimeHelper.HasMeaningfulTime(postedOn) &&
+            postedOn.Date == date.Date)
+        {
+            return postedOn;
+        }
+
+        return date;
+    }
+
+    private DateTime? TryResolvePaymentDateTime(DataRow row, decimal amount)
+    {
+        var voucherNo = ReportDataHelper.ReadText(row, "voucherNo");
+        if (!voucherNo.StartsWith("PAY-", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var reference = ReportDataHelper.ReadText(row, "reference");
+        if (string.IsNullOrWhiteSpace(reference))
+        {
+            return null;
+        }
+
+        var candidates = _paymentStore.LoadAll()
+            .Where(payment => payment.DocumentNo.Equals(reference, StringComparison.OrdinalIgnoreCase))
+            .Where(payment => payment.Status.Equals("Approved", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        DocumentPaymentRecord? match = null;
+        if (amount > 0)
+        {
+            match = candidates.FirstOrDefault(payment =>
+                       payment.Amount == amount || payment.NetToBank == amount)
+                   ?? candidates.FirstOrDefault();
+        }
+        else
+        {
+            match = candidates.FirstOrDefault();
+        }
+
+        if (match is null)
+        {
+            return null;
+        }
+
+        return match.CreditDate ?? match.ApprovedAt ?? match.PaymentDate;
     }
 
     private DataTable LoadJournalRows()

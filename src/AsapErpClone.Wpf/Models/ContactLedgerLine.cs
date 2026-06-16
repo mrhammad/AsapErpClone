@@ -27,4 +27,8 @@ public sealed class ContactLedgerResult
     public decimal ClosingBalance { get; init; }
     public string ClosingSide { get; init; } = "Dr";
     public string ClosingDisplay => $"{ClosingBalance:N2} {ClosingSide}";
+    public decimal SignedClosingBalance =>
+        ClosingSide.Equals("Dr", StringComparison.OrdinalIgnoreCase)
+            ? ClosingBalance
+            : -ClosingBalance;
 }

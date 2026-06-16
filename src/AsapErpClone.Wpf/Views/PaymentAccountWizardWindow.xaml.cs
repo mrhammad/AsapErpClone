@@ -10,9 +10,9 @@ namespace AsapErpClone.Wpf.Views;
 public partial class PaymentAccountWizardWindow : Window
 {
     private readonly PaymentAccountLookupService _lookup;
+    private readonly PaymentAccountLedgerService _ledgerService;
     private readonly bool _isEditMode;
     private readonly bool _isViewMode;
-    private string _existingBalance = "0.00";
 
     public PaymentAccountWizardWindow(
         bool isEditMode = false,
@@ -22,7 +22,10 @@ public partial class PaymentAccountWizardWindow : Window
         InitializeComponent();
         _isEditMode = isEditMode;
         _isViewMode = isViewMode;
-        _lookup = new PaymentAccountLookupService(new JsonRecordStore("AsapErpClone"), new ConfigurationService(AppContext.BaseDirectory).LoadSchemaCatalog());
+        var recordStore = new JsonRecordStore("AsapErpClone");
+        var schemaCatalog = new ConfigurationService(AppContext.BaseDirectory).LoadSchemaCatalog();
+        _lookup = new PaymentAccountLookupService(recordStore, schemaCatalog);
+        _ledgerService = new PaymentAccountLedgerService(recordStore, schemaCatalog);
 
         HeaderTitleText.Text = isViewMode
             ? "View Payment Account"
@@ -38,7 +41,6 @@ public partial class PaymentAccountWizardWindow : Window
         if (initialValues is not null)
         {
             LoadValues(initialValues);
-            _existingBalance = GetValue(initialValues, "balance", GetValue(initialValues, "openingBalance", "0.00"));
         }
 
         if (isViewMode)
@@ -100,12 +102,19 @@ public partial class PaymentAccountWizardWindow : Window
         Values["openingBalance"] = openingBalance.ToString("0.00", CultureInfo.InvariantCulture);
         Values["status"] = GetComboText(StatusComboBox, "Inactive");
         Values["notes"] = NotesTextBox.Text.Trim();
-        Values["balance"] = _isEditMode
-            ? _existingBalance
-            : openingBalance.ToString("0.00", CultureInfo.InvariantCulture);
+        Values["balance"] = ResolveCurrentBalance().ToString("0.00", CultureInfo.InvariantCulture);
 
         DialogResult = true;
         Close();
+    }
+
+    private decimal ResolveCurrentBalance()
+    {
+        var ledgerValues = Values.ToDictionary(
+            pair => pair.Key,
+            pair => pair.Value ?? string.Empty,
+            StringComparer.OrdinalIgnoreCase);
+        return _ledgerService.Build(ledgerValues).CurrentBalance;
     }
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)

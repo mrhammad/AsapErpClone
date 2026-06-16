@@ -1,0 +1,137 @@
+<Window x:Class="AsapErpClone.Wpf.Views.TaxScheduleWizardWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Tax Schedule"
+        Width="900"
+        Height="680"
+        MinWidth="820"
+        MinHeight="620"
+        WindowStartupLocation="CenterScreen">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <TextBlock x:Name="HeaderTitleText"
+                           FontSize="22"
+                           FontWeight="Bold"
+                           Margin="0,0,0,12"
+                           Text="Create Tax Schedule" />
+
+                <Border BorderBrush="#D6DCE2" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,8,10">
+                            <TextBlock Margin="0,0,0,4"><Run Text="Schedule Name" /><Run Text="*" Foreground="#DC2626" /></TextBlock>
+                            <TextBox x:Name="ScheduleNameTextBox" ToolTip="e.g., First Schedule" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="0" Grid.Column="1" Margin="8,0,0,10">
+                            <TextBlock Margin="0,0,0,4"><Run Text="Code" /><Run Text="*" Foreground="#DC2626" /></TextBlock>
+                            <TextBox x:Name="ScheduleCodeTextBox" ToolTip="e.g., SCH1" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,8,10">
+                            <TextBlock Text="Sort Order" Margin="0,0,0,4" />
+                            <TextBox x:Name="SortOrderTextBox" Text="0" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="1" Grid.Column="1" Margin="8,0,0,10">
+                            <TextBlock Margin="0,0,0,4"><Run Text="Status" /><Run Text="*" Foreground="#DC2626" /></TextBlock>
+                            <ComboBox x:Name="StatusComboBox">
+                                <ComboBoxItem Content="Active" />
+                                <ComboBoxItem Content="Inactive" />
+                            </ComboBox>
+                        </StackPanel>
+                        <StackPanel Grid.Row="2" Grid.ColumnSpan="2">
+                            <TextBlock Text="Description" Margin="0,0,0,4" />
+                            <TextBox x:Name="DescriptionTextBox"
+                                     MinHeight="64"
+                                     AcceptsReturn="True"
+                                     TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <Border BorderBrush="#D6DCE2" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
+                    <StackPanel>
+                        <TextBlock Text="% GST Rates" FontWeight="Bold" FontSize="16" Margin="0,0,0,10" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                <TextBlock Margin="0,0,0,4"><Run Text="GST Rate for Filer (%)" /><Run Text="*" Foreground="#DC2626" /></TextBlock>
+                                <TextBox x:Name="GstRateFilerTextBox" Text="0" />
+                                <TextBlock Text="GST rate applied for customers registered as tax filers"
+                                           Foreground="#64748B" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                <TextBlock Margin="0,0,0,4"><Run Text="GST Rate for Non-Filer (%)" /><Run Text="*" Foreground="#DC2626" /></TextBlock>
+                                <TextBox x:Name="GstRateNonFilerTextBox" Text="0" />
+                                <TextBlock Text="GST rate applied for customers NOT registered as tax filers"
+                                           Foreground="#64748B" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Border BorderBrush="#D6DCE2" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
+                    <StackPanel>
+                        <TextBlock Text="ADT (Advance Tax) Rates" FontWeight="Bold" FontSize="16" Margin="0,0,0,10" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                <TextBlock Margin="0,0,0,4"><Run Text="ADT Rate for Filer (%)" /><Run Text="*" Foreground="#DC2626" /></TextBlock>
+                                <TextBox x:Name="AdtRateFilerTextBox" Text="0" />
+                                <TextBlock Text="Advance Tax rate for filer customers"
+                                           Foreground="#64748B" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                <TextBlock Margin="0,0,0,4"><Run Text="ADT Rate for Non-Filer (%)" /><Run Text="*" Foreground="#DC2626" /></TextBlock>
+                                <TextBox x:Name="AdtRateNonFilerTextBox" Text="0" />
+                                <TextBlock Text="Advance Tax rate for non-filer customers"
+                                           Foreground="#64748B" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Border BorderBrush="#D6DCE2" BorderThickness="1" CornerRadius="8" Padding="12">
+                    <StackPanel>
+                        <TextBlock Text="Settings" FontWeight="Bold" FontSize="16" Margin="0,0,0,10" />
+                        <CheckBox x:Name="IsDefaultCheckBox"
+                                  Content="Set as Default Schedule"
+                                  Margin="0,0,0,4" />
+                        <TextBlock Text="Default schedule will be pre-selected for new products."
+                                   Foreground="#64748B"
+                                   FontSize="11"
+                                   TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+            <Button x:Name="SaveButton"
+                    Content="Save Tax Schedule"
+                    Style="{StaticResource PrimaryActionButtonStyle}"
+                    Margin="0,0,8,0"
+                    Click="SaveButton_OnClick" />
+            <Button Content="Cancel" Width="100" Click="CancelButton_OnClick" />
+        </StackPanel>
+    </Grid>
+</Window>

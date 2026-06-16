@@ -6,7 +6,7 @@
         Width="680"
         MinHeight="400"
         MinWidth="600"
-        WindowStartupLocation="CenterOwner">
+        WindowStartupLocation="CenterScreen">
     <Grid Margin="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />

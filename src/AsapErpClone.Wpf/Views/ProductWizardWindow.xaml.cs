@@ -15,6 +15,7 @@ public partial class ProductWizardWindow : Window
     private readonly LocationLookupService _locationLookup;
     private readonly ProductMasterLookupService _productMasterLookup;
     private readonly ProductLocationInventoryService _productLocationInventory;
+    private readonly TaxScheduleService _taxScheduleService;
     private readonly ObservableCollection<ProductLocationInventoryRow> _locationInventoryRows = [];
     private readonly Dictionary<string, CheckBox> _locationCheckboxes = new(StringComparer.OrdinalIgnoreCase);
     private string _imageDataBase64 = string.Empty;
@@ -25,16 +26,21 @@ public partial class ProductWizardWindow : Window
         InitializeComponent();
         _isEditMode = isEditMode;
         var recordStore = new JsonRecordStore("AsapErpClone");
-        _locationLookup = new LocationLookupService(recordStore);
+        var schemaCatalog = new ConfigurationService(AppContext.BaseDirectory).LoadSchemaCatalog();
+        _locationLookup = new LocationLookupService(recordStore, schemaCatalog);
         _productMasterLookup = new ProductMasterLookupService(recordStore);
-        _productLocationInventory = new ProductLocationInventoryService(recordStore);
+        _productLocationInventory = new ProductLocationInventoryService(recordStore, schemaCatalog);
+        _taxScheduleService = new TaxScheduleService(recordStore, schemaCatalog);
         HeaderTitleText.Text = isEditMode ? "Edit Product" : "Create New Product";
         SaveButton.Content = isEditMode ? "Update Product" : "Create Product";
 
         LocationInventoryGrid.ItemsSource = _locationInventoryRows;
         StockTypeCombo.SelectionChanged += (_, _) => UpdateInventorySectionVisibility();
+        ProductTypeCombo.SelectionChanged += ProductTypeCombo_OnSelectionChanged;
         BuildLocationCheckboxes();
         LoadClassificationOptions();
+        LoadTaxScheduleOptions();
+        BindPrimaryLocationOptions();
         UnitCombo.SelectionChanged += UnitCombo_OnSelectionChanged;
         ApplyDefaults();
         if (initialValues is not null)
@@ -54,6 +60,20 @@ public partial class ProductWizardWindow : Window
         _productMasterLookup.BindBrandComboBox(BrandCombo);
     }
 
+    private void LoadTaxScheduleOptions()
+    {
+        var options = _taxScheduleService.LoadActiveOptions();
+        TaxScheduleCombo.ItemsSource = options;
+        if (options.Count == 0)
+        {
+            TaxScheduleCombo.SelectedItem = null;
+            return;
+        }
+
+        var defaultOption = options.FirstOrDefault(option => option.IsDefault) ?? options[0];
+        TaxScheduleCombo.SelectedValue = defaultOption.Code;
+    }
+
     private void ApplyDefaults()
     {
         SelectComboByText(ProductTypeCombo, "Single");
@@ -61,19 +81,17 @@ public partial class ProductWizardWindow : Window
         SelectComboByText(CategoryCombo, _productMasterLookup.ResolveDefaultCategory());
         SelectComboByText(UnitCombo, _productMasterLookup.ResolveDefaultUnit());
         SelectComboByText(BrandCombo, _productMasterLookup.ResolveDefaultBrand());
-        SelectComboByText(TaxStructureCombo, "None");
-        SelectComboByText(TaxTypeCombo, "Exclusive");
         ActiveRadio.IsChecked = true;
 
         CostPriceTextBox.Text = "0";
         SalePriceTextBox.Text = "0";
         MaxDiscountTextBox.Text = "0";
         PurchaseDiscountTextBox.Text = "0";
-        ManualTaxRateTextBox.Text = "0";
         FbrRateTextBox.Text = "0";
         ExpiryWarningDaysTextBox.Text = "0";
         WeightTextBox.Text = "0";
-        SelectComboByText(SalesTypeCombo, "Goods at standard rate");
+        TaxSaleTypeTextBox.Text = string.Empty;
+        LoadTaxScheduleOptions();
         SyncFbrUomFromUnitIfEmpty();
         SelectDefaultLocations();
     }
@@ -88,10 +106,11 @@ public partial class ProductWizardWindow : Window
         HsCodeTextBox.Text = GetValue(values, "hscCode");
         FbrDescriptionTextBox.Text = GetValue(values, "fbrDescription");
         FbrUomTextBox.Text = GetValue(values, "fbrUom", GetValue(values, "unit"));
-        SelectComboByText(SalesTypeCombo, GetValue(values, "salesType", "Goods at standard rate"));
         FbrRateTextBox.Text = GetValue(values, "fbrRate", "0");
         SrpScheduleNoTextBox.Text = GetValue(values, "srpScheduleNo");
         SroSerialItemNoTextBox.Text = GetValue(values, "sroSerialItemNo");
+        TaxSaleTypeTextBox.Text = GetValue(values, "salesType");
+        SelectTaxSchedule(GetValue(values, "taxSchedule"));
         SelectComboByText(CategoryCombo, GetValue(values, "category", _productMasterLookup.ResolveDefaultCategory()));
         SelectComboByText(UnitCombo, GetValue(values, "unit", _productMasterLookup.ResolveDefaultUnit()));
         SelectComboByText(BrandCombo, GetValue(values, "brand", _productMasterLookup.ResolveDefaultBrand()));
@@ -102,10 +121,6 @@ public partial class ProductWizardWindow : Window
         MarginPercentTextBox.Text = GetValue(values, "marginPercent", "0.00");
         MaxDiscountTextBox.Text = GetValue(values, "maxDiscountPercent", "0");
         PurchaseDiscountTextBox.Text = GetValue(values, "purchaseDiscountPercent", "0");
-
-        SelectComboByText(TaxStructureCombo, GetValue(values, "taxStructure", "None"));
-        ManualTaxRateTextBox.Text = GetValue(values, "manualTaxRate", "0");
-        SelectComboByText(TaxTypeCombo, GetValue(values, "taxType", "Exclusive"));
 
         LoadLocationInventory(values);
         LoadProductImage(values);
@@ -125,6 +140,25 @@ public partial class ProductWizardWindow : Window
 
     private static string GetValue(IDictionary<string, string> values, string key, string fallback = "")
         => values.TryGetValue(key, out var value) ? value ?? fallback : fallback;
+
+    private void SelectTaxSchedule(string scheduleReference)
+    {
+        if (string.IsNullOrWhiteSpace(scheduleReference))
+        {
+            return;
+        }
+
+        if (TaxScheduleCombo.ItemsSource is IEnumerable<TaxScheduleOption> options)
+        {
+            var match = options.FirstOrDefault(option =>
+                option.Code.Equals(scheduleReference, StringComparison.OrdinalIgnoreCase) ||
+                option.Name.Equals(scheduleReference, StringComparison.OrdinalIgnoreCase));
+            if (match is not null)
+            {
+                TaxScheduleCombo.SelectedValue = match.Code;
+            }
+        }
+    }
 
     private static void SelectComboByText(ComboBox combo, string value)
     {
@@ -291,7 +325,15 @@ public partial class ProductWizardWindow : Window
             return;
         }
 
-        if (IsStockItemSelected() && _locationInventoryRows.Count == 0)
+        if (TracksInventory() && string.IsNullOrWhiteSpace(GetPrimaryLocationValue()))
+        {
+            MessageBox.Show(this, "Location is required for stock items.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        SyncPrimaryLocationToInventory();
+
+        if (TracksInventory() && _locationInventoryRows.Count == 0)
         {
             MessageBox.Show(this, "Select at least one location for this stock item.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
@@ -299,7 +341,7 @@ public partial class ProductWizardWindow : Window
 
         var costPrice = ParseDecimal(CostPriceTextBox.Text);
         var salePrice = ParseDecimal(SalePriceTextBox.Text);
-        var locationEntries = _locationInventoryRows.Select(row => row.ToEntry()).ToList();
+        var locationEntries = BuildLocationEntriesForSave();
 
         Values["productType"] = GetComboValue(ProductTypeCombo);
         Values["stockType"] = GetComboValue(StockTypeCombo);
@@ -311,10 +353,11 @@ public partial class ProductWizardWindow : Window
         Values["fbrUom"] = string.IsNullOrWhiteSpace(FbrUomTextBox.Text)
             ? unit
             : FbrUomTextBox.Text.Trim();
-        Values["salesType"] = GetComboValue(SalesTypeCombo);
+        Values["salesType"] = TaxSaleTypeTextBox.Text.Trim();
         Values["fbrRate"] = ParseDecimal(FbrRateTextBox.Text).ToString("0.##", CultureInfo.InvariantCulture);
         Values["srpScheduleNo"] = SrpScheduleNoTextBox.Text.Trim();
         Values["sroSerialItemNo"] = SroSerialItemNoTextBox.Text.Trim();
+        Values["taxSchedule"] = TaxScheduleCombo.SelectedValue?.ToString()?.Trim() ?? string.Empty;
         Values["category"] = category;
         Values["unit"] = unit;
         Values["brand"] = GetComboValue(BrandCombo);
@@ -324,9 +367,6 @@ public partial class ProductWizardWindow : Window
         Values["marginPercent"] = ParseDecimal(MarginPercentTextBox.Text).ToString("0.##", CultureInfo.InvariantCulture);
         Values["maxDiscountPercent"] = ParseDecimal(MaxDiscountTextBox.Text).ToString("0.##", CultureInfo.InvariantCulture);
         Values["purchaseDiscountPercent"] = ParseDecimal(PurchaseDiscountTextBox.Text).ToString("0.##", CultureInfo.InvariantCulture);
-        Values["taxStructure"] = GetComboValue(TaxStructureCombo);
-        Values["manualTaxRate"] = ParseDecimal(ManualTaxRateTextBox.Text).ToString("0.##", CultureInfo.InvariantCulture);
-        Values["taxType"] = GetComboValue(TaxTypeCombo);
         _productLocationInventory.ApplyAggregatesToValues(Values, locationEntries);
         Values["warrantyPeriod"] = WarrantyPeriodTextBox.Text.Trim();
         Values["expiryWarningDays"] = ParseInt(ExpiryWarningDaysTextBox.Text).ToString(CultureInfo.InvariantCulture);
@@ -368,6 +408,43 @@ public partial class ProductWizardWindow : Window
         {
             FbrUomTextBox.Text = unit;
         }
+    }
+
+    private void BindPrimaryLocationOptions(string? selectedValue = null)
+    {
+        _locationLookup.BindLocationComboBox(PrimaryLocationComboBox, selectedValue);
+    }
+
+    private string GetPrimaryLocationValue() => PrimaryLocationComboBox.Text.Trim();
+
+    private void PrimaryLocationComboBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e) =>
+        SyncPrimaryLocationToInventory();
+
+    private void PrimaryLocationComboBox_OnLostFocus(object sender, RoutedEventArgs e) =>
+        SyncPrimaryLocationToInventory();
+
+    private void SyncPrimaryLocationToInventory()
+    {
+        if (!TracksInventory())
+        {
+            return;
+        }
+
+        var location = GetPrimaryLocationValue();
+        if (string.IsNullOrWhiteSpace(location))
+        {
+            UpdateLocationSelectButtonText();
+            return;
+        }
+
+        AddLocationRow(location);
+
+        if (_locationCheckboxes.TryGetValue(location, out var checkbox))
+        {
+            checkbox.IsChecked = true;
+        }
+
+        UpdateLocationSelectButtonText();
     }
 
     private void BuildLocationCheckboxes()
@@ -413,6 +490,15 @@ public partial class ProductWizardWindow : Window
                 row.Location.Equals(pair.Key, StringComparison.OrdinalIgnoreCase));
         }
 
+        var primaryLocation = entries.FirstOrDefault()?.Location;
+        if (string.IsNullOrWhiteSpace(primaryLocation))
+        {
+            primaryLocation = GetValue(values, "location")
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .FirstOrDefault();
+        }
+
+        BindPrimaryLocationOptions(primaryLocation);
         UpdateLocationSelectButtonText();
         UpdateInventorySectionVisibility();
     }
@@ -420,6 +506,7 @@ public partial class ProductWizardWindow : Window
     private void SelectDefaultLocations()
     {
         var defaultLocation = _locationLookup.ResolveDefaultLocation();
+        BindPrimaryLocationOptions(defaultLocation);
         if (string.IsNullOrWhiteSpace(defaultLocation))
         {
             UpdateLocationSelectButtonText();
@@ -427,13 +514,7 @@ public partial class ProductWizardWindow : Window
             return;
         }
 
-        if (_locationCheckboxes.TryGetValue(defaultLocation, out var checkbox))
-        {
-            checkbox.IsChecked = true;
-            AddLocationRow(defaultLocation);
-        }
-
-        UpdateLocationSelectButtonText();
+        SyncPrimaryLocationToInventory();
         UpdateInventorySectionVisibility();
     }
 
@@ -488,24 +569,76 @@ public partial class ProductWizardWindow : Window
 
     private void UpdateLocationSelectButtonText()
     {
-        if (_locationInventoryRows.Count == 0)
+        var additionalLocations = _locationInventoryRows
+            .Select(row => row.Location)
+            .Where(location => !location.Equals(GetPrimaryLocationValue(), StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (additionalLocations.Count == 0)
         {
-            LocationSelectButton.Content = "Select locations...";
+            LocationSelectButton.Content = "Add more locations...";
             return;
         }
 
-        LocationSelectButton.Content = string.Join(", ", _locationInventoryRows.Select(row => row.Location));
+        LocationSelectButton.Content = string.Join(", ", additionalLocations);
     }
 
-    private bool IsStockItemSelected()
+    private bool IsServiceProductSelected()
     {
+        var productType = GetComboValue(ProductTypeCombo);
+        return productType.Equals("Service", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private bool TracksInventory()
+    {
+        if (IsServiceProductSelected())
+        {
+            return false;
+        }
+
         var stockType = GetComboValue(StockTypeCombo);
         return !stockType.Equals("Non Stock", StringComparison.OrdinalIgnoreCase);
     }
 
+    private IReadOnlyList<ProductLocationInventoryEntry> BuildLocationEntriesForSave()
+    {
+        if (TracksInventory())
+        {
+            return _locationInventoryRows.Select(row => row.ToEntry()).ToList();
+        }
+
+        var location = GetPrimaryLocationValue();
+        if (string.IsNullOrWhiteSpace(location))
+        {
+            return [];
+        }
+
+        return
+        [
+            new ProductLocationInventoryEntry
+            {
+                Location = location,
+                Stock = 0,
+                LowStockAlert = 0,
+                BinLocation = string.Empty
+            }
+        ];
+    }
+
+    private void ProductTypeCombo_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (IsServiceProductSelected())
+        {
+            SelectComboByText(StockTypeCombo, "Non Stock");
+        }
+
+        UpdateInventorySectionVisibility();
+    }
+
     private void UpdateInventorySectionVisibility()
     {
-        var isStockItem = IsStockItemSelected();
-        InventorySectionBorder.Visibility = isStockItem ? Visibility.Visible : Visibility.Collapsed;
+        var tracksInventory = TracksInventory();
+        InventorySectionBorder.Visibility = tracksInventory ? Visibility.Visible : Visibility.Collapsed;
+        PrimaryLocationComboBox.IsEnabled = true;
     }
 }

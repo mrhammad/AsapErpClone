@@ -8,6 +8,7 @@ namespace AsapErpClone.Wpf.Views;
 
 public partial class RecordPaymentWindow : Window
 {
+    private readonly DocumentPaymentStore _paymentStore = new();
     private readonly PaymentAccountLookupService _paymentAccountLookup;
     private readonly decimal _invoiceTotal;
     private readonly decimal _alreadyPaid;
@@ -92,7 +93,11 @@ public partial class RecordPaymentWindow : Window
             return;
         }
 
-        var chequeWindow = new ChequeDetailsWindow(_chequeNumber, _chequeBankName, _chequeExpectedCreditDate)
+        var chequeWindow = new ChequeDetailsWindow(
+            _chequeNumber,
+            _chequeBankName,
+            _chequeExpectedCreditDate,
+            _paymentStore)
         {
             Owner = this
         };
@@ -155,7 +160,7 @@ public partial class RecordPaymentWindow : Window
         {
             if (string.IsNullOrWhiteSpace(_chequeNumber))
             {
-                var chequeWindow = new ChequeDetailsWindow { Owner = this };
+                var chequeWindow = new ChequeDetailsWindow(paymentStore: _paymentStore) { Owner = this };
                 if (chequeWindow.ShowDialog() != true)
                 {
                     return;
@@ -172,6 +177,11 @@ public partial class RecordPaymentWindow : Window
                 return;
             }
 
+            if (!TryValidateUniqueChequeNumber(_chequeNumber))
+            {
+                return;
+            }
+
             if (string.IsNullOrWhiteSpace(ReferenceNo))
             {
                 ReferenceNo = _chequeNumber;
@@ -180,6 +190,23 @@ public partial class RecordPaymentWindow : Window
 
         DialogResult = true;
         Close();
+    }
+
+    private bool TryValidateUniqueChequeNumber(string chequeNumber)
+    {
+        var duplicate = _paymentStore.FindChequePayment(chequeNumber);
+        if (duplicate is null)
+        {
+            return true;
+        }
+
+        MessageBox.Show(
+            this,
+            DocumentPaymentStore.FormatChequeDuplicateMessage(chequeNumber, duplicate),
+            "Duplicate Cheque Number",
+            MessageBoxButton.OK,
+            MessageBoxImage.Warning);
+        return false;
     }
 
     private static string ReadRowText(DataRow row, string columnName, string fallback = "")

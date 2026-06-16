@@ -19,8 +19,10 @@ public partial class PosWindow : Window
     private readonly ModuleSchemaCatalog _schemaCatalog;
     private readonly DocumentLineStore _lineStore;
     private readonly ErpWorkflowService _workflowService;
+    private readonly DocumentPaymentStore _paymentStore;
     private readonly PosHeldSaleStore _heldSaleStore;
     private readonly SalesStockAvailabilityService _stockAvailability;
+    private readonly TaxScheduleService _taxScheduleService;
 
     private readonly ObservableCollection<DocumentLine> _cartLines = [];
     private readonly Dictionary<string, ProductCatalogItem> _lookupByBarcode = new(StringComparer.OrdinalIgnoreCase);
@@ -62,8 +64,10 @@ public partial class PosWindow : Window
         _schemaCatalog = schemaCatalog;
         _lineStore = lineStore;
         _workflowService = workflowService;
+        _paymentStore = new DocumentPaymentStore("AsapErpClone");
         _heldSaleStore = new PosHeldSaleStore("AsapErpClone");
         _stockAvailability = new SalesStockAvailabilityService(recordStore, schemaCatalog);
+        _taxScheduleService = new TaxScheduleService(recordStore, schemaCatalog);
         _openingCashInHand = openingCashInHand;
 
         CartGrid.ItemsSource = _cartLines;
@@ -557,6 +561,7 @@ public partial class PosWindow : Window
                 UnitPrice = product.SalePrice > 0 ? product.SalePrice : product.CostPrice,
                 UnitCost = product.CostPrice,
                 GstRate = product.TaxRate,
+                AdtRate = product.AdtRate,
                 UnitName = product.Unit,
                 Warehouse = ResolveWarehouse()
             });
@@ -714,12 +719,14 @@ public partial class PosWindow : Window
         _lineStore.Save("sales-lines.json", invoiceNo, _cartLines.ToList());
 
         string finalStatusMessage;
+        var postedSuccessfully = false;
         if (AutoPostCheckBox.IsChecked == true)
         {
             try
             {
                 var result = _workflowService.Post(salesSchema, salesTable, row);
                 finalStatusMessage = $"{invoiceNo} saved and posted. {result.Summary}";
+                postedSuccessfully = true;
             }
             catch (Exception ex)
             {
@@ -737,6 +744,22 @@ public partial class PosWindow : Window
         {
             _recordStore.Save(salesSchema, salesTable);
             finalStatusMessage = $"{invoiceNo} saved successfully.";
+        }
+
+        if (recordedPayment > 0 && (postedSuccessfully || AutoPostCheckBox.IsChecked != true))
+        {
+            _paymentStore.AddApprovedPayment(new DocumentPaymentRecord
+            {
+                DocumentType = DocumentPaymentStore.SaleDocumentType,
+                DocumentNo = invoiceNo,
+                PartyName = customer,
+                Amount = recordedPayment,
+                PaymentDate = invoiceDate,
+                PaymentMethod = paymentMethod,
+                PaymentAccount = "POS",
+                ReferenceNo = invoiceNo,
+                Notes = "POS checkout"
+            });
         }
 
         try
@@ -967,7 +990,7 @@ public partial class PosWindow : Window
         var tax = _cartLines.Sum(line =>
         {
             var baseAmount = line.Quantity * line.UnitPrice;
-            return baseAmount * (line.GstRate / 100m);
+            return baseAmount * (line.GstRate / 100m) + baseAmount * (line.AdtRate / 100m);
         });
         var discount = ReadDecimal(DiscountTextBox?.Text);
         if (discount < 0)
@@ -1192,7 +1215,8 @@ public partial class PosWindow : Window
                 Brand = ReadRowText(row, "brand"),
                 CostPrice = ReadDecimal(row, "costPrice"),
                 SalePrice = ReadDecimal(row, "salePrice"),
-                TaxRate = ResolveProductTaxRate(row)
+                TaxRate = ResolveProductGstRate(row),
+                AdtRate = ResolveProductAdtRate(row)
             };
 
             if (string.IsNullOrWhiteSpace(product.Sku) && string.IsNullOrWhiteSpace(product.Barcode) && string.IsNullOrWhiteSpace(product.Name))
@@ -1239,31 +1263,64 @@ public partial class PosWindow : Window
         }
     }
 
-    private static decimal ResolveProductTaxRate(DataRow row)
+    private decimal ResolveProductGstRate(DataRow row) =>
+        _taxScheduleService.ResolveProductLineRates(row, ResolveCustomerIsFiler()).GstRate;
+
+    private decimal ResolveProductAdtRate(DataRow row) =>
+        _taxScheduleService.ResolveProductLineRates(row, ResolveCustomerIsFiler()).AdtRate;
+
+    private bool ResolveCustomerIsFiler()
     {
-        var manualRate = ReadDecimal(row, "manualTaxRate");
-        if (manualRate > 0)
+        var customerName = ResolveCustomerName();
+        if (string.IsNullOrWhiteSpace(customerName))
         {
-            return manualRate;
+            return true;
         }
 
-        var taxStructure = ReadRowText(row, "taxStructure");
-        if (taxStructure.Contains("15", StringComparison.OrdinalIgnoreCase))
+        try
         {
-            return 15m;
+            var contactsSchema = _schemaCatalog.GetSchemaOrDefault("contacts", "Contacts");
+            var contacts = _recordStore.Load(contactsSchema);
+            var row = contacts.Rows.Cast<DataRow>().FirstOrDefault(contact =>
+                ReadRowText(contact, "contactName").Equals(customerName, StringComparison.OrdinalIgnoreCase));
+            if (row is null)
+            {
+                return true;
+            }
+
+            return TaxScheduleService.IsCustomerFiler(ReadRowText(row, "filer", "Filer"));
+        }
+        catch
+        {
+            return true;
+        }
+    }
+
+    private void RefreshCartTaxRates()
+    {
+        var productsSchema = _schemaCatalog.GetSchemaOrDefault("products-list", "Products");
+        var products = _recordStore.Load(productsSchema);
+        var isFiler = ResolveCustomerIsFiler();
+        foreach (var line in _cartLines)
+        {
+            if (string.IsNullOrWhiteSpace(line.Sku))
+            {
+                continue;
+            }
+
+            var productRow = products.Rows.Cast<DataRow>()
+                .FirstOrDefault(row => ReadRowText(row, "sku").Equals(line.Sku, StringComparison.OrdinalIgnoreCase));
+            if (productRow is null)
+            {
+                continue;
+            }
+
+            var rates = _taxScheduleService.ResolveProductLineRates(productRow, isFiler);
+            line.GstRate = rates.GstRate;
+            line.AdtRate = rates.AdtRate;
         }
 
-        if (taxStructure.Contains("10", StringComparison.OrdinalIgnoreCase))
-        {
-            return 10m;
-        }
-
-        if (taxStructure.Contains("5", StringComparison.OrdinalIgnoreCase))
-        {
-            return 5m;
-        }
-
-        return 0m;
+        RecalculateCartTotals();
     }
 
     private static string GenerateNextDocumentNumber(DataTable table, string column, string prefix)
@@ -1366,6 +1423,28 @@ public partial class PosWindow : Window
         public decimal CostPrice { get; init; }
         public decimal SalePrice { get; init; }
         public decimal TaxRate { get; init; }
+
+        public decimal AdtRate { get; init; }
+    }
+
+    private void CustomerComboBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isInitializing)
+        {
+            return;
+        }
+
+        RefreshCartTaxRates();
+    }
+
+    private void CustomerComboBox_OnLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (_isInitializing)
+        {
+            return;
+        }
+
+        RefreshCartTaxRates();
     }
 
     private sealed class PosProductTile

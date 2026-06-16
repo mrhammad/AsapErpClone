@@ -57,6 +57,32 @@ public sealed class PaymentAccountLedgerService
         return BuildResult(accountName, opening, sorted);
     }
 
+    public bool SyncStoredBalances(ModuleSchema schema, DataTable table)
+    {
+        if (!table.Columns.Contains("balance"))
+        {
+            return false;
+        }
+
+        var changed = false;
+        foreach (DataRow row in table.Rows)
+        {
+            var values = schema.Fields.ToDictionary(
+                field => field.Key,
+                field => ReadText(row, field.Key),
+                StringComparer.OrdinalIgnoreCase);
+            var computed = Build(values).CurrentBalance;
+            var formatted = computed.ToString("0.00", CultureInfo.InvariantCulture);
+            if (!AmountsEqual(ReadText(row, "balance"), computed))
+            {
+                row["balance"] = formatted;
+                changed = true;
+            }
+        }
+
+        return changed;
+    }
+
     private IEnumerable<LedgerEntry> BuildLegacySalePayments(string accountName, HashSet<string> coveredDocuments)
     {
         var schema = _schemaCatalog.GetSchemaOrDefault("sales-list", "Sales Invoices");
@@ -181,19 +207,22 @@ public sealed class PaymentAccountLedgerService
         }
     }
 
-    private static LedgerEntry MapDocumentPayment(DocumentPaymentRecord payment)
+    private static LedgerEntry MapDocumentPayment(DocumentPaymentRecord payment, DateTime? documentFallback = null)
     {
-        var occurredAt = payment.CreditDate ?? payment.PaymentDate;
+        var fallback = documentFallback ?? payment.PaymentDate;
+        var occurredAt = TransactionDateTimeHelper.ResolveDocumentPaymentLedgerDate(payment, fallback);
         var approved = payment.Status.Equals("Approved", StringComparison.OrdinalIgnoreCase);
         var affectsBalance = approved;
+        var isReceipt = payment.DocumentType.Equals(DocumentPaymentStore.SaleDocumentType, StringComparison.OrdinalIgnoreCase) ||
+                        payment.DocumentType.Equals(DocumentPaymentStore.ContactOpeningDocumentType, StringComparison.OrdinalIgnoreCase);
         var type = approved
-            ? payment.DocumentType.Equals(DocumentPaymentStore.SaleDocumentType, StringComparison.OrdinalIgnoreCase)
+            ? isReceipt
                 ? "RECEIPT"
                 : "PAYMENT"
             : "PENDING";
 
         var description = BuildPaymentDescription(payment);
-        if (payment.DocumentType.Equals(DocumentPaymentStore.SaleDocumentType, StringComparison.OrdinalIgnoreCase))
+        if (isReceipt)
         {
             return new LedgerEntry(
                 occurredAt,
@@ -227,6 +256,14 @@ public sealed class PaymentAccountLedgerService
             return $"Payment received for Invoice: {payment.DocumentNo} from {payment.PartyName}{cheque}{statusSuffix}";
         }
 
+        if (payment.DocumentType.Equals(DocumentPaymentStore.ContactOpeningDocumentType, StringComparison.OrdinalIgnoreCase))
+        {
+            var cheque = payment.IsCheque && !string.IsNullOrWhiteSpace(payment.ChequeNumber)
+                ? $" via Cheque #{payment.ChequeNumber}"
+                : $" via {payment.PaymentMethod}";
+            return $"Opening balance payment from {payment.PartyName}{cheque}{statusSuffix}";
+        }
+
         var purchaseCheque = payment.IsCheque && !string.IsNullOrWhiteSpace(payment.ChequeNumber)
             ? $" via Cheque #{payment.ChequeNumber}"
             : $" via {payment.PaymentMethod}";
@@ -239,7 +276,7 @@ public sealed class PaymentAccountLedgerService
         IReadOnlyList<LedgerEntry> entries)
     {
         var lines = new List<PaymentAccountLedgerLine>();
-        var running = opening;
+        var running = 0m;
 
         foreach (var entry in entries)
         {
@@ -308,6 +345,9 @@ public sealed class PaymentAccountLedgerService
             ? value
             : 0;
     }
+
+    private static bool AmountsEqual(string? storedAmount, decimal computedAmount) =>
+        ParseDecimal(storedAmount) == computedAmount;
 
     private static DateTime ResolveDateTime(DataRow row, string primaryColumn, DateTime? fallback = null)
     {

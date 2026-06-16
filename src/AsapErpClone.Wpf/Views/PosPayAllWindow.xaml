@@ -5,7 +5,7 @@
         Width="420"
         Height="280"
         ResizeMode="NoResize"
-        WindowStartupLocation="CenterOwner">
+        WindowStartupLocation="CenterScreen">
     <Border Margin="16" Padding="16" Background="White" BorderBrush="#D6DCE2" BorderThickness="1" CornerRadius="8">
         <Grid>
             <Grid.RowDefinitions>

@@ -55,6 +55,12 @@ public sealed class ContactLedgerService
 
         if (isCustomer)
         {
+            var documentKey = ContactOpeningBalanceService.ResolveDocumentKey(contactValues);
+            rawEntries.AddRange(BuildContactOpeningPaymentEntries(documentKey));
+        }
+
+        if (isCustomer)
+        {
             rawEntries.AddRange(BuildCustomerSalesEntries(contactName));
             rawEntries.AddRange(BuildCustomerReturnEntries(contactName));
         }
@@ -73,6 +79,73 @@ public sealed class ContactLedgerService
         return BuildResult(contactName, contactType, isSupplierPerspective, sorted);
     }
 
+    public bool SyncStoredBalances(ModuleSchema schema, DataTable table)
+    {
+        if (!table.Columns.Contains("closing"))
+        {
+            return false;
+        }
+
+        var changed = false;
+        foreach (DataRow row in table.Rows)
+        {
+            var values = schema.Fields.ToDictionary(
+                field => field.Key,
+                field => ReadText(row, field.Key),
+                StringComparer.OrdinalIgnoreCase);
+            var ledger = Build(values);
+            var closingDisplay = FormatClosingDisplay(ledger.ClosingBalance, ledger.ClosingSide);
+            var signedBalance = ledger.SignedClosingBalance.ToString("0.00", CultureInfo.InvariantCulture);
+
+            if (!string.Equals(ReadText(row, "closing"), closingDisplay, StringComparison.Ordinal))
+            {
+                row["closing"] = closingDisplay;
+                changed = true;
+            }
+
+            if (table.Columns.Contains("balance") &&
+                !AmountsEqual(ReadText(row, "balance"), ledger.SignedClosingBalance))
+            {
+                row["balance"] = signedBalance;
+                changed = true;
+            }
+        }
+
+        return changed;
+    }
+
+    private static string FormatClosingDisplay(decimal amount, string side) =>
+        $"{amount.ToString("0.00", CultureInfo.InvariantCulture)} {side}";
+
+    private static bool AmountsEqual(string? storedAmount, decimal computedAmount) =>
+        ParseDecimal(storedAmount) == computedAmount;
+
+    private IEnumerable<LedgerEntry> BuildContactOpeningPaymentEntries(string documentKey)
+    {
+        if (string.IsNullOrWhiteSpace(documentKey))
+        {
+            yield break;
+        }
+
+        var paymentIndex = 0;
+        foreach (var payment in _paymentStore
+                     .GetForDocument(DocumentPaymentStore.ContactOpeningDocumentType, documentKey)
+                     .Where(item => item.Status.Equals("Approved", StringComparison.OrdinalIgnoreCase))
+                     .OrderBy(item => item.ApprovedAt ?? item.PaymentDate))
+        {
+            paymentIndex++;
+            var paymentAt = TransactionDateTimeHelper.ResolveDocumentPaymentLedgerDate(
+                payment,
+                DateTime.Today.AddYears(-10).AddMinutes(2));
+            var reference = FormatLedgerPaymentReference(
+                paymentIndex,
+                "Opening Bal",
+                documentKey,
+                payment);
+            yield return CreatePaymentLedgerEntry(paymentAt, reference, payment.Amount, isCustomerLedger: true);
+        }
+    }
+
     private IEnumerable<LedgerEntry> BuildCustomerSalesEntries(string contactName)
     {
         var schema = _schemaCatalog.GetSchemaOrDefault("sales-list", "Sales Invoices");
@@ -82,6 +155,11 @@ public sealed class ContactLedgerService
         foreach (DataRow row in table.Rows)
         {
             if (!ReadText(row, "customer").Equals(contactName, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (!ReportDataHelper.IsPosted(row))
             {
                 continue;
             }
@@ -165,6 +243,11 @@ public sealed class ContactLedgerService
                 continue;
             }
 
+            if (!ReportDataHelper.IsPosted(row))
+            {
+                continue;
+            }
+
             var purchaseNo = ReadText(row, "purchaseNo");
             var total = ReadDecimal(row, "grandTotal");
             if (total <= 0)
@@ -218,7 +301,7 @@ public sealed class ContactLedgerService
             foreach (var payment in storePayments)
             {
                 paymentIndex++;
-                var paymentAt = payment.CreditDate ?? payment.PaymentDate;
+                var paymentAt = TransactionDateTimeHelper.ResolveDocumentPaymentLedgerDate(payment, documentAt);
                 var reference = FormatLedgerPaymentReference(paymentIndex, documentLabel, documentNo, payment);
                 entries.Add(CreatePaymentLedgerEntry(paymentAt, reference, payment.Amount, isCustomerLedger));
             }
@@ -234,6 +317,14 @@ public sealed class ContactLedgerService
                 entries.Add(CreatePaymentLedgerEntry(payment.Date, payment.Reference, payment.Amount, isCustomerLedger));
             }
 
+            return (entries, paymentIndex);
+        }
+
+        var hasPendingPayment = _paymentStore
+            .GetForDocument(documentType, documentNo)
+            .Any(payment => payment.Status.Equals("Pending", StringComparison.OrdinalIgnoreCase));
+        if (hasPendingPayment)
+        {
             return (entries, paymentIndex);
         }
 
@@ -304,6 +395,11 @@ public sealed class ContactLedgerService
         if (documentLabel.Equals("Purchase", StringComparison.OrdinalIgnoreCase))
         {
             return $"Payment #{paymentIndex} ({documentNo})";
+        }
+
+        if (documentLabel.Equals("Opening Bal", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"Payment #{paymentIndex} (Opening Bal · {documentNo})";
         }
 
         return $"Payment #{paymentIndex} ({documentLabel} #{documentNo})";

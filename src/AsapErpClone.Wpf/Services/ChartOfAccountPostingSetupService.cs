@@ -17,7 +17,11 @@ public sealed class ChartOfAccountPostingSetupService
         ("Inventory", "Asset", "Assets"),
         ("Accounts Payable", "Liability", "Liability"),
         ("Sales Revenue", "Revenue", "Revenue"),
-        ("Cost of Goods Sold", "Expense", "Expenses")
+        ("Cost of Goods Sold", "Expense", "Expenses"),
+        ("Sales Tax Payable", "Liability", "Liability"),
+        ("Input Tax Receivable", "Asset", "Assets"),
+        ("Withholding Tax Receivable", "Asset", "Assets"),
+        ("Bank Charges", "Expense", "Expenses")
     ];
 
     private readonly JsonRecordStore _recordStore;

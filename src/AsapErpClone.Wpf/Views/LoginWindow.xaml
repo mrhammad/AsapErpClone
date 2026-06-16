@@ -3,58 +3,141 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:AsapErpClone.Wpf.Controls"
         Title="ASAP ERP - Sign In"
+        MinHeight="520"
+        MinWidth="760"
+        Width="920"
         Height="560"
-        Width="440"
         WindowStartupLocation="CenterScreen"
-        ResizeMode="NoResize"
-        WindowStyle="SingleBorderWindow">
-    <Grid Background="{StaticResource AppBackgroundBrush}">
-        <Border Margin="28"
-                Padding="28"
-                CornerRadius="12"
-                Background="White"
-                BorderBrush="{StaticResource BorderBrushSoft}"
-                BorderThickness="1">
-            <StackPanel VerticalAlignment="Center">
-                <controls:BrandingLogoView Placement="Login"
-                                           LogoHeight="112"
-                                           MaxLogoWidth="320"
-                                           Margin="0,0,0,8" />
-                <TextBlock Text="Sign in to continue"
-                           Margin="0,0,0,24"
-                           FontSize="14"
-                           Foreground="#64748B"
-                           HorizontalAlignment="Center" />
+        ResizeMode="CanResize"
+        WindowStyle="SingleBorderWindow"
+        Background="White">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="1.05*" MinWidth="300" />
+            <ColumnDefinition Width="*" MinWidth="340" />
+        </Grid.ColumnDefinitions>
 
-                <TextBlock Text="Username"
-                           FontWeight="SemiBold"
-                           Margin="0,0,0,4" />
-                <TextBox x:Name="UsernameTextBox"
-                         Margin="0,0,0,14" />
+        <!-- Brand hero -->
+        <Border Grid.Column="0">
+            <Border.Background>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                    <GradientStop Color="#172554" Offset="0" />
+                    <GradientStop Color="#1D4ED8" Offset="0.45" />
+                    <GradientStop Color="#0284C7" Offset="1" />
+                </LinearGradientBrush>
+            </Border.Background>
+            <Grid>
+                <Ellipse Width="280"
+                         Height="280"
+                         HorizontalAlignment="Left"
+                         VerticalAlignment="Top"
+                         Margin="-90,-110,0,0"
+                         Fill="#FFFFFF"
+                         Opacity="0.06" />
+                <Ellipse Width="220"
+                         Height="220"
+                         HorizontalAlignment="Right"
+                         VerticalAlignment="Bottom"
+                         Margin="0,0,-70,-80"
+                         Fill="#FFFFFF"
+                         Opacity="0.08" />
 
-                <TextBlock Text="Password"
-                           FontWeight="SemiBold"
-                           Margin="0,0,0,4" />
-                <PasswordBox x:Name="PasswordBox"
-                             MinHeight="34"
-                             Margin="0,0,0,8"
-                             Padding="10,6"
-                             BorderBrush="{StaticResource BorderBrushSoft}"
-                             BorderThickness="1" />
+                <StackPanel VerticalAlignment="Center"
+                            HorizontalAlignment="Center"
+                            Margin="36,24">
+                    <Border Background="White"
+                            CornerRadius="999"
+                            Padding="26"
+                            HorizontalAlignment="Center"
+                            Margin="0,0,0,22">
+                        <Border.Effect>
+                            <DropShadowEffect BlurRadius="28"
+                                              ShadowDepth="0"
+                                              Opacity="0.28"
+                                              Color="#000000" />
+                        </Border.Effect>
+                        <controls:BrandingLogoView Placement="Login"
+                                                   LogoHeight="108"
+                                                   MaxLogoWidth="108" />
+                    </Border>
 
-                <TextBlock x:Name="ErrorText"
-                           Foreground="#DC2626"
-                           TextWrapping="Wrap"
-                           Margin="0,0,0,12"
-                           Visibility="Collapsed" />
-
-                <Button Content="Sign In"
-                        Style="{StaticResource PrimaryActionButtonStyle}"
-                        Height="42"
-                        Margin="0,4,0,0"
-                        IsDefault="True"
-                        Click="SignInButton_OnClick" />
-            </StackPanel>
+                    <TextBlock Text="ASAP ERP"
+                               FontSize="28"
+                               FontWeight="Bold"
+                               Foreground="White"
+                               HorizontalAlignment="Center"
+                               Margin="0,0,0,8" />
+                    <TextBlock Text="Inventory · Sales · Purchases · Accounts"
+                               FontSize="13"
+                               Foreground="#BFDBFE"
+                               HorizontalAlignment="Center"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"
+                               MaxWidth="280"
+                               Margin="0,0,0,18" />
+                    <Border Background="#FFFFFF22"
+                            CornerRadius="999"
+                            Padding="14,6"
+                            HorizontalAlignment="Center">
+                        <TextBlock Text="Secure business management"
+                                   FontSize="12"
+                                   Foreground="#E0F2FE"
+                                   HorizontalAlignment="Center" />
+                    </Border>
+                </StackPanel>
+            </Grid>
         </Border>
+
+        <!-- Sign-in form -->
+        <Grid Grid.Column="1" Background="White">
+            <Border Margin="40,32"
+                    VerticalAlignment="Center"
+                    MaxWidth="380"
+                    HorizontalAlignment="Center">
+                <StackPanel>
+                    <TextBlock Text="Welcome back"
+                               FontSize="26"
+                               FontWeight="Bold"
+                               Foreground="#0F172A"
+                               Margin="0,0,0,6" />
+                    <TextBlock Text="Sign in with your account to open the dashboard."
+                               FontSize="14"
+                               Foreground="#64748B"
+                               TextWrapping="Wrap"
+                               Margin="0,0,0,28" />
+
+                    <TextBlock Text="Username"
+                               Style="{StaticResource LoginFieldLabelStyle}" />
+                    <TextBox x:Name="UsernameTextBox"
+                             Style="{StaticResource LoginTextBoxStyle}"
+                             Margin="0,0,0,16" />
+
+                    <TextBlock Text="Password"
+                               Style="{StaticResource LoginFieldLabelStyle}" />
+                    <PasswordBox x:Name="PasswordBox"
+                                 Style="{StaticResource LoginPasswordBoxStyle}"
+                                 Margin="0,0,0,10" />
+
+                    <TextBlock x:Name="ErrorText"
+                               Foreground="#DC2626"
+                               FontSize="13"
+                               TextWrapping="Wrap"
+                               Margin="0,0,0,12"
+                               Visibility="Collapsed" />
+
+                    <Button Content="Sign In"
+                            Style="{StaticResource BrandSignInButtonStyle}"
+                            Margin="0,8,0,0"
+                            IsDefault="True"
+                            Click="SignInButton_OnClick" />
+
+                    <TextBlock Text="© ASAP Technology"
+                               FontSize="11"
+                               Foreground="#94A3B8"
+                               HorizontalAlignment="Center"
+                               Margin="0,24,0,0" />
+                </StackPanel>
+            </Border>
+        </Grid>
     </Grid>
 </Window>

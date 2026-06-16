@@ -98,6 +98,7 @@ public partial class ReportsHostView : UserControl
                 PayableReceivableReportView.RefreshReport();
                 break;
             case "reports-cash-flow":
+                CashFlowReportView.Configure(CreateCashFlowConfiguration());
                 CashFlowReportView.Visibility = Visibility.Visible;
                 CashFlowReportView.RefreshReport();
                 break;
@@ -202,14 +203,16 @@ public partial class ReportsHostView : UserControl
     {
         ReportTitle = "Sales Representative Report",
         ShowOptionOne = true,
-        OptionOneLabel = "User / Sales Rep",
-        OptionOneItems = _lookup!.LoadUsers(),
+        OptionOneLabel = "Sales Rep",
+        OptionOneItems = _lookup!.LoadSalesRepresentatives(),
+        OptionOneItemsProvider = () => _lookup.LoadSalesRepresentatives(),
         ShowOptionTwo = true,
         OptionTwoLabel = "Location",
         OptionTwoItems = _lookup.LoadLocations(),
         ShowOptionThree = true,
         OptionThreeLabel = "Client Manager",
         OptionThreeItems = _lookup.LoadClientManagers(),
+        OptionThreeItemsProvider = () => _lookup.LoadClientManagers(),
         ShowDateRange = true,
         BuildReport = (filter, _) => _salesRepService!.Build(filter)
     };
@@ -229,6 +232,7 @@ public partial class ReportsHostView : UserControl
         ShowOptionFour = true,
         OptionFourLabel = "Client Manager",
         OptionFourItems = _lookup.LoadClientManagers(),
+        OptionFourItemsProvider = () => _lookup.LoadClientManagers(),
         ShowDateRange = true,
         BuildReport = (filter, _) => _sellPaymentService!.Build(filter)
     };
@@ -251,6 +255,7 @@ public partial class ReportsHostView : UserControl
         ReportTitle = "Cash Flow Report",
         ShowOptionOne = true,
         OptionOneLabel = "Account",
+        OptionOneItemsProvider = () => _lookup!.LoadPaymentAccounts(),
         OptionOneItems = _lookup!.LoadPaymentAccounts(),
         ShowOptionTwo = true,
         OptionTwoLabel = "Location",

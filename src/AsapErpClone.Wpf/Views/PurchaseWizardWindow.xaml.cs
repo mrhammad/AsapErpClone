@@ -18,13 +18,13 @@ public partial class PurchaseWizardWindow : Window
     private readonly PaymentAccountLookupService _paymentAccountLookup;
     private readonly PurchaseOrderFulfillmentService _purchaseOrderFulfillment;
     private readonly PurchaseRecordService _purchaseRecordService;
-    private readonly ModuleSchema _purchaseOrdersSchema = BuildPurchaseOrdersSchema();
     private List<DocumentLine> _lines = [];
     private readonly Dictionary<string, ProductCatalogItem> _productLookup = new(StringComparer.OrdinalIgnoreCase);
     private List<string> _productOptions = [];
-    private List<PendingPurchaseOrderItem> _pendingPurchaseOrders = [];
-    private string? _convertedPoNo;
-    private bool _showPendingPurchaseOrders;
+    private string _linkedPoNo = string.Empty;
+    private bool _linesLoadedFromOrder;
+    private bool _suppressPurchaseOrderSelection;
+    private List<PendingPurchaseOrderOption> _pendingPurchaseOrderOptions = [];
     private bool _isPaymentInitializing;
     private bool _isPaymentAmountManuallyEdited;
     private bool _suppressPaymentAmountTracking;
@@ -68,6 +68,7 @@ public partial class PurchaseWizardWindow : Window
             }
 
             LoadLinesForCurrentDocument();
+            ConfigurePurchaseOrderComboForCurrentMode();
         }
         else if (initialLines is not null && initialLines.Count > 0)
         {
@@ -81,6 +82,8 @@ public partial class PurchaseWizardWindow : Window
             _lines = initialLines
                 .Select((line, index) => CloneLineForPurchase(line, purchaseNo, index + 1))
                 .ToList();
+            _linesLoadedFromOrder = !string.IsNullOrWhiteSpace(_linkedPoNo);
+            ConfigurePurchaseOrderComboForCurrentMode();
         }
         else
         {
@@ -90,7 +93,6 @@ public partial class PurchaseWizardWindow : Window
         RefreshPurchaseItemsGrid();
         UpdateLineSummary();
         RecalculateTotals();
-        RefreshPendingPurchaseOrders();
 
         if (chequePayment is not null)
         {
@@ -115,7 +117,10 @@ public partial class PurchaseWizardWindow : Window
 
         foreach (var child in EnumerateInputControls(this))
         {
-            if (ReferenceEquals(child, SaveButton) || ReferenceEquals(child, CancelButton))
+            if (ReferenceEquals(child, SaveButton) ||
+                ReferenceEquals(child, CancelButton) ||
+                ReferenceEquals(child, PrintDocumentButton) ||
+                ReferenceEquals(child, SavePdfButton))
             {
                 continue;
             }
@@ -149,13 +154,9 @@ public partial class PurchaseWizardWindow : Window
     {
         SupplierComboBox.Text = string.Empty;
         ReferenceInvoiceTextBox.Text = string.Empty;
-        PurchaseOrderNoTextBox.Text = string.Empty;
+        _linkedPoNo = string.Empty;
+        _linesLoadedFromOrder = false;
         NotesTextBox.Text = string.Empty;
-        _convertedPoNo = null;
-        _showPendingPurchaseOrders = false;
-        _pendingPurchaseOrders = [];
-        PendingPurchaseOrdersGrid.ItemsSource = null;
-        PendingPurchaseOrdersBorder.Visibility = Visibility.Collapsed;
         _lines = [];
 
         ApplyDefaults();
@@ -163,6 +164,8 @@ public partial class PurchaseWizardWindow : Window
         {
             LoadValues(initialValues);
         }
+
+        ConfigurePurchaseOrderComboForCurrentMode();
     }
 
     private void ApplyDefaults()
@@ -199,7 +202,7 @@ public partial class PurchaseWizardWindow : Window
         PurchaseDatePicker.SelectedDate = ParseDate(GetValue(values, "purchaseDate")) ?? DateTime.Today;
         TermDaysTextBox.Text = GetValue(values, "termDays", "0");
         LocationComboBox.Text = _locationLookup.ResolveDefaultLocation(GetValue(values, "warehouse"));
-        PurchaseOrderNoTextBox.Text = GetValue(values, "purchaseOrderNo");
+        _linkedPoNo = GetValue(values, "purchaseOrderNo");
         SelectComboByText(StatusCombo, GetValue(values, "status", "Draft"));
 
         _isPaymentInitializing = true;
@@ -323,166 +326,150 @@ public partial class PurchaseWizardWindow : Window
         }
     }
 
-    private void DirectPurchaseButton_OnClick(object sender, RoutedEventArgs e)
-    {
-        _showPendingPurchaseOrders = false;
-        _convertedPoNo = null;
-        PendingPurchaseOrdersGrid.ItemsSource = null;
-        PendingPurchaseOrdersBorder.Visibility = Visibility.Collapsed;
-        PurchaseOrderNoTextBox.Text = string.Empty;
-        PendingPurchaseOrdersHintText.Text = "Direct purchase mode enabled.";
-        _isPaymentInitializing = true;
-        AddPaymentCheckBox.IsChecked = true;
-        _isPaymentInitializing = false;
-        _isPaymentAmountManuallyEdited = false;
-        UpdatePaymentInputState();
-        SyncPaymentAmountToCurrentTotal();
-    }
-
-    private void ShowPendingOrdersButton_OnClick(object sender, RoutedEventArgs e)
-    {
-        _showPendingPurchaseOrders = true;
-        RefreshPendingPurchaseOrders();
-    }
-
     private void SupplierComboBox_OnSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
+        if (_isViewOnly)
+        {
+            return;
+        }
+
         RefreshPendingPurchaseOrders();
     }
 
     private void SupplierComboBox_OnLostFocus(object sender, RoutedEventArgs e)
     {
+        if (_isViewOnly)
+        {
+            return;
+        }
+
         RefreshPendingPurchaseOrders();
     }
 
     private void RefreshPendingPurchaseOrders()
     {
-        if (_isEditMode || !_showPendingPurchaseOrders)
+        if (_isEditMode || _isViewOnly)
         {
-            PendingPurchaseOrdersGrid.ItemsSource = null;
-            PendingPurchaseOrdersBorder.Visibility = Visibility.Collapsed;
+            ConfigurePurchaseOrderComboForCurrentMode();
             return;
         }
 
         var supplier = SupplierComboBox.Text.Trim();
-        if (string.IsNullOrWhiteSpace(supplier))
+        var options = new List<PendingPurchaseOrderOption> { PendingPurchaseOrderOption.DirectPurchase };
+
+        if (!string.IsNullOrWhiteSpace(supplier))
         {
-            PendingPurchaseOrdersGrid.ItemsSource = null;
-            PendingPurchaseOrdersBorder.Visibility = Visibility.Visible;
-            PendingPurchaseOrdersHintText.Text = "Select supplier to load purchase orders for conversion.";
+            var pendingOrders = _purchaseOrderFulfillment.LoadPendingPurchaseOrders(supplier);
+            options.AddRange(pendingOrders.Select(PendingPurchaseOrderOption.FromOrder));
+            PurchaseOrderComboBox.IsEnabled = true;
+        }
+        else
+        {
+            PurchaseOrderComboBox.IsEnabled = false;
+        }
+
+        _pendingPurchaseOrderOptions = options;
+        _suppressPurchaseOrderSelection = true;
+        PurchaseOrderComboBox.ItemsSource = _pendingPurchaseOrderOptions;
+
+        if (!string.IsNullOrWhiteSpace(_linkedPoNo))
+        {
+            var match = _pendingPurchaseOrderOptions.FirstOrDefault(option =>
+                option.PoNo.Equals(_linkedPoNo, StringComparison.OrdinalIgnoreCase));
+            if (match is not null)
+            {
+                PurchaseOrderComboBox.SelectedItem = match;
+            }
+            else
+            {
+                ClearLinkedPurchaseOrder();
+                PurchaseOrderComboBox.SelectedItem = PendingPurchaseOrderOption.DirectPurchase;
+            }
+        }
+        else
+        {
+            PurchaseOrderComboBox.SelectedItem = PendingPurchaseOrderOption.DirectPurchase;
+        }
+
+        _suppressPurchaseOrderSelection = false;
+    }
+
+    private void ClearLinkedPurchaseOrder()
+    {
+        if (_linesLoadedFromOrder)
+        {
+            _lines.Clear();
+            RefreshPurchaseItemsGrid();
+            UpdateLineSummary();
+            RecalculateTotals();
+        }
+
+        _linkedPoNo = string.Empty;
+        _linesLoadedFromOrder = false;
+    }
+
+    private void ConfigurePurchaseOrderComboForCurrentMode()
+    {
+        if (_isEditMode || _isViewOnly)
+        {
+            PurchaseOrderComboBox.IsEnabled = false;
+            if (string.IsNullOrWhiteSpace(_linkedPoNo))
+            {
+                PurchaseOrderComboBox.ItemsSource = new[] { PendingPurchaseOrderOption.DirectPurchase };
+                PurchaseOrderComboBox.SelectedItem = PendingPurchaseOrderOption.DirectPurchase;
+                return;
+            }
+
+            PurchaseOrderComboBox.ItemsSource = new[]
+            {
+                new PendingPurchaseOrderOption
+                {
+                    PoNo = _linkedPoNo,
+                    DisplayText = _linkedPoNo
+                }
+            };
+            PurchaseOrderComboBox.SelectedIndex = 0;
             return;
         }
 
-        try
-        {
-            var purchaseOrdersTable = _recordStore.Load(_purchaseOrdersSchema);
-            _pendingPurchaseOrders = purchaseOrdersTable.Rows
-                .Cast<DataRow>()
-                .Where(row => row.Table.Columns.Contains("supplier"))
-                .Where(row => string.Equals(
-                    row["supplier"]?.ToString()?.Trim(),
-                    supplier,
-                    StringComparison.OrdinalIgnoreCase))
-                .Where(IsPendingPurchaseOrder)
-                .Select(MapPendingPurchaseOrder)
-                .Where(order => !string.IsNullOrWhiteSpace(order.PoNo))
-                .OrderByDescending(order => order.PoDate ?? DateTime.MinValue)
-                .ThenByDescending(order => order.PoNo, StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            PendingPurchaseOrdersGrid.ItemsSource = _pendingPurchaseOrders;
-            PendingPurchaseOrdersBorder.Visibility = Visibility.Visible;
-            PendingPurchaseOrdersHintText.Text = _pendingPurchaseOrders.Count == 0
-                ? "No pending purchase orders found for selected supplier."
-                : _pendingPurchaseOrders.Count == 1
-                    ? "1 pending purchase order found. Click Convert to Purchase."
-                    : $"{_pendingPurchaseOrders.Count} pending purchase orders found. Click Convert to Purchase.";
-        }
-        catch
-        {
-            PendingPurchaseOrdersGrid.ItemsSource = null;
-            PendingPurchaseOrdersBorder.Visibility = Visibility.Visible;
-            PendingPurchaseOrdersHintText.Text = "Unable to load purchase orders for conversion.";
-        }
+        PurchaseOrderComboBox.IsEnabled = true;
+        RefreshPendingPurchaseOrders();
     }
 
-    private static bool IsPendingPurchaseOrder(DataRow row)
+    private void PurchaseOrderComboBox_OnSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
-        if (!row.Table.Columns.Contains("poStatus"))
-        {
-            return true;
-        }
-
-        var status = row["poStatus"]?.ToString()?.Trim() ?? string.Empty;
-        return !status.Equals("Received", StringComparison.OrdinalIgnoreCase) &&
-               !status.Equals("Completed", StringComparison.OrdinalIgnoreCase) &&
-               !status.Equals("Closed", StringComparison.OrdinalIgnoreCase) &&
-               !status.Equals("Cancelled", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static PendingPurchaseOrderItem MapPendingPurchaseOrder(DataRow row)
-    {
-        var poDate = ParseDate(row.Table.Columns.Contains("poDate")
-            ? row["poDate"]?.ToString() ?? string.Empty
-            : string.Empty);
-        var expectedDate = ParseDate(row.Table.Columns.Contains("expectedDate")
-            ? row["expectedDate"]?.ToString() ?? string.Empty
-            : string.Empty);
-        var amount = row.Table.Columns.Contains("poAmount")
-            ? ParseDecimal(row["poAmount"]?.ToString())
-            : 0m;
-        var shipping = row.Table.Columns.Contains("shipping")
-            ? ParseDecimal(row["shipping"]?.ToString())
-            : 0m;
-        var discount = row.Table.Columns.Contains("discount")
-            ? ParseDecimal(row["discount"]?.ToString())
-            : 0m;
-
-        return new PendingPurchaseOrderItem
-        {
-            PoNo = row.Table.Columns.Contains("poNo") ? row["poNo"]?.ToString()?.Trim() ?? string.Empty : string.Empty,
-            PoDate = poDate,
-            ExpectedDate = expectedDate,
-            Amount = amount,
-            Status = row.Table.Columns.Contains("poStatus") ? row["poStatus"]?.ToString()?.Trim() ?? "Draft" : "Draft",
-            Supplier = row.Table.Columns.Contains("supplier") ? row["supplier"]?.ToString()?.Trim() ?? string.Empty : string.Empty,
-            ReferenceNo = row.Table.Columns.Contains("referenceNo") ? row["referenceNo"]?.ToString()?.Trim() ?? string.Empty : string.Empty,
-            TermsDays = row.Table.Columns.Contains("termsDays") ? row["termsDays"]?.ToString()?.Trim() ?? "0" : "0",
-            Location = row.Table.Columns.Contains("location") ? row["location"]?.ToString()?.Trim() ?? string.Empty : string.Empty,
-            Shipping = shipping,
-            Discount = discount,
-            Notes = row.Table.Columns.Contains("notes") ? row["notes"]?.ToString()?.Trim() ?? string.Empty : string.Empty
-        };
-    }
-
-    private void ConvertPurchaseOrderButton_OnClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is not System.Windows.Controls.Button button)
+        if (_suppressPurchaseOrderSelection || _isViewOnly || _isEditMode)
         {
             return;
         }
 
-        var poNo = button.Tag?.ToString()?.Trim();
-        if (string.IsNullOrWhiteSpace(poNo))
+        if (PurchaseOrderComboBox.SelectedItem is not PendingPurchaseOrderOption selected)
         {
             return;
         }
 
-        var pendingOrder = _pendingPurchaseOrders.FirstOrDefault(order =>
-            string.Equals(order.PoNo, poNo, StringComparison.OrdinalIgnoreCase));
-        if (pendingOrder is null)
+        if (string.IsNullOrWhiteSpace(selected.PoNo))
         {
-            MessageBox.Show(this, "Selected purchase order was not found.", "Convert to Purchase", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ClearLinkedPurchaseOrder();
             return;
         }
 
-        ConvertPurchaseOrderToPurchase(pendingOrder);
+        if (selected.Details is null)
+        {
+            return;
+        }
+
+        ApplyPurchaseOrderSelection(selected.Details);
     }
 
-    private void ConvertPurchaseOrderToPurchase(PendingPurchaseOrderItem order)
+    private void ApplyPurchaseOrderSelection(PendingPurchaseOrderItem order)
     {
-        var purchaseNo = _purchaseRecordService.GenerateNextPurchaseNo();
-        PurchaseNoTextBox.Text = purchaseNo;
+        var purchaseNo = PurchaseNoTextBox.Text.Trim();
+        if (string.IsNullOrWhiteSpace(purchaseNo))
+        {
+            purchaseNo = _purchaseRecordService.GenerateNextPurchaseNo();
+            PurchaseNoTextBox.Text = purchaseNo;
+        }
 
         var remainingLines = _purchaseOrderFulfillment.GetRemainingLinesForConversion(order.PoNo, purchaseNo);
         if (remainingLines.Count == 0)
@@ -490,21 +477,22 @@ public partial class PurchaseWizardWindow : Window
             MessageBox.Show(
                 this,
                 $"Purchase Order {order.PoNo} has no remaining quantity to receive.",
-                "Convert to Purchase",
+                "Purchase Order",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
+            _suppressPurchaseOrderSelection = true;
+            PurchaseOrderComboBox.SelectedItem = PendingPurchaseOrderOption.DirectPurchase;
+            _suppressPurchaseOrderSelection = false;
             return;
         }
 
         _lines = remainingLines
             .Select((line, index) => CloneLineForPurchase(line, purchaseNo, index + 1))
             .ToList();
-
-        RefreshPurchaseItemsGrid();
-
-        _convertedPoNo = order.PoNo;
+        _linesLoadedFromOrder = true;
+        _linkedPoNo = order.PoNo;
         SupplierComboBox.Text = order.Supplier;
-        PurchaseOrderNoTextBox.Text = order.PoNo;
+
         ReferenceInvoiceTextBox.Text = string.IsNullOrWhiteSpace(order.ReferenceNo) ? order.PoNo : order.ReferenceNo;
         TermDaysTextBox.Text = string.IsNullOrWhiteSpace(order.TermsDays) ? "0" : order.TermsDays;
         LocationComboBox.Text = _locationLookup.ResolveDefaultLocation(
@@ -526,15 +514,9 @@ public partial class PurchaseWizardWindow : Window
         PaymentDatePicker.SelectedDate = PurchaseDatePicker.SelectedDate ?? DateTime.Today;
         UpdatePaymentInputState();
 
+        RefreshPurchaseItemsGrid();
         UpdateLineSummary();
         RecalculateTotals();
-
-        MessageBox.Show(
-            this,
-            $"Purchase Order {order.PoNo} converted. Click Create Purchase to finalize.",
-            "Convert to Purchase",
-            MessageBoxButton.OK,
-            MessageBoxImage.Information);
     }
 
     private static DocumentLine CloneLineForPurchase(DocumentLine source, string purchaseNo, int lineNo)
@@ -562,18 +544,12 @@ public partial class PurchaseWizardWindow : Window
 
     private void SyncLinkedPurchaseOrderStatus(string purchaseNo)
     {
-        var poNo = PurchaseOrderNoTextBox.Text.Trim();
-        if (string.IsNullOrWhiteSpace(poNo))
-        {
-            poNo = _convertedPoNo;
-        }
-
-        if (string.IsNullOrWhiteSpace(poNo))
+        if (string.IsNullOrWhiteSpace(_linkedPoNo))
         {
             return;
         }
 
-        _purchaseOrderFulfillment.SyncPurchaseOrderStatus(poNo, purchaseNo);
+        _purchaseOrderFulfillment.SyncPurchaseOrderStatus(_linkedPoNo, purchaseNo);
     }
 
     private static bool IsSupplierContact(DataRow row)
@@ -735,6 +711,7 @@ public partial class PurchaseWizardWindow : Window
             UnitName = "Pcs",
             Warehouse = LocationComboBox.Text.Trim()
         });
+        _linesLoadedFromOrder = false;
         RefreshPurchaseItemsGrid();
         UpdateLineSummary();
         RecalculateTotals();
@@ -931,38 +908,6 @@ public partial class PurchaseWizardWindow : Window
         SetPaymentAmount(total, false);
     }
 
-    private static ModuleSchema BuildPurchaseOrdersSchema()
-    {
-        return new ModuleSchema
-        {
-            Id = "purchase-orders-list",
-            Title = "Purchase Orders",
-            StorageFile = "purchase-orders.json",
-            Fields =
-            [
-                new FieldSchema { Key = "poNo", Label = "PO No" },
-                new FieldSchema { Key = "referenceNo", Label = "Reference No" },
-                new FieldSchema { Key = "poDate", Label = "PO Date" },
-                new FieldSchema { Key = "supplier", Label = "Supplier" },
-                new FieldSchema { Key = "expectedDate", Label = "Expected Date" },
-                new FieldSchema { Key = "termsDays", Label = "Terms (Days)" },
-                new FieldSchema { Key = "location", Label = "Location" },
-                new FieldSchema { Key = "sku", Label = "SKU" },
-                new FieldSchema { Key = "productName", Label = "Product Name" },
-                new FieldSchema { Key = "orderedQty", Label = "Ordered Qty" },
-                new FieldSchema { Key = "lineItemsCount", Label = "Line Items" },
-                new FieldSchema { Key = "subtotal", Label = "SubTotal" },
-                new FieldSchema { Key = "taxAmount", Label = "Tax Amount" },
-                new FieldSchema { Key = "shipping", Label = "Shipping" },
-                new FieldSchema { Key = "discount", Label = "Discount" },
-                new FieldSchema { Key = "poAmount", Label = "PO Amount" },
-                new FieldSchema { Key = "poStatus", Label = "PO Status" },
-                new FieldSchema { Key = "convertedPurchaseNo", Label = "Converted Purchase No" },
-                new FieldSchema { Key = "notes", Label = "Notes" }
-            ]
-        };
-    }
-
     private void SaveButton_OnClick(object sender, RoutedEventArgs e)
     {
         var supplier = SupplierComboBox.Text.Trim();
@@ -1002,6 +947,17 @@ public partial class PurchaseWizardWindow : Window
             _lines = _lineStore.Load("purchase-lines.json", purchaseNo);
         }
 
+        if (!string.IsNullOrWhiteSpace(_linkedPoNo))
+        {
+            var excludePurchaseNo = _isEditMode ? purchaseNo : null;
+            var validationError = _purchaseOrderFulfillment.ValidateReceiptQuantities(_linkedPoNo, _lines, excludePurchaseNo);
+            if (!string.IsNullOrWhiteSpace(validationError))
+            {
+                MessageBox.Show(this, validationError, "Purchase Order Limit", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+        }
+
         var subtotal = _lines.Sum(line => line.Quantity * line.UnitPrice);
         var discount = ParseDecimal(DiscountTextBox.Text);
         var shipping = ParseDecimal(ShippingChargesTextBox.Text);
@@ -1029,7 +985,7 @@ public partial class PurchaseWizardWindow : Window
             TransactionDateTimeHelper.TryParseNullable(GetValue(Values, "purchaseDate")));
         Values["termDays"] = TermDaysTextBox.Text.Trim();
         Values["warehouse"] = location;
-        Values["purchaseOrderNo"] = PurchaseOrderNoTextBox.Text.Trim();
+        Values["purchaseOrderNo"] = _linkedPoNo.Trim();
         Values["status"] = (StatusCombo.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Content?.ToString() ?? "Draft";
 
         Values["discount"] = discount.ToString("0.00", CultureInfo.InvariantCulture);
@@ -1097,7 +1053,10 @@ public partial class PurchaseWizardWindow : Window
             : paymentAmount > 0
                 ? "Partial"
                 : "Unpaid";
-        Values["postingStatus"] = "Draft";
+        var existingPostingStatus = GetValue(Values, "postingStatus", "Draft");
+        Values["postingStatus"] = existingPostingStatus.Equals("Posted", StringComparison.OrdinalIgnoreCase)
+            ? "Posted"
+            : "Draft";
 
         if (first is not null)
         {
@@ -1116,9 +1075,9 @@ public partial class PurchaseWizardWindow : Window
 
         var successMessage = _isEditMode
             ? $"Purchase {purchaseNo} updated successfully. It is available in All Purchases list."
-            : string.IsNullOrWhiteSpace(_convertedPoNo)
+            : string.IsNullOrWhiteSpace(_linkedPoNo)
                 ? $"Purchase {purchaseNo} created successfully. It is now available in All Purchases list."
-                : $"Purchase {purchaseNo} created successfully from PO {_convertedPoNo}. It is now available in All Purchases list.";
+                : $"Purchase {purchaseNo} created successfully from PO {_linkedPoNo}. It is now available in All Purchases list.";
         MessageBox.Show(
             this,
             successMessage,
@@ -1128,39 +1087,6 @@ public partial class PurchaseWizardWindow : Window
 
         DialogResult = true;
         Close();
-    }
-
-    private sealed class PendingPurchaseOrderItem
-    {
-        public string PoNo { get; init; } = string.Empty;
-
-        public DateTime? PoDate { get; init; }
-
-        public DateTime? ExpectedDate { get; init; }
-
-        public decimal Amount { get; init; }
-
-        public string Status { get; init; } = "Draft";
-
-        public string Supplier { get; init; } = string.Empty;
-
-        public string ReferenceNo { get; init; } = string.Empty;
-
-        public string TermsDays { get; init; } = "0";
-
-        public string Location { get; init; } = string.Empty;
-
-        public decimal Shipping { get; init; }
-
-        public decimal Discount { get; init; }
-
-        public string Notes { get; init; } = string.Empty;
-
-        public string PoDateText => PoDate?.ToString("dd MMM, yyyy", CultureInfo.InvariantCulture) ?? "-";
-
-        public string ExpectedDateText => ExpectedDate?.ToString("dd MMM, yyyy", CultureInfo.InvariantCulture) ?? "-";
-
-        public string AmountText => Amount.ToString("0.00", CultureInfo.InvariantCulture);
     }
 
     private sealed class ProductCatalogItem
@@ -1177,4 +1103,106 @@ public partial class PurchaseWizardWindow : Window
         DialogResult = false;
         Close();
     }
+
+    private void PrintDocumentButton_OnClick(object sender, RoutedEventArgs e) =>
+        ErpDocumentPrintService.Print(this, BuildPrintModel());
+
+    private void SavePdfButton_OnClick(object sender, RoutedEventArgs e) =>
+        ErpDocumentPrintService.ExportPdf(this, BuildPrintModel());
+
+    private ErpDocumentPrintModel BuildPrintModel()
+    {
+        var subtotal = _lines.Sum(line => line.Quantity * line.UnitPrice);
+        var discount = ParseDecimal(DiscountTextBox.Text);
+        var shipping = ParseDecimal(ShippingChargesTextBox.Text);
+        var customDuty = ParseDecimal(CustomDutyTextBox.Text);
+        var additionalCustomDuty = ParseDecimal(AdditionalCustomDutyTextBox.Text);
+        var regulatoryDuty = ParseDecimal(RegulatoryDutyTextBox.Text);
+        var salesTax = ParseDecimal(SalesTaxTextBox.Text);
+        var additionalSalesTax = ParseDecimal(AdditionalSalesTaxTextBox.Text);
+        var incomeTax = ParseDecimal(IncomeTaxTextBox.Text);
+        var total = subtotal - discount + shipping + customDuty + additionalCustomDuty + regulatoryDuty + salesTax + additionalSalesTax + incomeTax;
+        if (total < 0)
+        {
+            total = 0;
+        }
+
+        var purchaseOrderDisplay = PurchaseOrderComboBox.SelectedItem is PendingPurchaseOrderOption option
+            ? option.DisplayText
+            : _linkedPoNo;
+
+        var amountLines = new List<ErpDocumentPrintAmountLine>
+        {
+            new() { Label = "Subtotal", Value = subtotal.ToString("0.00", CultureInfo.InvariantCulture) }
+        };
+
+        if (discount > 0)
+        {
+            amountLines.Add(new ErpDocumentPrintAmountLine { Label = "Discount", Value = discount.ToString("0.00", CultureInfo.InvariantCulture) });
+        }
+
+        if (shipping > 0)
+        {
+            amountLines.Add(new ErpDocumentPrintAmountLine { Label = "Shipping", Value = shipping.ToString("0.00", CultureInfo.InvariantCulture) });
+        }
+
+        if (customDuty > 0)
+        {
+            amountLines.Add(new ErpDocumentPrintAmountLine { Label = "Custom Duty", Value = customDuty.ToString("0.00", CultureInfo.InvariantCulture) });
+        }
+
+        if (additionalCustomDuty > 0)
+        {
+            amountLines.Add(new ErpDocumentPrintAmountLine { Label = "Add. Custom Duty", Value = additionalCustomDuty.ToString("0.00", CultureInfo.InvariantCulture) });
+        }
+
+        if (regulatoryDuty > 0)
+        {
+            amountLines.Add(new ErpDocumentPrintAmountLine { Label = "Regulatory Duty", Value = regulatoryDuty.ToString("0.00", CultureInfo.InvariantCulture) });
+        }
+
+        if (salesTax > 0)
+        {
+            amountLines.Add(new ErpDocumentPrintAmountLine { Label = "Sales Tax", Value = salesTax.ToString("0.00", CultureInfo.InvariantCulture) });
+        }
+
+        if (additionalSalesTax > 0)
+        {
+            amountLines.Add(new ErpDocumentPrintAmountLine { Label = "Add. Sales Tax", Value = additionalSalesTax.ToString("0.00", CultureInfo.InvariantCulture) });
+        }
+
+        if (incomeTax > 0)
+        {
+            amountLines.Add(new ErpDocumentPrintAmountLine { Label = "Income Tax", Value = incomeTax.ToString("0.00", CultureInfo.InvariantCulture) });
+        }
+
+        amountLines.Add(new ErpDocumentPrintAmountLine
+        {
+            Label = "Grand Total",
+            Value = total.ToString("0.00", CultureInfo.InvariantCulture),
+            IsGrandTotal = true
+        });
+
+        return new ErpDocumentPrintModel
+        {
+            DocumentTitle = "Purchase Invoice",
+            DocumentNumber = PurchaseNoTextBox.Text.Trim(),
+            PartyLabel = "Supplier",
+            PartyName = SupplierComboBox.Text.Trim(),
+            HeaderFields =
+            [
+                new ErpDocumentPrintField { Label = "Purchase Date", Value = FormatPrintDate(PurchaseDatePicker.SelectedDate) },
+                new ErpDocumentPrintField { Label = "Purchase Order", Value = purchaseOrderDisplay },
+                new ErpDocumentPrintField { Label = "Reference / Invoice No", Value = ReferenceInvoiceTextBox.Text.Trim() },
+                new ErpDocumentPrintField { Label = "Terms (Days)", Value = TermDaysTextBox.Text.Trim() },
+                new ErpDocumentPrintField { Label = "Location", Value = LocationComboBox.Text.Trim() }
+            ],
+            Lines = _lines.ToList(),
+            AmountLines = amountLines,
+            Notes = NotesTextBox.Text.Trim()
+        };
+    }
+
+    private static string FormatPrintDate(DateTime? date) =>
+        date?.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) ?? "—";
 }

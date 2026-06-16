@@ -5,9 +5,9 @@
         Title="Create Purchase Order"
         Width="1180"
         Height="800"
-        MinWidth="1020"
+        MinWidth="720"
         MinHeight="700"
-        WindowStartupLocation="CenterOwner">
+        WindowStartupLocation="CenterScreen">
     <Window.Resources>
         <converters:LineAmountConverter x:Key="LineAmountConverter" />
         <Style x:Key="InlineItemsHeaderStyle" TargetType="DataGridColumnHeader">
@@ -52,18 +52,34 @@
 
         <ScrollViewer VerticalScrollBarVisibility="Auto">
             <StackPanel>
-                <DockPanel Margin="0,0,0,12">
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
                     <TextBlock x:Name="HeaderTitleText"
+                               Grid.Column="0"
                                FontSize="22"
                                FontWeight="Bold"
+                               VerticalAlignment="Center"
                                Text="Create Purchase Order" />
-                    <Button x:Name="ConvertToPurchaseButton"
-                            DockPanel.Dock="Right"
-                            Content="Convert to Purchase / GRN"
-                            Width="210"
-                            Style="{StaticResource SuccessActionButtonStyle}"
-                            Click="ConvertToPurchaseButton_OnClick" />
-                </DockPanel>
+                    <StackPanel Grid.Column="1"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Center">
+                        <Button x:Name="PrintDocumentButton"
+                                Content="Print"
+                                Margin="0,0,8,0"
+                                Click="PrintDocumentButton_OnClick" />
+                        <Button x:Name="SavePdfButton"
+                                Content="Save PDF"
+                                Margin="0,0,8,0"
+                                Click="SavePdfButton_OnClick" />
+                        <Button x:Name="ConvertToPurchaseButton"
+                                Content="Convert to Purchase / GRN"
+                                Style="{StaticResource SuccessActionButtonStyle}"
+                                Click="ConvertToPurchaseButton_OnClick" />
+                    </StackPanel>
+                </Grid>
 
                 <Border BorderBrush="#D6DCE2"
                         BorderThickness="1"
@@ -341,7 +357,6 @@
                             Content="Create Purchase Order"
                             Grid.Column="0"
                             Style="{StaticResource PrimaryActionButtonStyle}"
-                            Width="170"
                             Margin="0,0,8,0"
                             Click="SaveButton_OnClick" />
                     <TextBlock Grid.Column="1"
@@ -353,7 +368,7 @@
                                Margin="8,0" />
                     <Button Content="Cancel"
                             Grid.Column="2"
-                            Width="100"
+                            MinWidth="88"
                             Click="CancelButton_OnClick" />
                 </Grid>
             </StackPanel>

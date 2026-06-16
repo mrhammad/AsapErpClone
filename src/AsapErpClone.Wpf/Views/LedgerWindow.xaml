@@ -4,7 +4,7 @@
         Title="Ledger"
         Height="500"
         Width="900"
-        WindowStartupLocation="CenterOwner">
+        WindowStartupLocation="CenterScreen">
     <Grid Margin="12">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />

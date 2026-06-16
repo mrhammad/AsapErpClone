@@ -230,7 +230,7 @@ public sealed class SalesReportService
             InvoiceNo = invoiceNo,
             Customer = ReadRowText(row, "customer"),
             InvoiceDate = invoiceDate,
-            DateDisplay = invoiceDate.ToString("dd-MMM-yyyy", CultureInfo.InvariantCulture),
+            DateDisplay = invoiceDate.ToString("dd-MMM-yyyy HH:mm:ss", CultureInfo.InvariantCulture),
             Total = total,
             Paid = paid,
             Balance = balance,

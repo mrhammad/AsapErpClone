@@ -4,9 +4,9 @@
         Title="Create Product"
         Width="1260"
         Height="860"
-        MinWidth="1080"
+        MinWidth="760"
         MinHeight="760"
-        WindowStartupLocation="CenterOwner">
+        WindowStartupLocation="CenterScreen">
     <Grid Margin="12">
         <Grid.RowDefinitions>
             <RowDefinition Height="*" />
@@ -95,10 +95,11 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
 
                         <TextBlock Grid.Row="0"
-                                   Grid.ColumnSpan="3"
+                                   Grid.ColumnSpan="4"
                                    Text="Classification"
                                    FontWeight="Bold"
                                    FontSize="16"
@@ -112,9 +113,17 @@
                             <TextBlock Text="Unit of Measure *" Margin="0,0,0,4" />
                             <ComboBox x:Name="UnitCombo" />
                         </StackPanel>
-                        <StackPanel Grid.Row="1" Grid.Column="2" Margin="8,0,0,8">
+                        <StackPanel Grid.Row="1" Grid.Column="2" Margin="8,0,8,8">
                             <TextBlock Text="Brand" Margin="0,0,0,4" />
                             <ComboBox x:Name="BrandCombo" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="1" Grid.Column="3" Margin="8,0,0,8">
+                            <TextBlock Text="Location *" Margin="0,0,0,4" />
+                            <ComboBox x:Name="PrimaryLocationComboBox"
+                                      IsEditable="True"
+                                      IsTextSearchEnabled="True"
+                                      SelectionChanged="PrimaryLocationComboBox_OnSelectionChanged"
+                                      LostFocus="PrimaryLocationComboBox_OnLostFocus" />
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -181,6 +190,7 @@
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -195,26 +205,28 @@
                                    FontSize="16"
                                    Margin="0,0,0,8" />
 
-                        <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,8,8">
-                            <TextBlock Text="Tax Structure" Margin="0,0,0,4" />
-                            <ComboBox x:Name="TaxStructureCombo" IsEditable="True">
-                                <ComboBoxItem Content="None" />
-                                <ComboBoxItem Content="GST 5%" />
-                                <ComboBoxItem Content="GST 10%" />
-                                <ComboBoxItem Content="GST 15%" />
-                                <ComboBoxItem Content="Custom" />
-                            </ComboBox>
+                        <StackPanel Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="3" Margin="0,0,0,8">
+                            <TextBlock Text="Tax Schedule" Margin="0,0,0,4" />
+                            <ComboBox x:Name="TaxScheduleCombo"
+                                      IsEditable="False"
+                                      DisplayMemberPath="DisplayLabel"
+                                      SelectedValuePath="Code" />
                         </StackPanel>
-                        <StackPanel Grid.Row="1" Grid.Column="1" Margin="8,0,8,8">
-                            <TextBlock Text="Manual Tax Rate %" Margin="0,0,0,4" />
-                            <TextBox x:Name="ManualTaxRateTextBox" />
+
+                        <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,8,0">
+                            <TextBlock Text="SRP / Schedule No." Margin="0,0,0,4" />
+                            <TextBox x:Name="SrpScheduleNoTextBox"
+                                     ToolTip="Enter SRP/Schedule No." />
                         </StackPanel>
-                        <StackPanel Grid.Row="1" Grid.Column="2" Margin="8,0,0,8">
-                            <TextBlock Text="Tax Type" Margin="0,0,0,4" />
-                            <ComboBox x:Name="TaxTypeCombo" IsEditable="True">
-                                <ComboBoxItem Content="Exclusive" />
-                                <ComboBoxItem Content="Inclusive" />
-                            </ComboBox>
+                        <StackPanel Grid.Row="2" Grid.Column="1" Margin="8,0,8,0">
+                            <TextBlock Text="SRO Serial Item No." Margin="0,0,0,4" />
+                            <TextBox x:Name="SroSerialItemNoTextBox"
+                                     ToolTip="Enter SRO Serial No." />
+                        </StackPanel>
+                        <StackPanel Grid.Row="2" Grid.Column="2" Margin="8,0,0,0">
+                            <TextBlock Text="Sale Type" Margin="0,0,0,4" />
+                            <TextBox x:Name="TaxSaleTypeTextBox"
+                                     ToolTip="Enter Sale Type" />
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -258,26 +270,8 @@
                         </StackPanel>
 
                         <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,8,0">
-                            <TextBlock Text="Sales Type" Margin="0,0,0,4" />
-                            <ComboBox x:Name="SalesTypeCombo" IsEditable="True">
-                                <ComboBoxItem Content="Goods at standard rate" />
-                                <ComboBoxItem Content="Goods at zero rate" />
-                                <ComboBoxItem Content="Exempt goods" />
-                                <ComboBoxItem Content="Services" />
-                                <ComboBoxItem Content="Special procedures" />
-                            </ComboBox>
-                        </StackPanel>
-                        <StackPanel Grid.Row="2" Grid.Column="1" Margin="8,0,8,0">
-                            <TextBlock Text="Rate" Margin="0,0,0,4" />
+                            <TextBlock Text="FBR Rate" Margin="0,0,0,4" />
                             <TextBox x:Name="FbrRateTextBox" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="2" Grid.Column="2" Margin="8,0,8,0">
-                            <TextBlock Text="SRP / Schedule No." Margin="0,0,0,4" />
-                            <TextBox x:Name="SrpScheduleNoTextBox" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="2" Grid.Column="3" Margin="8,0,0,0">
-                            <TextBlock Text="SRO serial Item No." Margin="0,0,0,4" />
-                            <TextBox x:Name="SroSerialItemNoTextBox" />
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -294,13 +288,14 @@
                                    FontSize="16"
                                    Margin="0,0,0,8" />
 
-                        <TextBlock Text="Locations *"
+                        <TextBlock Text="Additional Locations"
                                    Margin="0,0,0,4" />
                         <Grid Margin="0,0,0,8">
                             <Button x:Name="LocationSelectButton"
                                     Height="30"
                                     HorizontalContentAlignment="Left"
                                     Padding="8,4"
+                                    Content="Add more locations..."
                                     Click="LocationSelectButton_OnClick" />
                             <Popup x:Name="LocationSelectPopup"
                                    Placement="Bottom"
@@ -499,7 +494,6 @@
             <Button x:Name="SaveButton"
                     Content="Create Product"
                     Style="{StaticResource PrimaryActionButtonStyle}"
-                    Width="140"
                     Margin="0,0,8,0"
                     Click="SaveButton_OnClick" />
             <Button Content="Cancel"

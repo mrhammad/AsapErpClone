@@ -39,6 +39,7 @@ public sealed class PurchaseOrderFulfillmentService
                 LineNo = line.LineNo,
                 Sku = line.Sku,
                 ProductName = line.ProductName,
+                UnitName = line.UnitName,
                 OrderedQty = line.Quantity,
                 Rate = line.UnitPrice > 0 ? line.UnitPrice : line.UnitCost
             });
@@ -140,12 +141,79 @@ public sealed class PurchaseOrderFulfillmentService
                 ProductName = line.ProductName,
                 Quantity = line.PendingQty,
                 UnitPrice = line.Rate,
-                UnitCost = line.Rate
+                UnitCost = line.Rate,
+                UnitName = line.UnitName
             });
         }
 
         return lines;
     }
+
+    public IReadOnlyList<PendingPurchaseOrderItem> LoadPendingPurchaseOrders(
+        string? supplier = null,
+        string? excludePurchaseNo = null)
+    {
+        var schema = _schemaCatalog.GetSchemaOrDefault("purchase-orders-list", "Purchase Orders");
+        var table = _recordStore.Load(schema);
+        var trimmedSupplier = supplier?.Trim();
+
+        return table.Rows
+            .Cast<DataRow>()
+            .Where(IsPendingPurchaseOrderRow)
+            .Where(row =>
+            {
+                if (string.IsNullOrWhiteSpace(trimmedSupplier))
+                {
+                    return true;
+                }
+
+                return string.Equals(ReadText(row, "supplier"), trimmedSupplier, StringComparison.OrdinalIgnoreCase);
+            })
+            .Select(MapPendingPurchaseOrderItem)
+            .Where(order => !string.IsNullOrWhiteSpace(order.PoNo))
+            .Where(order => GetRemainingLinesForConversion(order.PoNo, excludePurchaseNo).Count > 0)
+            .OrderByDescending(order => order.PoDate ?? DateTime.MinValue)
+            .ThenByDescending(order => order.PoNo, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    public static bool IsPendingPurchaseOrderRow(DataRow row)
+    {
+        if (!row.Table.Columns.Contains("poStatus"))
+        {
+            return true;
+        }
+
+        var status = ReadText(row, "poStatus");
+        return !status.Equals("Received", StringComparison.OrdinalIgnoreCase) &&
+               !status.Equals("Completed", StringComparison.OrdinalIgnoreCase) &&
+               !status.Equals("Closed", StringComparison.OrdinalIgnoreCase) &&
+               !status.Equals("Cancelled", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static PendingPurchaseOrderItem MapPendingPurchaseOrderItem(DataRow row)
+    {
+        return new PendingPurchaseOrderItem
+        {
+            PoNo = ReadText(row, "poNo"),
+            PoDate = ParseDate(ReadText(row, "poDate")),
+            ExpectedDate = ParseDate(ReadText(row, "expectedDate")),
+            Amount = ReadDecimal(row, "poAmount"),
+            Status = ReadText(row, "poStatus", "Draft"),
+            Supplier = ReadText(row, "supplier"),
+            ReferenceNo = ReadText(row, "referenceNo"),
+            TermsDays = ReadText(row, "termsDays", "0"),
+            Location = ReadText(row, "location"),
+            Shipping = ReadDecimal(row, "shipping"),
+            Discount = ReadDecimal(row, "discount"),
+            Notes = ReadText(row, "notes")
+        };
+    }
+
+    private static DateTime? ParseDate(string value) =>
+        DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var parsed)
+            ? parsed.Date
+            : null;
 
     private Dictionary<string, decimal> LoadReceivedQuantitiesByLineKey(
         string poNo,
@@ -219,6 +287,121 @@ public sealed class PurchaseOrderFulfillmentService
         }
 
         return purchaseNumbers;
+    }
+
+    public IReadOnlyList<PurchaseOrderDetailLineRow> BuildDetailLineRows(string poNo, string? excludePurchaseNo = null)
+    {
+        return GetFulfillment(poNo, excludePurchaseNo).Lines
+            .Select(line => new PurchaseOrderDetailLineRow
+            {
+                LineNo = line.LineNo,
+                Sku = line.Sku,
+                ProductName = line.ProductName,
+                Unit = string.IsNullOrWhiteSpace(line.UnitName) ? "Pcs" : line.UnitName,
+                OrderedQty = line.OrderedQty,
+                ReceivedQty = line.ReceivedQty,
+                PendingQty = line.PendingQty,
+                Rate = line.Rate,
+                Amount = line.OrderedQty * line.Rate,
+                LineStatus = ResolveLineStatus(line)
+            })
+            .ToList();
+    }
+
+    public string? ValidateReceiptQuantities(
+        string poNo,
+        IReadOnlyList<DocumentLine> receiptLines,
+        string? excludePurchaseNo = null)
+    {
+        if (string.IsNullOrWhiteSpace(poNo) || receiptLines.Count == 0)
+        {
+            return null;
+        }
+
+        var summary = GetFulfillment(poNo, excludePurchaseNo);
+        foreach (var receiptLine in receiptLines)
+        {
+            if (receiptLine.Quantity <= 0)
+            {
+                continue;
+            }
+
+            var key = BuildLineKey(receiptLine.Sku, receiptLine.ProductName);
+            var fulfillmentLine = summary.Lines.FirstOrDefault(line =>
+                BuildLineKey(line.Sku, line.ProductName).Equals(key, StringComparison.OrdinalIgnoreCase));
+            if (fulfillmentLine is null)
+            {
+                return $"Product '{receiptLine.ProductName}' is not on Purchase Order {poNo}.";
+            }
+
+            if (receiptLine.Quantity > fulfillmentLine.PendingQty + 0.0001m)
+            {
+                return
+                    $"Cannot receive {receiptLine.Quantity:0.##} for {receiptLine.ProductName}. Only {fulfillmentLine.PendingQty:0.##} is still pending on PO {poNo}.";
+            }
+        }
+
+        return null;
+    }
+
+    public bool ClosePurchaseOrder(string poNo)
+    {
+        if (string.IsNullOrWhiteSpace(poNo))
+        {
+            return false;
+        }
+
+        var schema = _schemaCatalog.GetSchemaOrDefault("purchase-orders-list", "Purchase Orders");
+        var table = _recordStore.Load(schema);
+        var row = table.Rows.Cast<DataRow>()
+            .FirstOrDefault(item =>
+                item.Table.Columns.Contains("poNo") &&
+                string.Equals(ReadText(item, "poNo"), poNo, StringComparison.OrdinalIgnoreCase));
+        if (row is null)
+        {
+            return false;
+        }
+
+        SetColumn(row, "poStatus", "Closed");
+        _recordStore.Save(schema, table);
+        return true;
+    }
+
+    public bool CanDeletePurchaseOrder(string poNo) =>
+        GetFulfillment(poNo).RelatedPurchases.Count == 0;
+
+    public bool DeletePurchaseOrder(string poNo)
+    {
+        if (string.IsNullOrWhiteSpace(poNo) || !CanDeletePurchaseOrder(poNo))
+        {
+            return false;
+        }
+
+        var schema = _schemaCatalog.GetSchemaOrDefault("purchase-orders-list", "Purchase Orders");
+        var table = _recordStore.Load(schema);
+        var row = table.Rows.Cast<DataRow>()
+            .FirstOrDefault(item =>
+                item.Table.Columns.Contains("poNo") &&
+                string.Equals(ReadText(item, "poNo"), poNo, StringComparison.OrdinalIgnoreCase));
+        if (row is null)
+        {
+            return false;
+        }
+
+        table.Rows.Remove(row);
+        _recordStore.Save(schema, table);
+        _lineStore.Save("purchase-order-lines.json", poNo, []);
+        return true;
+    }
+
+    private static string ResolveLineStatus(PurchaseOrderFulfillmentLine line)
+    {
+        if (line.PendingQty <= 0.0001m && line.OrderedQty > 0)
+        {
+            return "COMPLETED";
+        }
+
+        return line.ReceivedQty > 0 ? "PARTIAL" : "PENDING";
     }
 
     public void ReconcileAllPurchaseOrderStatuses()
@@ -329,6 +512,8 @@ public sealed class PurchaseOrderFulfillmentLine
 
     public string ProductName { get; init; } = string.Empty;
 
+    public string UnitName { get; init; } = string.Empty;
+
     public decimal OrderedQty { get; set; }
 
     public decimal ReceivedQty { get; set; }
@@ -349,4 +534,119 @@ public sealed class PurchaseOrderRelatedPurchase
     public decimal Amount { get; init; }
 
     public string Status { get; init; } = string.Empty;
+
+    public string PurchaseDateText =>
+        DateTime.TryParse(PurchaseDate, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var parsed)
+            ? parsed.ToString("dd MMM, yyyy", CultureInfo.InvariantCulture)
+            : string.IsNullOrWhiteSpace(PurchaseDate) ? "-" : PurchaseDate;
+
+    public string QtyReceivedText => QtyReceived.ToString("0.00", CultureInfo.InvariantCulture);
+
+    public string AmountText => Amount.ToString("0.00", CultureInfo.InvariantCulture);
+}
+
+public sealed class PurchaseOrderDetailLineRow
+{
+    public int LineNo { get; init; }
+
+    public string Sku { get; init; } = string.Empty;
+
+    public string ProductName { get; init; } = string.Empty;
+
+    public string Unit { get; init; } = "Pcs";
+
+    public decimal OrderedQty { get; init; }
+
+    public decimal ReceivedQty { get; init; }
+
+    public decimal PendingQty { get; init; }
+
+    public decimal Rate { get; init; }
+
+    public decimal Amount { get; init; }
+
+    public string LineStatus { get; init; } = "PENDING";
+
+    public string OrderedQtyText => OrderedQty.ToString("0.00", CultureInfo.InvariantCulture);
+
+    public string ReceivedQtyText => ReceivedQty.ToString("0.00", CultureInfo.InvariantCulture);
+
+    public string PendingQtyText => PendingQty.ToString("0.00", CultureInfo.InvariantCulture);
+
+    public string RateText => Rate.ToString("0.00", CultureInfo.InvariantCulture);
+
+    public string AmountText => Amount.ToString("0.00", CultureInfo.InvariantCulture);
+}
+
+public sealed class PendingPurchaseOrderItem
+{
+    public string PoNo { get; init; } = string.Empty;
+
+    public DateTime? PoDate { get; init; }
+
+    public DateTime? ExpectedDate { get; init; }
+
+    public decimal Amount { get; init; }
+
+    public string Status { get; init; } = "Draft";
+
+    public string Supplier { get; init; } = string.Empty;
+
+    public string ReferenceNo { get; init; } = string.Empty;
+
+    public string TermsDays { get; init; } = "0";
+
+    public string Location { get; init; } = string.Empty;
+
+    public decimal Shipping { get; init; }
+
+    public decimal Discount { get; init; }
+
+    public string Notes { get; init; } = string.Empty;
+
+    public string DisplayText
+    {
+        get
+        {
+            var parts = new List<string> { PoNo };
+            if (!string.IsNullOrWhiteSpace(Supplier))
+            {
+                parts.Add(Supplier);
+            }
+
+            if (!string.IsNullOrWhiteSpace(ReferenceNo))
+            {
+                parts.Add($"Ref: {ReferenceNo}");
+            }
+
+            if (Amount > 0)
+            {
+                parts.Add(Amount.ToString("0.00", CultureInfo.InvariantCulture));
+            }
+
+            return string.Join(" · ", parts);
+        }
+    }
+}
+
+public sealed class PendingPurchaseOrderOption
+{
+    public string PoNo { get; init; } = string.Empty;
+
+    public string DisplayText { get; init; } = string.Empty;
+
+    public PendingPurchaseOrderItem? Details { get; init; }
+
+    public static PendingPurchaseOrderOption DirectPurchase { get; } = new()
+    {
+        PoNo = string.Empty,
+        DisplayText = "(Direct Purchase - No Purchase Order)"
+    };
+
+    public static PendingPurchaseOrderOption FromOrder(PendingPurchaseOrderItem order) => new()
+    {
+        PoNo = order.PoNo,
+        DisplayText = order.DisplayText,
+        Details = order
+    };
 }

@@ -6,7 +6,7 @@
         Height="760"
         MinWidth="960"
         MinHeight="640"
-        WindowStartupLocation="CenterOwner">
+        WindowStartupLocation="CenterScreen">
     <Window.Resources>
         <Style TargetType="DataGridColumnHeader">
             <Setter Property="Background" Value="#1E3A8A" />
@@ -179,9 +179,9 @@
                           AlternatingRowBackground="#F8FAFC"
                           LoadingRow="TransactionsGrid_OnLoadingRow">
                     <DataGrid.Columns>
-                        <DataGridTextColumn Header="DATE"
+                        <DataGridTextColumn Header="DATE &amp; TIME"
                                             Binding="{Binding DateDisplay}"
-                                            Width="170" />
+                                            Width="190" />
                         <DataGridTemplateColumn Header="TYPE" Width="120">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>

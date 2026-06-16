@@ -3,23 +3,72 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Name="Root">
     <Grid>
-        <Border x:Name="SidebarFrame"
-                Background="White"
-                CornerRadius="10"
-                Padding="16,14"
-                BorderBrush="#E2E8F0"
-                BorderThickness="1"
-                Visibility="Collapsed">
-            <Image x:Name="SidebarLogoImage"
-                   Source="pack://application:,,,/Assets/asap-technology-logo.png"
-                   Height="{Binding LogoHeight, ElementName=Root}"
-                   MaxWidth="{Binding MaxLogoWidth, ElementName=Root}"
-                   Stretch="Uniform"
-                   HorizontalAlignment="Center"
-                   VerticalAlignment="Center"
-                   RenderOptions.BitmapScalingMode="HighQuality" />
-        </Border>
+        <!-- Sidebar brand card -->
+        <StackPanel x:Name="SidebarHost"
+                    Visibility="Collapsed">
+            <Border CornerRadius="16"
+                    Padding="1.5"
+                    HorizontalAlignment="Stretch"
+                    Margin="2,0,2,0">
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#2563EB" Offset="0" />
+                        <GradientStop Color="#0EA5E9" Offset="0.55" />
+                        <GradientStop Color="#EA580C" Offset="1" />
+                    </LinearGradientBrush>
+                </Border.Background>
+                <Border Background="#111827"
+                        CornerRadius="14"
+                        Padding="14,16">
+                    <StackPanel HorizontalAlignment="Center">
+                        <Border Background="White"
+                                CornerRadius="999"
+                                Padding="12"
+                                HorizontalAlignment="Center"
+                                Margin="0,0,0,12">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="18"
+                                                  ShadowDepth="0"
+                                                  Opacity="0.35"
+                                                  Color="#000000" />
+                            </Border.Effect>
+                            <Image x:Name="SidebarLogoImage"
+                                   Source="pack://application:,,,/Assets/asap-technology-logo.png"
+                                   Height="{Binding LogoHeight, ElementName=Root}"
+                                   Width="{Binding LogoHeight, ElementName=Root}"
+                                   MaxWidth="{Binding LogoHeight, ElementName=Root}"
+                                   Stretch="Uniform"
+                                   HorizontalAlignment="Center"
+                                   VerticalAlignment="Center"
+                                   RenderOptions.BitmapScalingMode="HighQuality" />
+                        </Border>
 
+                        <TextBlock Text="ASAP ERP"
+                                   FontSize="16"
+                                   FontWeight="Bold"
+                                   Foreground="White"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,0,0,3" />
+                        <TextBlock Text="Business Suite"
+                                   FontSize="11"
+                                   Foreground="#94A3B8"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,0,0,10" />
+                        <Border Background="#1E293B"
+                                CornerRadius="999"
+                                Padding="10,4"
+                                HorizontalAlignment="Center">
+                            <TextBlock Text="ASAP Technology"
+                                       FontSize="10"
+                                       Foreground="#CBD5E1"
+                                       HorizontalAlignment="Center" />
+                        </Border>
+                    </StackPanel>
+                </Border>
+            </Border>
+        </StackPanel>
+
+        <!-- Login / inline logo -->
         <Image x:Name="LoginLogoImage"
                Source="pack://application:,,,/Assets/asap-technology-logo.png"
                Height="{Binding LogoHeight, ElementName=Root}"

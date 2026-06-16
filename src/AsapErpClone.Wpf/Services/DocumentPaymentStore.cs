@@ -79,6 +79,22 @@ public sealed class DocumentPaymentStore
         return payment;
     }
 
+    public DocumentPaymentRecord AddApprovedPayment(DocumentPaymentRecord payment)
+    {
+        var all = LoadAll().ToList();
+        if (string.IsNullOrWhiteSpace(payment.PaymentId))
+        {
+            payment.PaymentId = GeneratePaymentId();
+        }
+
+        payment.RecordedAt = DateTime.Now;
+        payment.ApprovedAt = DateTime.Now;
+        payment.Status = "Approved";
+        all.Add(payment);
+        SaveAll(all);
+        return payment;
+    }
+
     public void Update(DocumentPaymentRecord payment)
     {
         var all = LoadAll().ToList();
@@ -109,6 +125,36 @@ public sealed class DocumentPaymentStore
         GetForDocument(documentType, documentNo)
             .FirstOrDefault(item => item.Status.Equals("Pending", StringComparison.OrdinalIgnoreCase));
 
+    public DocumentPaymentRecord? GetLatestPendingCheque(string documentType, string documentNo) =>
+        GetForDocument(documentType, documentNo)
+            .FirstOrDefault(item =>
+                item.Status.Equals("Pending", StringComparison.OrdinalIgnoreCase) &&
+                item.IsCheque);
+
+    public DocumentPaymentRecord? FindChequePayment(string chequeNumber, string? excludePaymentId = null)
+    {
+        if (string.IsNullOrWhiteSpace(chequeNumber))
+        {
+            return null;
+        }
+
+        var normalized = chequeNumber.Trim();
+        return LoadAll().FirstOrDefault(item =>
+            item.IsCheque &&
+            !string.IsNullOrWhiteSpace(item.ChequeNumber) &&
+            item.ChequeNumber.Trim().Equals(normalized, StringComparison.OrdinalIgnoreCase) &&
+            !item.Status.Equals("Rejected", StringComparison.OrdinalIgnoreCase) &&
+            (excludePaymentId is null ||
+             !item.PaymentId.Equals(excludePaymentId, StringComparison.OrdinalIgnoreCase)));
+    }
+
+    public bool IsChequeNumberInUse(string chequeNumber, string? excludePaymentId = null) =>
+        FindChequePayment(chequeNumber, excludePaymentId) is not null;
+
+    public static string FormatChequeDuplicateMessage(string chequeNumber, DocumentPaymentRecord existingPayment) =>
+        $"Cheque number \"{chequeNumber.Trim()}\" is already recorded on payment {existingPayment.PaymentId} " +
+        $"({existingPayment.DocumentType} {existingPayment.DocumentNo}, {existingPayment.Status}).";
+
     public decimal SumApprovedAmount(string documentType, string documentNo) =>
         GetForDocument(documentType, documentNo)
             .Where(item => item.Status.Equals("Approved", StringComparison.OrdinalIgnoreCase))
@@ -117,4 +163,6 @@ public sealed class DocumentPaymentStore
     public static string SaleDocumentType => "Sale";
 
     public static string PurchaseDocumentType => "Purchase";
+
+    public static string ContactOpeningDocumentType => "ContactOpening";
 }

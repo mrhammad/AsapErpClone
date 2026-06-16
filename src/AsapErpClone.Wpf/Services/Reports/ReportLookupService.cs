@@ -35,15 +35,63 @@ public sealed class ReportLookupService
 
     public IReadOnlyList<string> LoadClientManagers()
     {
+        var lookup = new SalesPersonLookupService(_recordStore, _schemaCatalog);
+        var managers = lookup.LoadActiveSalesPersonNames().ToList();
+
         var table = _recordStore.Load(_schemaCatalog.GetSchemaOrDefault("contacts", "Contacts"));
-        var managers = table.Rows.Cast<DataRow>()
-            .Select(row => ReportDataHelper.ReadText(row, "clientManager"))
-            .Where(name => !string.IsNullOrWhiteSpace(name))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+        foreach (DataRow row in table.Rows)
+        {
+            var manager = NormalizeClientManager(
+                ReportDataHelper.ReadText(row, "clientManager"),
+                ReportDataHelper.ReadText(row, "manager"));
+            if (string.IsNullOrWhiteSpace(manager))
+            {
+                continue;
+            }
+
+            if (!managers.Any(name => name.Equals(manager, StringComparison.OrdinalIgnoreCase)))
+            {
+                managers.Add(manager);
+            }
+        }
+
+        managers = managers
             .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
             .ToList();
         managers.Insert(0, "All");
         return managers;
+    }
+
+    public IReadOnlyList<string> LoadSalesRepresentatives()
+    {
+        var lookup = new SalesPersonLookupService(_recordStore, _schemaCatalog);
+        var names = lookup.LoadActiveSalesPersonNames().ToList();
+
+        var salesTable = _recordStore.Load(_schemaCatalog.GetSchemaOrDefault("sales-list", "Sales"));
+        foreach (DataRow row in salesTable.Rows)
+        {
+            if (!ReportDataHelper.IsPosted(row))
+            {
+                continue;
+            }
+
+            var salesRep = ReportDataHelper.ReadText(row, "salesRep");
+            if (string.IsNullOrWhiteSpace(salesRep))
+            {
+                continue;
+            }
+
+            if (!names.Any(name => name.Equals(salesRep, StringComparison.OrdinalIgnoreCase)))
+            {
+                names.Add(salesRep);
+            }
+        }
+
+        names = names
+            .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        names.Insert(0, "All");
+        return names;
     }
 
     public IReadOnlyList<string> LoadCategories()
@@ -91,7 +139,7 @@ public sealed class ReportLookupService
     public IReadOnlyList<string> LoadPaymentAccounts()
     {
         var lookup = new PaymentAccountLookupService(_recordStore, _schemaCatalog);
-        var accounts = lookup.LoadPaymentAccountOptions(includePlaceholder: false, activeOnly: true).ToList();
+        var accounts = lookup.LoadReportFilterAccountNames().ToList();
         accounts.Insert(0, "All");
         return accounts;
     }
@@ -130,7 +178,9 @@ public sealed class ReportLookupService
                 Code = ReportDataHelper.ReadText(row, "contactCode"),
                 Name = ResolveContactName(row),
                 Type = ReportDataHelper.ReadText(row, "contactType"),
-                Manager = ReportDataHelper.ReadText(row, "clientManager"),
+                Manager = NormalizeClientManager(
+                    ReportDataHelper.ReadText(row, "clientManager"),
+                    ReportDataHelper.ReadText(row, "manager")),
                 Opening = ReportDataHelper.ReadDecimal(row, "opening"),
                 Advance = ReportDataHelper.ReadDecimal(row, "advance")
             };
@@ -162,6 +212,18 @@ public sealed class ReportLookupService
             .ToList();
         names.Insert(0, "All");
         return names;
+    }
+
+    private static string NormalizeClientManager(string clientManager, string manager)
+    {
+        var value = !string.IsNullOrWhiteSpace(clientManager) ? clientManager : manager;
+        if (string.IsNullOrWhiteSpace(value) ||
+            value.Equals("All Managers", StringComparison.OrdinalIgnoreCase))
+        {
+            return string.Empty;
+        }
+
+        return value.Trim();
     }
 
     private static string ResolveContactName(DataRow row)

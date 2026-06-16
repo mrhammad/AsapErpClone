@@ -181,7 +181,6 @@
                             IsEnabled="False" />
                     <Button x:Name="AddButton"
                             Content="Add"
-                            Width="180"
                             Style="{StaticResource PrimaryActionButtonStyle}"
                             Click="AddButton_OnClick"
                             IsEnabled="False" />
@@ -242,12 +241,10 @@
                                   Margin="0,0,10,0"
                                   Visibility="Collapsed" />
                         <Button Content="Apply"
-                                Height="30"
                                 Style="{StaticResource PrimaryActionButtonStyle}"
                                 Click="ApplyFilterButton_OnClick"
                                 Margin="0,0,6,0" />
                         <Button Content="Reset"
-                                Height="30"
                                 Click="ResetFilterButton_OnClick" />
                     </WrapPanel>
                 </StackPanel>
@@ -262,6 +259,12 @@
                     Padding="6"
                     Margin="0,0,0,8">
                 <ToolBar>
+                    <Button x:Name="ViewButton"
+                            Content="View"
+                            Click="ViewButton_OnClick"
+                            Margin="4,0"
+                            Visibility="Collapsed"
+                            IsEnabled="False" />
                     <Button x:Name="EditButton"
                             Content="Edit"
                             Click="EditButton_OnClick"
@@ -428,6 +431,9 @@
 
                     <views:ReportsHostView x:Name="ReportsHostPanel"
                                            Visibility="Collapsed" />
+
+                    <views:PaymentSupervisionView x:Name="PaymentSupervisionPanel"
+                                                  Visibility="Collapsed" />
 
                     <ScrollViewer x:Name="DashboardScrollViewer"
                                   Visibility="Collapsed"

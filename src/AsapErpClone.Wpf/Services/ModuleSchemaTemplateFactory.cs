@@ -31,6 +31,16 @@ public static class ModuleSchemaTemplateFactory
             return Stock(moduleId, title);
         }
 
+        if (moduleId.Equals("finance-payment-supervision", StringComparison.OrdinalIgnoreCase))
+        {
+            return PaymentSupervision(moduleId, title);
+        }
+
+        if (moduleId.Equals("accounting-tax-schedules", StringComparison.OrdinalIgnoreCase))
+        {
+            return TaxSchedules(moduleId, title);
+        }
+
         if (moduleId.StartsWith("finance", StringComparison.OrdinalIgnoreCase))
         {
             return Finance(moduleId, title);
@@ -182,6 +192,7 @@ public static class ModuleSchemaTemplateFactory
         [
             new FieldSchema { Key = "invoiceNo", Label = "Invoice No", Required = true },
             new FieldSchema { Key = "socPoNo", Label = "Customer PO No." },
+            new FieldSchema { Key = "salesOrderNo", Label = "Sales Order No." },
             new FieldSchema { Key = "invoiceDate", Label = "Date", Type = "date", Required = true },
             new FieldSchema { Key = "termDays", Label = "Terms (Days)", Type = "number", DefaultValue = "0" },
             new FieldSchema { Key = "customer", Label = "Customer", Required = true },
@@ -349,6 +360,24 @@ public static class ModuleSchemaTemplateFactory
                     new SummaryMetric { Key = "qty", Label = "Total Qty", Type = "sum", Field = "quantity" },
                     new SummaryMetric { Key = "low", Label = "Low Stock", Type = "count", Field = "status", Equals = "Low" }
                 ]
+    };
+
+    private static ModuleSchema TaxSchedules(string moduleId, string title) => new()
+    {
+        Id = moduleId,
+        Title = title,
+        Description = "Configure GST and ADT rates by schedule.",
+        StorageFile = "tax-schedules.json",
+        Fields = []
+    };
+
+    private static ModuleSchema PaymentSupervision(string moduleId, string title) => new()
+    {
+        Id = moduleId,
+        Title = title,
+        Description = "Review, approve, or reject pending sale and purchase payments.",
+        StorageFile = "document-payments.json",
+        Fields = []
     };
 
     private static ModuleSchema Finance(string moduleId, string title)

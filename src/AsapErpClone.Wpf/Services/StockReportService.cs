@@ -161,7 +161,7 @@ public sealed class StockReportService
 
             rows.Add(new ReportTableRow
             {
-                Col2 = ReportDataHelper.FormatDate(date),
+                Col2 = ReportDataHelper.FormatTransactionDateTime(date),
                 Col3 = "Adjustment",
                 Col4 = ReportDataHelper.ReadText(row, "adjustmentNo"),
                 Col5 = ReportDataHelper.ReadText(row, "productName"),
@@ -181,7 +181,7 @@ public sealed class StockReportService
 
             rows.Add(new ReportTableRow
             {
-                Col2 = ReportDataHelper.FormatDate(date),
+                Col2 = ReportDataHelper.FormatTransactionDateTime(date),
                 Col3 = "Transfer",
                 Col4 = ReportDataHelper.ReadText(row, "transferNo"),
                 Col5 = ReportDataHelper.ReadText(row, "productName"),
