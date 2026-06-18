@@ -1075,14 +1075,14 @@
     {
       "id": "admin-company-settings",
       "title": "Company Settings",
-      "description": "Company profile and default business settings.",
+      "description": "Company profile shown on printed invoices and PDFs.",
       "storageFile": "admin-company-settings.json",
       "fields": [
         { "key": "companyName", "label": "Company Name", "required": true },
         { "key": "tradeLicense", "label": "Trade License No" },
         { "key": "taxNumber", "label": "Tax Number" },
-        { "key": "defaultCurrency", "label": "Default Currency", "defaultValue": "BDT" },
-        { "key": "timeZone", "label": "Time Zone", "defaultValue": "Asia/Dhaka" },
+        { "key": "defaultCurrency", "label": "Default Currency", "defaultValue": "PKR" },
+        { "key": "timeZone", "label": "Time Zone", "defaultValue": "Asia/Karachi" },
         { "key": "address", "label": "Address", "type": "textarea" }
       ]
     }

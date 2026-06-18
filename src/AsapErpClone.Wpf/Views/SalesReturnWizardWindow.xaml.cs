@@ -13,6 +13,7 @@ namespace AsapErpClone.Wpf.Views;
 public partial class SalesReturnWizardWindow : Window
 {
     private readonly bool _isEditMode;
+    private readonly bool _isViewOnly;
     private readonly DocumentLineStore _lineStore;
     private readonly JsonRecordStore _recordStore;
     private readonly ErpWorkflowService _workflowService;
@@ -33,10 +34,12 @@ public partial class SalesReturnWizardWindow : Window
         bool isEditMode,
         DocumentLineStore lineStore,
         ErpWorkflowService workflowService,
-        IDictionary<string, string>? initialValues = null)
+        IDictionary<string, string>? initialValues = null,
+        bool isViewOnly = false)
     {
         InitializeComponent();
         _isEditMode = isEditMode;
+        _isViewOnly = isViewOnly;
         _lineStore = lineStore;
         _workflowService = workflowService;
         _recordStore = new JsonRecordStore("AsapErpClone");
@@ -44,7 +47,11 @@ public partial class SalesReturnWizardWindow : Window
         _returnPostingService = new ReturnPostingService(_recordStore, schemaCatalog);
         _returnQuantityService = new SalesReturnQuantityService(_recordStore, _lineStore);
         _paymentAccountLookup = new PaymentAccountLookupService(_recordStore);
-        HeaderTitleText.Text = isEditMode ? "Edit Sale Return" : "Create Sale Return";
+        HeaderTitleText.Text = isViewOnly
+            ? "View Sale Return"
+            : isEditMode
+                ? "Edit Sale Return"
+                : "Create Sale Return";
 
         RefundMethodComboBox.SelectedIndex = 0;
         _paymentAccountLookup.BindPaymentAccountComboBox(RefundPaymentAccountComboBox);
@@ -61,6 +68,11 @@ public partial class SalesReturnWizardWindow : Window
         }
 
         UpdateSummary();
+
+        if (_isViewOnly)
+        {
+            ApplyViewOnlyMode();
+        }
     }
 
     public Dictionary<string, string?> Values { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -149,7 +161,54 @@ public partial class SalesReturnWizardWindow : Window
 
         _isInitializing = false;
         UpdateSummary();
+
+        if (!_isViewOnly && _isEditMode && IsTruthy(GetValue(values, "refundProcessed")))
+        {
+            ApplyViewOnlyMode();
+        }
     }
+
+    private void ApplyViewOnlyMode()
+    {
+        SaveButton.Visibility = Visibility.Collapsed;
+        CancelButton.Content = "Close";
+
+        foreach (var child in EnumerateInputControls(this))
+        {
+            if (ReferenceEquals(child, CancelButton))
+            {
+                continue;
+            }
+
+            child.IsEnabled = false;
+        }
+
+        ReturnItemsGrid.IsReadOnly = true;
+    }
+
+    private static IEnumerable<Control> EnumerateInputControls(DependencyObject parent)
+    {
+        var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent);
+        for (var i = 0; i < count; i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(parent, i);
+            if (child is Control control)
+            {
+                yield return control;
+            }
+
+            foreach (var nested in EnumerateInputControls(child))
+            {
+                yield return nested;
+            }
+        }
+    }
+
+    private static bool IsTruthy(string? value) =>
+        !string.IsNullOrWhiteSpace(value) &&
+        (value.Equals("true", StringComparison.OrdinalIgnoreCase) ||
+         value.Equals("yes", StringComparison.OrdinalIgnoreCase) ||
+         value == "1");
 
     private void InvoiceComboBox_OnSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
@@ -345,14 +404,16 @@ public partial class SalesReturnWizardWindow : Window
         _refundAmountIsManual = true;
     }
 
-    private void ProcessRefundButton_OnClick(object sender, RoutedEventArgs e) =>
-        SaveReturn();
-
     private void SaveButton_OnClick(object sender, RoutedEventArgs e) =>
         SaveReturn();
 
     private void SaveReturn()
     {
+        if (_isViewOnly || SaveButton.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
         if (!TryBuildReturnSaveContext(out var context))
         {
             return;

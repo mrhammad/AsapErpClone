@@ -98,7 +98,7 @@ public sealed class ContactOpeningBalanceService
             return false;
         }
 
-        return SumApprovedOpeningPayments(documentKey) <= 0;
+        return GetOutstandingOpening(values) > 0;
     }
 
     public bool CanRecordOpeningPayment(IDictionary<string, string?> values)

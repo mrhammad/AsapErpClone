@@ -112,6 +112,7 @@
   {
     "title": "Settings",
     "children": [
+      { "title": "Company Settings", "moduleId": "admin-company-settings" },
       { "title": "Prefix Setup", "moduleId": "settings-prefixes" },
       { "title": "Sales Persons", "moduleId": "settings-sales-persons" },
       { "title": "Users", "moduleId": "admin-users" }

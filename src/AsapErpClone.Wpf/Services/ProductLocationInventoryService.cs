@@ -15,6 +15,7 @@ public sealed class ProductLocationInventoryService
 
     private readonly JsonRecordStore _recordStore;
     private readonly ModuleSchemaCatalog? _schemaCatalog;
+    private ProductMasterLookupService? _productMasterLookup;
 
     public ProductLocationInventoryService(JsonRecordStore recordStore, ModuleSchemaCatalog? schemaCatalog = null)
     {
@@ -106,6 +107,8 @@ public sealed class ProductLocationInventoryService
             return 0;
         }
 
+        RepairOrphanedStockSkus();
+
         var productsSchema = _schemaCatalog.GetSchemaOrDefault("products-list", "Products");
         var productsTable = _recordStore.Load(productsSchema);
         var stockBySku = LoadAllStockEntriesBySku();
@@ -121,11 +124,6 @@ public sealed class ProductLocationInventoryService
 
             if (!string.IsNullOrWhiteSpace(skuFilter) &&
                 !sku.Equals(skuFilter, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            if (!TracksInventory(ReadRowValues(row)))
             {
                 continue;
             }
@@ -210,6 +208,13 @@ public sealed class ProductLocationInventoryService
         foreach (DataRow row in stockTable.Rows)
         {
             var sku = ReadText(row, "sku");
+            if (string.IsNullOrWhiteSpace(sku))
+            {
+                sku = ResolveProductMasterLookup().ResolveSku(
+                    string.Empty,
+                    ReadText(row, "productName"));
+            }
+
             var location = ReadText(row, "location");
             if (string.IsNullOrWhiteSpace(sku) || string.IsNullOrWhiteSpace(location))
             {
@@ -238,6 +243,45 @@ public sealed class ProductLocationInventoryService
 
         return result;
     }
+
+    private void RepairOrphanedStockSkus()
+    {
+        if (_schemaCatalog is null)
+        {
+            return;
+        }
+
+        var stockSchema = ResolveStockLevelsSchema();
+        var stockTable = _recordStore.Load(stockSchema);
+        var lookup = ResolveProductMasterLookup();
+        var changed = false;
+
+        foreach (DataRow row in stockTable.Rows)
+        {
+            var sku = ReadText(row, "sku");
+            if (!string.IsNullOrWhiteSpace(sku))
+            {
+                continue;
+            }
+
+            var resolvedSku = lookup.ResolveSku(string.Empty, ReadText(row, "productName"));
+            if (string.IsNullOrWhiteSpace(resolvedSku))
+            {
+                continue;
+            }
+
+            row["sku"] = resolvedSku;
+            changed = true;
+        }
+
+        if (changed)
+        {
+            _recordStore.Save(stockSchema, stockTable);
+        }
+    }
+
+    private ProductMasterLookupService ResolveProductMasterLookup() =>
+        _productMasterLookup ??= new ProductMasterLookupService(_recordStore, _schemaCatalog);
 
     private void ApplyStockFieldsToProductRow(DataRow row, IReadOnlyList<ProductLocationInventoryEntry> entries)
     {

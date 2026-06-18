@@ -18,6 +18,7 @@ public partial class PurchaseWizardWindow : Window
     private readonly PaymentAccountLookupService _paymentAccountLookup;
     private readonly PurchaseOrderFulfillmentService _purchaseOrderFulfillment;
     private readonly PurchaseRecordService _purchaseRecordService;
+    private readonly ModuleSchemaCatalog _schemaCatalog;
     private List<DocumentLine> _lines = [];
     private readonly Dictionary<string, ProductCatalogItem> _productLookup = new(StringComparer.OrdinalIgnoreCase);
     private List<string> _productOptions = [];
@@ -44,11 +45,11 @@ public partial class PurchaseWizardWindow : Window
         _lineStore = lineStore;
         _calculationService = calculationService;
         _recordStore = new JsonRecordStore("AsapErpClone");
-        var schemaCatalog = new ConfigurationService(AppContext.BaseDirectory).LoadSchemaCatalog();
+        _schemaCatalog = new ConfigurationService(AppContext.BaseDirectory).LoadSchemaCatalog();
         _locationLookup = new LocationLookupService(_recordStore);
-        _paymentAccountLookup = new PaymentAccountLookupService(_recordStore, schemaCatalog);
-        _purchaseOrderFulfillment = new PurchaseOrderFulfillmentService(_recordStore, _lineStore, schemaCatalog);
-        _purchaseRecordService = new PurchaseRecordService(_recordStore, schemaCatalog);
+        _paymentAccountLookup = new PaymentAccountLookupService(_recordStore, _schemaCatalog);
+        _purchaseOrderFulfillment = new PurchaseOrderFulfillmentService(_recordStore, _lineStore, _schemaCatalog);
+        _purchaseRecordService = new PurchaseRecordService(_recordStore, _schemaCatalog);
 
         HeaderTitleText.Text = isViewOnly
             ? "View Purchase"
@@ -862,6 +863,25 @@ public partial class PurchaseWizardWindow : Window
         RecalculateTotals();
     }
 
+    private void NormalizeLineSkus(string defaultWarehouse)
+    {
+        foreach (var line in _lines)
+        {
+            if (string.IsNullOrWhiteSpace(line.Sku) && !string.IsNullOrWhiteSpace(line.ProductName))
+            {
+                if (_productLookup.TryGetValue(line.ProductName, out var product))
+                {
+                    line.Sku = product.Sku;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(line.Warehouse))
+            {
+                line.Warehouse = defaultWarehouse;
+            }
+        }
+    }
+
     private void NormalizeLineNumbers()
     {
         var purchaseNo = PurchaseNoTextBox.Text.Trim();
@@ -956,6 +976,21 @@ public partial class PurchaseWizardWindow : Window
                 MessageBox.Show(this, validationError, "Purchase Order Limit", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
+        }
+
+        NormalizeLineNumbers();
+        NormalizeLineSkus(location);
+        var missingSkuLine = _lines.FirstOrDefault(line =>
+            line.Quantity > 0 && string.IsNullOrWhiteSpace(line.Sku));
+        if (missingSkuLine is not null)
+        {
+            MessageBox.Show(
+                this,
+                $"Line {missingSkuLine.LineNo} ({missingSkuLine.ProductName}) has no SKU. Select the product from the catalog list.",
+                "Validation",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return;
         }
 
         var subtotal = _lines.Sum(line => line.Quantity * line.UnitPrice);
@@ -1127,15 +1162,7 @@ public partial class PurchaseWizardWindow : Window
             total = 0;
         }
 
-        var purchaseOrderDisplay = PurchaseOrderComboBox.SelectedItem is PendingPurchaseOrderOption option
-            ? option.DisplayText
-            : _linkedPoNo;
-
-        var amountLines = new List<ErpDocumentPrintAmountLine>
-        {
-            new() { Label = "Subtotal", Value = subtotal.ToString("0.00", CultureInfo.InvariantCulture) }
-        };
-
+        var amountLines = new List<ErpDocumentPrintAmountLine>();
         if (discount > 0)
         {
             amountLines.Add(new ErpDocumentPrintAmountLine { Label = "Discount", Value = discount.ToString("0.00", CultureInfo.InvariantCulture) });
@@ -1183,26 +1210,89 @@ public partial class PurchaseWizardWindow : Window
             IsGrandTotal = true
         });
 
+        var company = new CompanyProfileService(_recordStore, _schemaCatalog).Load();
+        var termDays = ParseDecimal(TermDaysTextBox.Text);
+        var purchaseDate = PurchaseDatePicker.SelectedDate ?? DateTime.Today;
+        var dueDate = purchaseDate.AddDays((double)termDays);
+        var paidAmount = ParseDecimal(PaymentAmountTextBox.Text);
+        if (paidAmount > total)
+        {
+            paidAmount = total;
+        }
+
+        var balanceDue = Math.Max(0, total - paidAmount);
+        var paymentStatus = paidAmount >= total && total > 0
+            ? "Paid"
+            : paidAmount > 0
+                ? "Partial"
+                : "Unpaid";
+        var supplierName = SupplierComboBox.Text.Trim();
+        var currencyCode = string.IsNullOrWhiteSpace(company.CurrencyCode) ? "PKR" : company.CurrencyCode;
+        var taxTotal = customDuty + additionalCustomDuty + regulatoryDuty + salesTax + additionalSalesTax + incomeTax;
+
         return new ErpDocumentPrintModel
         {
+            Layout = ErpDocumentPrintLayouts.PurchaseInvoice,
             DocumentTitle = "Purchase Invoice",
             DocumentNumber = PurchaseNoTextBox.Text.Trim(),
             PartyLabel = "Supplier",
-            PartyName = SupplierComboBox.Text.Trim(),
-            HeaderFields =
-            [
-                new ErpDocumentPrintField { Label = "Purchase Date", Value = FormatPrintDate(PurchaseDatePicker.SelectedDate) },
-                new ErpDocumentPrintField { Label = "Purchase Order", Value = purchaseOrderDisplay },
-                new ErpDocumentPrintField { Label = "Reference / Invoice No", Value = ReferenceInvoiceTextBox.Text.Trim() },
-                new ErpDocumentPrintField { Label = "Terms (Days)", Value = TermDaysTextBox.Text.Trim() },
-                new ErpDocumentPrintField { Label = "Location", Value = LocationComboBox.Text.Trim() }
-            ],
+            PartyName = supplierName,
+            PartyAccount = ResolveSupplierAccount(supplierName),
+            ReferenceNumber = ReferenceInvoiceTextBox.Text.Trim(),
+            CompanyName = company.CompanyName,
+            CompanyAddress = company.Address,
+            CurrencyCode = currencyCode,
+            InvoiceDateDisplay = FormatInvoicePrintDate(purchaseDate),
+            DueDateDisplay = FormatInvoicePrintDate(dueDate),
+            PaymentTermsDisplay = $"{termDays:0} Days",
+            PaymentStatus = paymentStatus,
+            SubtotalAmount = subtotal,
+            TaxAmount = taxTotal,
+            DiscountAmount = discount,
+            ShippingAmount = shipping,
+            GrandTotalAmount = total,
+            PaidAmount = paidAmount,
+            BalanceDueAmount = balanceDue,
+            AmountInWords = AmountInWordsFormatter.Format(total, currencyCode),
             Lines = _lines.ToList(),
             AmountLines = amountLines,
             Notes = NotesTextBox.Text.Trim()
         };
     }
 
-    private static string FormatPrintDate(DateTime? date) =>
-        date?.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) ?? "—";
+    private string ResolveSupplierAccount(string supplierName)
+    {
+        if (string.IsNullOrWhiteSpace(supplierName))
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            var contactsSchema = _schemaCatalog.GetSchemaOrDefault("contacts", "Contacts");
+            var contactsTable = _recordStore.Load(contactsSchema);
+            var row = contactsTable.Rows.Cast<DataRow>()
+                .FirstOrDefault(contact =>
+                    string.Equals(ReadRowText(contact, "contactName"), supplierName, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(ReadRowText(contact, "businessName"), supplierName, StringComparison.OrdinalIgnoreCase));
+            return row is null ? string.Empty : ReadRowText(row, "contactCode");
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    private static string ReadRowText(DataRow row, string column)
+    {
+        if (!row.Table.Columns.Contains(column))
+        {
+            return string.Empty;
+        }
+
+        return row[column]?.ToString()?.Trim() ?? string.Empty;
+    }
+
+    private static string FormatInvoicePrintDate(DateTime date) =>
+        date.ToString("dd MMM, yyyy", CultureInfo.InvariantCulture);
 }

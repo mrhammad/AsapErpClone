@@ -1225,36 +1225,88 @@ public partial class SalesWizardWindow : Window
             total = 0;
         }
 
-        var salesOrderDisplay = SalesOrderComboBox.SelectedItem is PendingSalesOrderOption option
-            ? option.DisplayText
-            : _linkedSalesOrderNo;
+        var company = new CompanyProfileService(_recordStore, _schemaCatalog).Load();
+        var termDays = ParseDecimal(TermDaysTextBox.Text);
+        var invoiceDate = InvoiceDatePicker.SelectedDate ?? DateTime.Today;
+        var dueDate = invoiceDate.AddDays((double)termDays);
+        var paidAmount = ParseDecimal(PaymentAmountTextBox.Text);
+        if (paidAmount > total)
+        {
+            paidAmount = total;
+        }
+
+        var balanceDue = Math.Max(0, total - paidAmount);
+        var paymentStatus = paidAmount >= total && total > 0
+            ? "Paid"
+            : paidAmount > 0
+                ? "Partial"
+                : "Unpaid";
+        var customerName = CustomerComboBox.Text.Trim();
+        var currencyCode = string.IsNullOrWhiteSpace(company.CurrencyCode) ? "PKR" : company.CurrencyCode;
 
         return new ErpDocumentPrintModel
         {
+            Layout = ErpDocumentPrintLayouts.SalesInvoice,
             DocumentTitle = "Sales Invoice",
             DocumentNumber = InvoiceNoTextBox.Text.Trim(),
             PartyLabel = "Customer",
-            PartyName = CustomerComboBox.Text.Trim(),
-            HeaderFields =
-            [
-                new ErpDocumentPrintField { Label = "Invoice Date", Value = FormatPrintDate(InvoiceDatePicker.SelectedDate) },
-                new ErpDocumentPrintField { Label = "Sales Order", Value = salesOrderDisplay },
-                new ErpDocumentPrintField { Label = "Terms (Days)", Value = TermDaysTextBox.Text.Trim() },
-                new ErpDocumentPrintField { Label = "Location", Value = LocationComboBox.Text.Trim() },
-                new ErpDocumentPrintField { Label = "Sales Person", Value = GetSalesPersonValue(SalesPersonComboBox) }
-            ],
+            PartyName = customerName,
+            PartyAccount = ResolveCustomerAccount(customerName),
+            CompanyName = company.CompanyName,
+            CompanyAddress = company.Address,
+            CurrencyCode = currencyCode,
+            InvoiceDateDisplay = FormatInvoicePrintDate(invoiceDate),
+            DueDateDisplay = FormatInvoicePrintDate(dueDate),
+            PaymentTermsDisplay = $"{termDays:0} Days",
+            PaymentStatus = paymentStatus,
+            SubtotalAmount = subtotal,
+            TaxAmount = tax,
+            DiscountAmount = discount,
+            ShippingAmount = shipping,
+            GrandTotalAmount = total,
+            PaidAmount = paidAmount,
+            BalanceDueAmount = balanceDue,
+            AmountInWords = AmountInWordsFormatter.Format(total, currencyCode),
             Lines = _lines.ToList(),
-            AmountLines =
-            [
-                new ErpDocumentPrintAmountLine { Label = "Subtotal", Value = subtotal.ToString("0.00", CultureInfo.InvariantCulture) },
-                new ErpDocumentPrintAmountLine { Label = "Tax", Value = tax.ToString("0.00", CultureInfo.InvariantCulture) },
-                new ErpDocumentPrintAmountLine { Label = "Discount", Value = discount.ToString("0.00", CultureInfo.InvariantCulture) },
-                new ErpDocumentPrintAmountLine { Label = "Shipping", Value = shipping.ToString("0.00", CultureInfo.InvariantCulture) },
-                new ErpDocumentPrintAmountLine { Label = "Grand Total", Value = total.ToString("0.00", CultureInfo.InvariantCulture), IsGrandTotal = true }
-            ],
             Notes = NotesTextBox.Text.Trim()
         };
     }
+
+    private string ResolveCustomerAccount(string customerName)
+    {
+        if (string.IsNullOrWhiteSpace(customerName))
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            var contactsSchema = _schemaCatalog.GetSchemaOrDefault("contacts", "Contacts");
+            var contactsTable = _recordStore.Load(contactsSchema);
+            var row = contactsTable.Rows.Cast<DataRow>()
+                .FirstOrDefault(contact =>
+                    string.Equals(ReadRowText(contact, "contactName"), customerName, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(ReadRowText(contact, "businessName"), customerName, StringComparison.OrdinalIgnoreCase));
+            return row is null ? string.Empty : ReadRowText(row, "contactCode");
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    private static string ReadRowText(DataRow row, string column)
+    {
+        if (!row.Table.Columns.Contains(column))
+        {
+            return string.Empty;
+        }
+
+        return row[column]?.ToString()?.Trim() ?? string.Empty;
+    }
+
+    private static string FormatInvoicePrintDate(DateTime date) =>
+        date.ToString("dd MMM, yyyy", CultureInfo.InvariantCulture);
 
     private static string FormatPrintDate(DateTime? date) =>
         date?.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture) ?? "—";

@@ -195,12 +195,6 @@
                                                  MinHeight="32" />
                                     </StackPanel>
                                 </Grid>
-
-                                <Button x:Name="ProcessRefundButton"
-                                        Content="Process Refund"
-                                        Style="{StaticResource SuccessActionButtonStyle}"
-                                        HorizontalAlignment="Left"
-                                        Click="ProcessRefundButton_OnClick" />
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -212,11 +206,13 @@
                     Orientation="Horizontal"
                     HorizontalAlignment="Right"
                     Margin="0,12,0,0">
-            <Button Content="Save Return &amp; Process Refund"
+            <Button x:Name="SaveButton"
+                    Content="Save Return &amp; Process Refund"
                     Style="{StaticResource PrimaryActionButtonStyle}"
                     Margin="0,0,8,0"
                     Click="SaveButton_OnClick" />
-            <Button Content="Cancel"
+            <Button x:Name="CancelButton"
+                    Content="Cancel"
                     Width="100"
                     Click="CancelButton_OnClick" />
         </StackPanel>

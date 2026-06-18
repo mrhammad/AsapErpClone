@@ -27,6 +27,8 @@ public sealed class ErpWorkflowService
     private readonly ChartOfAccountPostingSetupService _postingSetup;
     private readonly PaymentJournalService _paymentJournal;
     private readonly ProductLocationInventoryService _productLocationInventory;
+    private readonly ProductMasterLookupService _productMasterLookup;
+    private readonly LocationLookupService _locationLookup;
 
     public ErpWorkflowService(
         JsonRecordStore recordStore,
@@ -42,6 +44,8 @@ public sealed class ErpWorkflowService
         _postingSetup = new ChartOfAccountPostingSetupService(recordStore, schemaCatalog);
         _paymentJournal = new PaymentJournalService(recordStore, schemaCatalog, _chartAccountValidation);
         _productLocationInventory = new ProductLocationInventoryService(recordStore, schemaCatalog);
+        _productMasterLookup = new ProductMasterLookupService(recordStore, schemaCatalog);
+        _locationLookup = new LocationLookupService(recordStore);
     }
 
     public string? RecordContactOpeningPayment(
@@ -330,6 +334,10 @@ public sealed class ErpWorkflowService
         var purchaseNo = ReadValue(sourceRow, "purchaseNo");
         var supplier = ReadValue(sourceRow, "supplier");
         var warehouse = ReadValue(sourceRow, "warehouse");
+        if (string.IsNullOrWhiteSpace(warehouse))
+        {
+            warehouse = _locationLookup.ResolveDefaultLocation();
+        }
         var quantity = ReadDecimal(sourceRow, "quantity", 1);
         var total = ReadDecimal(sourceRow, "grandTotal", 0);
         var taxPercent = ReadDecimal(sourceRow, "taxPercent", 0);
@@ -386,10 +394,18 @@ public sealed class ErpWorkflowService
                     continue;
                 }
 
+                var lineSku = ResolveStockSku(line.Sku, line.ProductName);
+                var lineProductName = string.IsNullOrWhiteSpace(line.ProductName) ? lineSku : line.ProductName;
+                var lineWarehouse = string.IsNullOrWhiteSpace(line.Warehouse) ? warehouse : line.Warehouse;
+                if (string.IsNullOrWhiteSpace(lineWarehouse))
+                {
+                    lineWarehouse = _locationLookup.ResolveDefaultLocation();
+                }
+
                 stockChanges.Add(ApplyStockChange(
-                    line.Sku,
-                    string.IsNullOrWhiteSpace(line.ProductName) ? line.Sku : line.ProductName,
-                    string.IsNullOrWhiteSpace(line.Warehouse) ? warehouse : line.Warehouse,
+                    lineSku,
+                    lineProductName,
+                    lineWarehouse,
                     line.Quantity,
                     isInbound: true));
             }
@@ -631,6 +647,14 @@ public sealed class ErpWorkflowService
         };
     }
 
+    public void ApplyInboundStockReceipt(
+        string sku,
+        string productName,
+        string location,
+        decimal quantity,
+        DateTime? updateDate = null) =>
+        ApplyStockChange(sku, productName, location, quantity, isInbound: true, updateDate);
+
     private string ApplyStockChange(
         string sku,
         string productName,
@@ -639,7 +663,19 @@ public sealed class ErpWorkflowService
         bool isInbound,
         DateTime? updateDate = null)
     {
-        if (!ShouldTrackStock(sku))
+        sku = ResolveStockSku(sku, productName);
+        if (string.IsNullOrWhiteSpace(sku))
+        {
+            throw new InvalidOperationException(
+                $"Could not resolve SKU for product '{productName}'. Select the product from the catalog before posting.");
+        }
+
+        if (string.IsNullOrWhiteSpace(location))
+        {
+            location = _locationLookup.ResolveDefaultLocation();
+        }
+
+        if (!isInbound && !ShouldTrackStock(sku))
         {
             return $"{sku} at {location}: stock tracking skipped (service/non-stock item).";
         }
@@ -1187,11 +1223,14 @@ public sealed class ErpWorkflowService
 
     private static string BuildReturnLineKey(string sku, string warehouse) => $"{sku}|{warehouse}";
 
+    private string ResolveStockSku(string sku, string productName) =>
+        _productMasterLookup.ResolveSku(sku, productName);
+
     private bool ShouldTrackStock(string sku)
     {
         if (string.IsNullOrWhiteSpace(sku))
         {
-            return true;
+            return false;
         }
 
         var productsSchema = _schemaCatalog.GetSchemaOrDefault("products-list", "Products");

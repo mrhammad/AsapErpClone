@@ -92,6 +92,37 @@ public sealed class ProductMasterLookupService
     public string ResolveDefaultUnit(string? preferred = null) =>
         ResolveDefault(LoadActiveUnitNames(), preferred);
 
+    /// <summary>
+    /// Resolves the canonical product SKU from a line SKU and/or product name.
+    /// </summary>
+    public string ResolveSku(string? sku, string? productName)
+    {
+        if (!string.IsNullOrWhiteSpace(sku))
+        {
+            return sku.Trim();
+        }
+
+        if (string.IsNullOrWhiteSpace(productName))
+        {
+            return string.Empty;
+        }
+
+        var productsSchema = ResolveSchema("products-list", "products.json", "Products");
+        var productsTable = _recordStore.Load(productsSchema);
+        foreach (DataRow row in productsTable.Rows)
+        {
+            var rowSku = ReadText(row, "sku");
+            var rowName = ReadText(row, "name");
+            if (rowName.Equals(productName.Trim(), StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(rowSku))
+            {
+                return rowSku;
+            }
+        }
+
+        return string.Empty;
+    }
+
     public void BindCategoryComboBox(System.Windows.Controls.ComboBox comboBox, string? selectedValue = null) =>
         BindComboBox(comboBox, LoadActiveCategoryNames(), selectedValue);
 

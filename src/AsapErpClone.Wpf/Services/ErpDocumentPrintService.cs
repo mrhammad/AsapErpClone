@@ -38,7 +38,9 @@ public static class ErpDocumentPrintService
             return;
         }
 
-        var document = BuildFlowDocument(model);
+        var document = model.UsesStructuredInvoiceLayout
+            ? SalesInvoicePrintBuilder.BuildFlowDocument(model)
+            : BuildFlowDocument(model);
         var dialog = new PrintDialog();
         if (dialog.ShowDialog() != true)
         {
@@ -84,6 +86,12 @@ public static class ErpDocumentPrintService
 
     public static void ExportPdf(string filePath, ErpDocumentPrintModel model)
     {
+        if (model.UsesStructuredInvoiceLayout)
+        {
+            SalesInvoicePrintBuilder.GeneratePdf(filePath, model);
+            return;
+        }
+
         var title = BuildTitle(model);
         var generatedAt = DateTime.Now.ToString("dd-MMM-yyyy hh:mm tt", CultureInfo.InvariantCulture);
 
