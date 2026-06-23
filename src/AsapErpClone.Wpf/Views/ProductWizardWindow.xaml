@@ -137,6 +137,51 @@
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="2*" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBlock Grid.Row="0"
+                                   Grid.ColumnSpan="3"
+                                   Text="Pack Structure"
+                                   FontWeight="Bold"
+                                   FontSize="16"
+                                   Margin="0,0,0,8" />
+
+                        <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,8,8">
+                            <TextBlock Text="Pieces per Box" Margin="0,0,0,4" />
+                            <TextBox x:Name="PiecesPerBoxTextBox" Text="0" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="1" Grid.Column="1" Margin="8,0,8,8">
+                            <TextBlock Text="Boxes per Carton" Margin="0,0,0,4" />
+                            <TextBox x:Name="BoxesPerCartonTextBox" Text="0" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="1" Grid.Column="2" Margin="8,0,0,8" VerticalAlignment="Bottom">
+                            <TextBlock Text="Used on sales invoices when selling in Box or Carton."
+                                       Foreground="#64748B"
+                                       FontSize="12"
+                                       TextWrapping="Wrap" />
+                            <TextBlock Text="Leave 0 to use global values from Products &gt; Units."
+                                       Foreground="#64748B"
+                                       FontSize="12"
+                                       Margin="0,4,0,0"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <Border BorderBrush="#D6DCE2"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="10"
+                        Margin="0,0,0,10">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
                         <Grid.ColumnDefinitions>

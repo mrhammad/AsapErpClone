@@ -536,7 +536,7 @@ public sealed class ErpWorkflowService
                     line.Sku,
                     string.IsNullOrWhiteSpace(line.ProductName) ? line.Sku : line.ProductName,
                     string.IsNullOrWhiteSpace(line.Warehouse) ? warehouse : line.Warehouse,
-                    line.Quantity,
+                    DocumentLineQuantityHelper.GetBaseQuantity(line),
                     isInbound: false));
             }
         }
@@ -1129,6 +1129,12 @@ public sealed class ErpWorkflowService
         {
             row["journalReference"] = voucherNo;
         }
+
+        if (row.Table.Columns.Contains("deliveryStatus") &&
+            string.IsNullOrWhiteSpace(row["deliveryStatus"]?.ToString()))
+        {
+            row["deliveryStatus"] = "Pending";
+        }
     }
 
     private static DataRow? FindRow(DataTable table, params (string Column, string Value)[] predicates)
@@ -1205,7 +1211,7 @@ public sealed class ErpWorkflowService
             var key = BuildReturnLineKey(sku, warehouse);
             if (totals.TryGetValue(key, out var existing))
             {
-                existing.Quantity += line.Quantity;
+                existing.Quantity += DocumentLineQuantityHelper.GetBaseQuantity(line);
                 continue;
             }
 
@@ -1214,7 +1220,7 @@ public sealed class ErpWorkflowService
                 Sku = sku,
                 ProductName = line.ProductName,
                 Warehouse = warehouse,
-                Quantity = line.Quantity
+                Quantity = DocumentLineQuantityHelper.GetBaseQuantity(line)
             };
         }
 

@@ -138,6 +138,10 @@
                             <TextBlock Text="Sales Person" Margin="0,0,0,4" />
                             <ComboBox x:Name="SalesPersonComboBox" />
                         </StackPanel>
+                        <StackPanel Grid.Row="2" Grid.Column="2" Grid.ColumnSpan="3" Margin="8,0,0,0">
+                            <TextBlock Text="Delivery Status" Margin="0,0,0,4" />
+                            <ComboBox x:Name="DeliveryStatusComboBox" />
+                        </StackPanel>
                     </Grid>
                 </Border>
 
@@ -181,6 +185,8 @@
                                   AlternationCount="2"
                                   MinHeight="180"
                                   CellEditEnding="InvoiceItemsGrid_OnCellEditEnding"
+                                  GotKeyboardFocus="InvoiceItemsGrid_OnGotKeyboardFocus"
+                                  PreviewMouseLeftButtonDown="InvoiceItemsGrid_OnPreviewMouseLeftButtonDown"
                                   Margin="0,8,0,0">
                             <DataGrid.Columns>
                                 <DataGridTemplateColumn Header="#" Width="56">
@@ -212,7 +218,7 @@
                                                       StaysOpenOnEdit="True"
                                                       ItemsSource="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=ProductOptions}"
                                                       Text="{Binding ProductName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                      SelectionChanged="ProductComboBox_OnSelectionChanged"
+                                                      DropDownClosed="ProductComboBox_OnDropDownClosed"
                                                       LostFocus="ProductComboBox_OnLostFocus" />
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellEditingTemplate>
@@ -222,8 +228,28 @@
                                                     Binding="{Binding AvailableQuantity, StringFormat={}{0:0.##}}"
                                                     Width="90"
                                                     IsReadOnly="True" />
-                                <DataGridTextColumn Header="Unit" Binding="{Binding UnitName, UpdateSourceTrigger=PropertyChanged}" Width="80" />
+                                <DataGridTemplateColumn Header="Unit" Width="110">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding UnitName}" />
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                    <DataGridTemplateColumn.CellEditingTemplate>
+                                        <DataTemplate>
+                                            <ComboBox IsEditable="False"
+                                                      ItemsSource="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=UnitOptions}"
+                                                      SelectedItem="{Binding UnitName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                      DropDownOpened="UnitComboBox_OnDropDownOpened"
+                                                      DropDownClosed="UnitComboBox_OnDropDownClosed"
+                                                      LostFocus="UnitComboBox_OnLostFocus" />
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellEditingTemplate>
+                                </DataGridTemplateColumn>
                                 <DataGridTextColumn Header="Qty" Binding="{Binding Quantity, UpdateSourceTrigger=PropertyChanged}" Width="80" />
+                                <DataGridTextColumn Header="Base Qty"
+                                                    Binding="{Binding BaseQuantity, StringFormat={}{0:0.##}}"
+                                                    Width="90"
+                                                    IsReadOnly="True" />
                                 <DataGridTextColumn Header="Rate" Binding="{Binding UnitPrice, UpdateSourceTrigger=PropertyChanged}" Width="110" />
                                 <DataGridTemplateColumn Header="Total" IsReadOnly="True" Width="120">
                                     <DataGridTemplateColumn.CellTemplate>

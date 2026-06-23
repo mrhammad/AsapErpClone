@@ -20,6 +20,9 @@ public sealed class DocumentLine
 
     public decimal ConversionFactor { get; set; } = 1;
 
+    [JsonIgnore]
+    public decimal BaseQuantity => Quantity * (ConversionFactor > 0 ? ConversionFactor : 1m);
+
     public decimal ItemDiscount { get; set; }
 
     public decimal AdtRate { get; set; }

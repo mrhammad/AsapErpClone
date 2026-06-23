@@ -90,6 +90,8 @@ public partial class ProductWizardWindow : Window
         FbrRateTextBox.Text = "0";
         ExpiryWarningDaysTextBox.Text = "0";
         WeightTextBox.Text = "0";
+        PiecesPerBoxTextBox.Text = "0";
+        BoxesPerCartonTextBox.Text = "0";
         TaxSaleTypeTextBox.Text = string.Empty;
         LoadTaxScheduleOptions();
         SyncFbrUomFromUnitIfEmpty();
@@ -128,6 +130,8 @@ public partial class ProductWizardWindow : Window
         WarrantyPeriodTextBox.Text = GetValue(values, "warrantyPeriod");
         ExpiryWarningDaysTextBox.Text = GetValue(values, "expiryWarningDays", "0");
         WeightTextBox.Text = GetValue(values, "weight", "0");
+        PiecesPerBoxTextBox.Text = GetValue(values, "piecesPerBox", "0");
+        BoxesPerCartonTextBox.Text = GetValue(values, "boxesPerCarton", "0");
         PackSizeTextBox.Text = GetValue(values, "packSize");
 
         DescriptionTextBox.Text = GetValue(values, "description");
@@ -371,6 +375,8 @@ public partial class ProductWizardWindow : Window
         Values["warrantyPeriod"] = WarrantyPeriodTextBox.Text.Trim();
         Values["expiryWarningDays"] = ParseInt(ExpiryWarningDaysTextBox.Text).ToString(CultureInfo.InvariantCulture);
         Values["weight"] = ParseDecimal(WeightTextBox.Text).ToString("0.###", CultureInfo.InvariantCulture);
+        Values["piecesPerBox"] = ParseDecimal(PiecesPerBoxTextBox.Text).ToString("0.##", CultureInfo.InvariantCulture);
+        Values["boxesPerCarton"] = ParseDecimal(BoxesPerCartonTextBox.Text).ToString("0.##", CultureInfo.InvariantCulture);
         Values["packSize"] = PackSizeTextBox.Text.Trim();
         Values["imagePath"] = _imageFileName;
         Values["imageData"] = _imageDataBase64;

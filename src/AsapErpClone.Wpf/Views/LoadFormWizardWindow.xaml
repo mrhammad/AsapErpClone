@@ -1,0 +1,299 @@
+<Window x:Class="AsapErpClone.Wpf.Views.LoadFormWizardWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Load Form"
+        Width="1360"
+        Height="900"
+        MinWidth="1020"
+        MinHeight="720"
+        WindowStartupLocation="CenterScreen">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="HeaderTitleText"
+                       Text="Create Load Form"
+                       FontSize="22"
+                       FontWeight="Bold"
+                       VerticalAlignment="Center" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <Button x:Name="SavePdfButton"
+                        Content="Save PDF"
+                        Margin="0,0,8,0"
+                        Click="SavePdfButton_OnClick" />
+            </StackPanel>
+        </Grid>
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <Border BorderBrush="#D6DCE2"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="10"
+                        Margin="0,0,0,10">
+                    <StackPanel>
+                        <TextBlock Text="Load Form Details"
+                                   FontWeight="Bold"
+                                   FontSize="15"
+                                   Margin="0,0,0,8" />
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,8,8">
+                                <TextBlock Text="Load Form No *" Margin="0,0,0,4" />
+                                <TextBox x:Name="LoadFormNoTextBox" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="0" Grid.Column="1" Margin="8,0,8,8">
+                                <TextBlock Text="Load Form Date *" Margin="0,0,0,4" />
+                                <DatePicker x:Name="LoadFormDatePicker" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="0" Grid.Column="2" Margin="8,0,8,8">
+                                <TextBlock Text="Status" Margin="0,0,0,4" />
+                                <ComboBox x:Name="StatusComboBox">
+                                    <ComboBoxItem Content="Open" />
+                                    <ComboBoxItem Content="Closed" />
+                                </ComboBox>
+                            </StackPanel>
+                            <StackPanel Grid.Row="0" Grid.Column="3" Margin="8,0,0,8">
+                                <TextBlock Text="PJP Name" Margin="0,0,0,4" />
+                                <TextBox x:Name="PjpNameTextBox" />
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,8,0">
+                                <TextBlock Text="Deliveryman" Margin="0,0,0,4" />
+                                <ComboBox x:Name="DeliverymanComboBox" IsEditable="True" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="1" Grid.Column="1" Margin="8,0,8,0">
+                                <TextBlock Text="Order Booker" Margin="0,0,0,4" />
+                                <ComboBox x:Name="OrderBookerComboBox" IsEditable="True" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="1" Grid.Column="2" Margin="8,0,8,0">
+                                <TextBlock Text="Notes" Margin="0,0,0,4" />
+                                <TextBox x:Name="NotesTextBox" />
+                            </StackPanel>
+                            <StackPanel Grid.Row="1" Grid.Column="3" Margin="8,0,0,0" Visibility="Collapsed">
+                                <TextBlock Text="Open Existing Load Form" Margin="0,0,0,4" />
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox x:Name="ExistingLoadFormComboBox"
+                                              DisplayMemberPath="DisplayText"
+                                              SelectionChanged="ExistingLoadFormComboBox_OnSelectionChanged" />
+                                    <Button Grid.Column="1"
+                                            x:Name="NewLoadFormButton"
+                                            Content="New"
+                                            Margin="8,0,0,0"
+                                            MinWidth="64"
+                                            Click="NewLoadFormButton_OnClick" />
+                                </Grid>
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <Border BorderBrush="#D6DCE2"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="10"
+                        Margin="0,0,0,10">
+                    <StackPanel>
+                        <TextBlock Text="Select Customer &amp; Pending Invoices"
+                                   FontWeight="Bold"
+                                   FontSize="16"
+                                   Margin="0,0,0,8" />
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="320" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Margin="0,0,10,0">
+                                <TextBlock Text="Customer" Margin="0,0,0,4" />
+                                <ComboBox x:Name="CustomerComboBox"
+                                          IsEditable="True"
+                                          IsTextSearchEnabled="True"
+                                          SelectionChanged="CustomerComboBox_OnSelectionChanged"
+                                          LostFocus="CustomerComboBox_OnLostFocus" />
+                            </StackPanel>
+                            <Border Grid.Column="1"
+                                    Background="#F8FAFC"
+                                    BorderBrush="#E2E8F0"
+                                    BorderThickness="1"
+                                    CornerRadius="6"
+                                    Padding="10">
+                                <StackPanel>
+                                    <TextBlock Text="Customer Details"
+                                               FontWeight="Bold"
+                                               Margin="0,0,0,6" />
+                                    <TextBlock x:Name="CustomerDetailsText"
+                                               Text="Select a customer to view details and pending delivery invoices."
+                                               TextWrapping="Wrap"
+                                               Foreground="#334155" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+
+                        <TextBlock Text="Pending delivery invoices for selected customer (posted invoices with Pending delivery status)"
+                                   Foreground="#64748B"
+                                   Margin="0,0,0,6" />
+                        <DataGrid x:Name="PendingInvoicesGrid"
+                                  AutoGenerateColumns="False"
+                                  CanUserAddRows="False"
+                                  HeadersVisibility="Column"
+                                  MinHeight="180"
+                                  SelectionMode="Extended">
+                            <DataGrid.Columns>
+                                <DataGridTemplateColumn Header="Select" Width="60">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <CheckBox HorizontalAlignment="Center"
+                                                      VerticalAlignment="Center"
+                                                      IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                      Click="PendingInvoiceSelectCheckBox_OnClick" />
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                                <DataGridTextColumn Header="Invoice No" Binding="{Binding InvoiceNo}" Width="120" IsReadOnly="True" />
+                                <DataGridTextColumn Header="Customer" Binding="{Binding Customer}" Width="*" IsReadOnly="True" />
+                                <DataGridTextColumn Header="Store" Binding="{Binding StoreName}" Width="1.2*" IsReadOnly="True" />
+                                <DataGridTextColumn Header="Date" Binding="{Binding InvoiceDate}" Width="100" IsReadOnly="True" />
+                                <DataGridTextColumn Header="Delivery Status" Binding="{Binding DeliveryStatus}" Width="110" IsReadOnly="True" />
+                                <DataGridTextColumn Header="Order Booker" Binding="{Binding OrderBooker}" Width="*" IsReadOnly="True" />
+                                <DataGridTextColumn Header="Units" Binding="{Binding IssuedUnits, StringFormat={}{0:0.##}}" Width="70" IsReadOnly="True" />
+                                <DataGridTextColumn Header="Amount" Binding="{Binding InvoiceAmount, StringFormat={}{0:0.00}}" Width="90" IsReadOnly="True" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                        <StackPanel Orientation="Horizontal"
+                                    HorizontalAlignment="Right"
+                                    Margin="0,8,0,0">
+                            <Button x:Name="SelectAllPendingButton"
+                                    Content="Select All"
+                                    Margin="0,0,8,0"
+                                    MinWidth="90"
+                                    Click="SelectAllPendingButton_OnClick" />
+                            <Button x:Name="ClearPendingSelectionButton"
+                                    Content="Clear Selection"
+                                    Margin="0,0,8,0"
+                                    MinWidth="110"
+                                    Click="ClearPendingSelectionButton_OnClick" />
+                            <Button x:Name="AddSelectedInvoicesButton"
+                                    Content="Add Selected to Load Form"
+                                    Style="{StaticResource PrimaryActionButtonStyle}"
+                                    MinWidth="170"
+                                    Click="AddSelectedInvoicesButton_OnClick" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <Border BorderBrush="#D6DCE2"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="10"
+                        Margin="0,0,0,10">
+                    <StackPanel>
+                        <TextBlock Text="Load Form Invoices"
+                                   FontWeight="Bold"
+                                   FontSize="16"
+                                   Margin="0,0,0,8" />
+                        <TextBlock x:Name="SelectedCustomersText"
+                                   Text="No invoices added yet."
+                                   Foreground="#64748B"
+                                   Margin="0,0,0,8" />
+                        <DataGrid x:Name="InvoicesGrid"
+                                  AutoGenerateColumns="False"
+                                  CanUserAddRows="False"
+                                  HeadersVisibility="Column"
+                                  MinHeight="160"
+                                  SelectionMode="Single"
+                                  SelectionChanged="InvoicesGrid_OnSelectionChanged">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Invoice No" Binding="{Binding InvoiceNo}" Width="120" IsReadOnly="True" />
+                                <DataGridTextColumn Header="Customer" Binding="{Binding Customer}" Width="*" IsReadOnly="True" />
+                                <DataGridTextColumn Header="Store / Owner" Binding="{Binding StoreName}" Width="1.4*" IsReadOnly="True" />
+                                <DataGridTextColumn Header="Order Booker" Binding="{Binding OrderBooker}" Width="*" IsReadOnly="True" />
+                                <DataGridTextColumn Header="Delivery Status" Binding="{Binding DeliveryStatus}" Width="110" IsReadOnly="True" />
+                                <DataGridTextColumn Header="Issued Units" Binding="{Binding IssuedUnits, StringFormat={}{0:0.##}}" Width="90" IsReadOnly="True" />
+                                <DataGridTextColumn Header="Sales" Binding="{Binding SalesUnits, StringFormat={}{0:0.##}}" Width="80" IsReadOnly="True" />
+                                <DataGridTextColumn Header="Amount" Binding="{Binding InvoiceAmount, StringFormat={}{0:0.00}}" Width="100" IsReadOnly="True" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                        <StackPanel Orientation="Horizontal"
+                                    HorizontalAlignment="Right"
+                                    Margin="0,8,0,0">
+                            <Button x:Name="RemoveInvoiceButton"
+                                    Content="Remove Selected"
+                                    MinWidth="120"
+                                    Click="RemoveInvoiceButton_OnClick" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <Border BorderBrush="#D6DCE2"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="10">
+                    <StackPanel>
+                        <TextBlock Text="SKU Summary"
+                                   FontWeight="Bold"
+                                   FontSize="16"
+                                   Margin="0,0,0,8" />
+                        <DataGrid x:Name="SkuSummaryGrid"
+                                  AutoGenerateColumns="False"
+                                  CanUserAddRows="False"
+                                  HeadersVisibility="Column"
+                                  MinHeight="160"
+                                  IsReadOnly="True">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Category" Binding="{Binding Category}" Width="120" />
+                                <DataGridTextColumn Header="SKU / Product" Binding="{Binding ProductName}" Width="2*" />
+                                <DataGridTextColumn Header="Manufacturer Code" Binding="{Binding ManufacturerCode}" Width="130" />
+                                <DataGridTextColumn Header="Issued Units" Binding="{Binding IssuedUnits, StringFormat={}{0:0.##}}" Width="90" />
+                                <DataGridTextColumn Header="Free Units" Binding="{Binding IssuedFreeUnits, StringFormat={}{0:0.##}}" Width="90" />
+                                <DataGridTextColumn Header="Returned" Binding="{Binding ReturnedUnits, StringFormat={}{0:0.##}}" Width="90" />
+                                <DataGridTextColumn Header="Sale" Binding="{Binding SaleUnits, StringFormat={}{0:0.##}}" Width="90" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <StackPanel Grid.Row="2"
+                    Orientation="Horizontal"
+                    HorizontalAlignment="Right"
+                    Margin="0,12,0,0">
+            <TextBlock x:Name="SummaryText"
+                       VerticalAlignment="Center"
+                       Margin="0,0,16,0"
+                       Foreground="#64748B" />
+            <Button x:Name="SaveButton"
+                    Content="Save"
+                    Style="{StaticResource PrimaryActionButtonStyle}"
+                    Margin="0,0,8,0"
+                    Click="SaveButton_OnClick" />
+            <Button x:Name="CancelButton"
+                    Content="Close"
+                    Width="100"
+                    Click="CancelButton_OnClick" />
+        </StackPanel>
+    </Grid>
+</Window>
+

@@ -371,12 +371,14 @@
           "defaultValue": "Unpaid"
         },
         { "key": "salesRep", "label": "Sales Representative" },
+        { "key": "deliveryStatus", "label": "Delivery Status", "defaultValue": "Pending" },
+        { "key": "loadFormNo", "label": "Load Form No" },
         { "key": "postingStatus", "label": "Posting Status", "type": "enum", "options": ["Draft", "Posted"], "defaultValue": "Draft" },
         { "key": "postedOn", "label": "Posted On", "type": "datetime" },
         { "key": "journalReference", "label": "Journal Reference" }
       ],
       "searchFields": ["invoiceNo", "customer", "warehouse", "journalReference"],
-      "filterFields": ["customer", "warehouse", "paymentStatus", "postingStatus"],
+      "filterFields": ["customer", "warehouse", "paymentStatus", "deliveryStatus", "postingStatus"],
       "summaryMetrics": [
         { "key": "total", "label": "Total", "type": "count" },
         { "key": "unpaid", "label": "Unpaid", "type": "count", "field": "paymentStatus", "equals": "Unpaid" },
@@ -424,6 +426,8 @@
           "defaultValue": "Unpaid"
         },
         { "key": "salesRep", "label": "Sales Representative" },
+        { "key": "deliveryStatus", "label": "Delivery Status", "defaultValue": "Pending" },
+        { "key": "loadFormNo", "label": "Load Form No" },
         { "key": "postingStatus", "label": "Posting Status", "type": "enum", "options": ["Draft", "Posted"], "defaultValue": "Draft" },
         { "key": "postedOn", "label": "Posted On", "type": "datetime" },
         { "key": "journalReference", "label": "Journal Reference" }
@@ -477,6 +481,8 @@
           "defaultValue": "Unpaid"
         },
         { "key": "salesRep", "label": "Sales Representative" },
+        { "key": "deliveryStatus", "label": "Delivery Status", "defaultValue": "Pending" },
+        { "key": "loadFormNo", "label": "Load Form No" },
         { "key": "postingStatus", "label": "Posting Status", "type": "enum", "options": ["Draft", "Posted"], "defaultValue": "Draft" },
         { "key": "postedOn", "label": "Posted On", "type": "datetime" },
         { "key": "journalReference", "label": "Journal Reference" }
@@ -552,6 +558,39 @@
       ]
     },
     {
+      "id": "load-forms",
+      "title": "Load Forms",
+      "description": "Delivery load sheets grouping multiple sales invoices.",
+      "storageFile": "load-forms.json",
+      "fields": [
+        { "key": "loadFormNo", "label": "Load Form No", "required": true },
+        { "key": "loadFormDate", "label": "Load Form Date", "type": "date", "required": true },
+        { "key": "customer", "label": "Customers" },
+        { "key": "customerCode", "label": "Customer Codes" },
+        { "key": "deliveryman", "label": "Deliveryman" },
+        { "key": "orderBooker", "label": "Order Booker" },
+        { "key": "pjpName", "label": "PJP Name" },
+        {
+          "key": "status",
+          "label": "Status",
+          "type": "enum",
+          "options": ["Open", "Closed"],
+          "defaultValue": "Open"
+        },
+        { "key": "invoiceCount", "label": "Invoices", "type": "number", "defaultValue": "0" },
+        { "key": "totalUnits", "label": "Total Units", "type": "number", "defaultValue": "0" },
+        { "key": "totalAmount", "label": "Total Amount", "type": "currency", "defaultValue": "0" },
+        { "key": "notes", "label": "Notes", "type": "textarea" }
+      ],
+      "searchFields": ["loadFormNo", "customer", "deliveryman", "orderBooker", "pjpName"],
+      "filterFields": ["customer", "status", "deliveryman"],
+      "summaryMetrics": [
+        { "key": "total", "label": "Total", "type": "count" },
+        { "key": "open", "label": "Open", "type": "count", "field": "status", "equals": "Open" },
+        { "key": "value", "label": "Value", "type": "sum", "field": "totalAmount" }
+      ]
+    },
+    {
       "id": "products-list",
       "title": "Products",
       "description": "Product catalog with identity, pricing, tax, and inventory details.",
@@ -571,6 +610,8 @@
         { "key": "sroSerialItemNo", "label": "SRO Serial Item No." },
         { "key": "category", "label": "Category", "required": true },
         { "key": "unit", "label": "Unit of Measure", "required": true },
+        { "key": "piecesPerBox", "label": "Pieces per Box", "type": "number", "defaultValue": "0" },
+        { "key": "boxesPerCarton", "label": "Boxes per Carton", "type": "number", "defaultValue": "0" },
         { "key": "brand", "label": "Brand" },
         { "key": "costPrice", "label": "Cost Price", "type": "currency", "defaultValue": "0" },
         { "key": "salePrice", "label": "Sales Price", "type": "currency", "defaultValue": "0" },
@@ -625,6 +666,8 @@
         { "key": "sroSerialItemNo", "label": "SRO Serial Item No." },
         { "key": "category", "label": "Category", "required": true },
         { "key": "unit", "label": "Unit of Measure", "required": true },
+        { "key": "piecesPerBox", "label": "Pieces per Box", "type": "number", "defaultValue": "0" },
+        { "key": "boxesPerCarton", "label": "Boxes per Carton", "type": "number", "defaultValue": "0" },
         { "key": "brand", "label": "Brand" },
         { "key": "costPrice", "label": "Cost Price", "type": "currency", "defaultValue": "0" },
         { "key": "salePrice", "label": "Sales Price", "type": "currency", "defaultValue": "0" },
@@ -901,6 +944,51 @@
       ]
     },
     {
+      "id": "accounting-tax-schedules",
+      "title": "Tax Schedules",
+      "description": "Configure GST and ADT rates by schedule for products and sales.",
+      "storageFile": "tax-schedules.json",
+      "fields": [
+        { "key": "scheduleName", "label": "Schedule Name", "required": true },
+        { "key": "scheduleCode", "label": "Code", "required": true },
+        { "key": "sortOrder", "label": "Sort Order", "type": "number", "defaultValue": "0" },
+        { "key": "description", "label": "Description", "type": "textarea" },
+        { "key": "gstRateFiler", "label": "GST (Filer)", "type": "number", "defaultValue": "0" },
+        { "key": "gstRateNonFiler", "label": "GST (Non-Filer)", "type": "number", "defaultValue": "0" },
+        { "key": "adtRateFiler", "label": "ADT (Filer)", "type": "number", "defaultValue": "0" },
+        { "key": "adtRateNonFiler", "label": "ADT (Non-Filer)", "type": "number", "defaultValue": "0" },
+        { "key": "isDefault", "label": "Default", "type": "enum", "options": ["Yes", "No"], "defaultValue": "No" },
+        { "key": "status", "label": "Status", "type": "enum", "options": ["Active", "Inactive"], "defaultValue": "Active" }
+      ],
+      "searchFields": ["scheduleName", "scheduleCode", "description"],
+      "filterFields": ["status", "isDefault"],
+      "summaryMetrics": [
+        { "key": "total", "label": "Schedules", "type": "count" },
+        { "key": "active", "label": "Active", "type": "count", "field": "status", "equals": "Active" }
+      ]
+    },
+    {
+      "id": "accounting-fiscal-years",
+      "title": "Fiscal Years",
+      "description": "Manage fiscal periods. Only one year can be active at a time.",
+      "storageFile": "fiscal-years.json",
+      "fields": [
+        { "key": "yearName", "label": "Year Name", "required": true },
+        { "key": "startDate", "label": "Start Date", "type": "date", "required": true },
+        { "key": "endDate", "label": "End Date", "type": "date", "required": true },
+        { "key": "status", "label": "Status", "type": "enum", "options": ["Active", "Inactive"], "defaultValue": "Inactive" },
+        { "key": "isActive", "label": "Is Active", "type": "enum", "options": ["Active", "Inactive"], "defaultValue": "Inactive" },
+        { "key": "isClosed", "label": "Is Closed", "type": "enum", "options": ["Open", "Closed"], "defaultValue": "Open" },
+        { "key": "notes", "label": "Notes", "type": "textarea" }
+      ],
+      "searchFields": ["yearName", "notes"],
+      "filterFields": ["status", "isActive", "isClosed"],
+      "summaryMetrics": [
+        { "key": "total", "label": "Fiscal Years", "type": "count" },
+        { "key": "active", "label": "Active Year", "type": "count", "field": "isActive", "equals": "Active" }
+      ]
+    },
+    {
       "id": "accounting-fiscal-years",
       "title": "Fiscal Years",
       "description": "Manage fiscal periods. Only one year can be active at a time.",
@@ -1001,6 +1089,62 @@
       "fields": [{ "key": "reportName", "label": "Report Name" }]
     },
     {
+      "id": "reports-ageing-balances",
+      "title": "Ageing Balances Report",
+      "description": "Receivable and payable ageing with invoice-level detail and location filters.",
+      "storageFile": "reports-ageing-balances.json",
+      "fields": [{ "key": "reportName", "label": "Report Name" }]
+    },
+    {
+      "id": "reports-stock-detail",
+      "title": "Stock Report",
+      "description": "Stock movement summary by SKU and location.",
+      "storageFile": "reports-stock-detail.json",
+      "fields": [{ "key": "reportName", "label": "Report Name" }]
+    },
+    {
+      "id": "reports-sales-representative",
+      "title": "Sales Representative Report",
+      "description": "Sales activity by representative, manager, and location.",
+      "storageFile": "reports-sales-representative.json",
+      "fields": [{ "key": "reportName", "label": "Report Name" }]
+    },
+    {
+      "id": "reports-sell-payment",
+      "title": "Sell Payment Report",
+      "description": "Customer payment collection report.",
+      "storageFile": "reports-sell-payment.json",
+      "fields": [{ "key": "reportName", "label": "Report Name" }]
+    },
+    {
+      "id": "reports-payable-receivable",
+      "title": "Payable / Receivable Detail",
+      "description": "Outstanding invoices and opening balances by party.",
+      "storageFile": "reports-payable-receivable.json",
+      "fields": [{ "key": "reportName", "label": "Report Name" }]
+    },
+    {
+      "id": "reports-cash-flow",
+      "title": "Cash Flow Report",
+      "description": "Cash and bank movement from journal vouchers.",
+      "storageFile": "reports-cash-flow.json",
+      "fields": [{ "key": "reportName", "label": "Report Name" }]
+    },
+    {
+      "id": "reports-product-sales",
+      "title": "Product Sales Report",
+      "description": "Line-level product sales analysis.",
+      "storageFile": "reports-product-sales.json",
+      "fields": [{ "key": "reportName", "label": "Report Name" }]
+    },
+    {
+      "id": "reports-product-purchase",
+      "title": "Product Purchase Report",
+      "description": "Line-level product purchase analysis.",
+      "storageFile": "reports-product-purchase.json",
+      "fields": [{ "key": "reportName", "label": "Report Name" }]
+    },
+    {
       "id": "reports-sales",
       "title": "Sales Reports",
       "description": "Saved sales report presets and outputs.",
@@ -1040,6 +1184,50 @@
       "summaryMetrics": [
         { "key": "total", "label": "Total", "type": "count" },
         { "key": "active", "label": "Active", "type": "count", "field": "status", "equals": "Active" }
+      ]
+    },
+    {
+      "id": "settings-load-form-control",
+      "title": "Load Form Controls",
+      "description": "Enable or disable Load Form workflow and invoice delivery status visibility.",
+      "storageFile": "settings-load-form-control.json",
+      "fields": [
+        {
+          "key": "loadFormEnabled",
+          "label": "Enable Load Form and Invoice Delivery Status",
+          "type": "bool",
+          "defaultValue": "true"
+        }
+      ],
+      "summaryMetrics": [
+        { "key": "total", "label": "Total", "type": "count" }
+      ]
+    },
+    {
+      "id": "settings-delivery-statuses",
+      "title": "Delivery Statuses",
+      "description": "Delivery status options used on sales invoices and load forms.",
+      "storageFile": "delivery-statuses.json",
+      "fields": [
+        { "key": "statusName", "label": "Status Name", "required": true },
+        { "key": "description", "label": "Description" },
+        {
+          "key": "status",
+          "label": "Active",
+          "type": "enum",
+          "options": ["Active", "Inactive"],
+          "defaultValue": "Active"
+        },
+        { "key": "isDefault", "label": "Default for New Invoices", "type": "bool", "defaultValue": "false" },
+        { "key": "eligibleForLoadForm", "label": "Show in Load Form", "type": "bool", "defaultValue": "false" },
+        { "key": "systemTag", "label": "System Tag" }
+      ],
+      "searchFields": ["statusName", "description", "systemTag"],
+      "filterFields": ["status", "eligibleForLoadForm"],
+      "summaryMetrics": [
+        { "key": "total", "label": "Total", "type": "count" },
+        { "key": "active", "label": "Active", "type": "count", "field": "status", "equals": "Active" },
+        { "key": "loadForm", "label": "Load Form", "type": "count", "field": "eligibleForLoadForm", "equals": "true" }
       ]
     },
     {

@@ -3,6 +3,7 @@ using System.Data;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using AsapErpClone.Wpf.Models;
 using AsapErpClone.Wpf.Services;
 
@@ -18,8 +19,10 @@ public partial class SalesWizardWindow : Window
     private readonly LocationLookupService _locationLookup;
     private readonly PaymentAccountLookupService _paymentAccountLookup;
     private readonly SalesPersonLookupService _salesPersonLookup;
+    private readonly DeliveryStatusLookupService _deliveryStatusLookup;
     private readonly SalesStockAvailabilityService _stockAvailability;
     private readonly SalesOrderFulfillmentService _salesOrderFulfillment;
+    private readonly ProductUnitConversionService _unitConversion;
     private readonly ModuleSchemaCatalog _schemaCatalog;
     private readonly TaxScheduleService _taxScheduleService;
     private readonly Dictionary<string, ProductCatalogItem> _productLookup = new(StringComparer.OrdinalIgnoreCase);
@@ -36,6 +39,8 @@ public partial class SalesWizardWindow : Window
     private bool _linesLoadedFromOrder;
     private bool _suppressSalesOrderSelection;
     private List<PendingSalesOrderOption> _pendingSalesOrders = [];
+
+    public IReadOnlyList<string> UnitOptions { get; private set; } = [];
 
     public SalesWizardWindow(
         bool isEditMode,
@@ -55,10 +60,13 @@ public partial class SalesWizardWindow : Window
         _schemaCatalog = new ConfigurationService(AppContext.BaseDirectory).LoadSchemaCatalog();
         _locationLookup = new LocationLookupService(_recordStore);
         _salesPersonLookup = new SalesPersonLookupService(_recordStore);
+        _deliveryStatusLookup = new DeliveryStatusLookupService(_recordStore, _schemaCatalog);
         _paymentAccountLookup = new PaymentAccountLookupService(_recordStore, _schemaCatalog);
         _stockAvailability = new SalesStockAvailabilityService(_recordStore, _schemaCatalog);
         _salesOrderFulfillment = new SalesOrderFulfillmentService(_recordStore, _lineStore, _schemaCatalog);
+        _unitConversion = new ProductUnitConversionService(_recordStore, _schemaCatalog);
         _taxScheduleService = new TaxScheduleService(_recordStore, _schemaCatalog);
+        UnitOptions = _unitConversion.GetSelectableUnitNames();
 
         HeaderTitleText.Text = isViewOnly
             ? "View Invoice"
@@ -69,6 +77,7 @@ public partial class SalesWizardWindow : Window
         LoadProductOptions();
         LoadLocationOptions();
         LoadSalesPersonOptions();
+        LoadDeliveryStatusOptions();
         _paymentAccountLookup.BindPaymentAccountComboBox(PaymentAccountComboBox);
         if (_isEditMode)
         {
@@ -98,6 +107,7 @@ public partial class SalesWizardWindow : Window
                 _lines.Add(line);
             }
 
+            NormalizeLoadedLineUnits();
             _linesLoadedFromOrder = !string.IsNullOrWhiteSpace(_linkedSalesOrderNo);
             RefreshInvoiceItemsGrid();
             ConfigureSalesOrderComboForCurrentMode();
@@ -197,6 +207,7 @@ public partial class SalesWizardWindow : Window
         InvoiceDatePicker.SelectedDate = DateTime.Today;
         LocationComboBox.Text = _locationLookup.ResolveDefaultLocation();
         _salesPersonLookup.BindSalesPersonComboBox(SalesPersonComboBox);
+        _deliveryStatusLookup.BindDeliveryStatusComboBox(DeliveryStatusComboBox);
         TermDaysTextBox.Text = "0";
         ShippingChargesTextBox.Text = "0";
         DiscountTextBox.Text = "0";
@@ -228,6 +239,9 @@ public partial class SalesWizardWindow : Window
         }
 
         _salesPersonLookup.BindSalesPersonComboBox(SalesPersonComboBox, salesRep);
+        _deliveryStatusLookup.BindDeliveryStatusComboBox(
+            DeliveryStatusComboBox,
+            GetValue(values, "deliveryStatus", _deliveryStatusLookup.ResolveDefaultStatusName()));
         _savedStatus = GetValue(values, "status", "Draft");
 
         ShippingChargesTextBox.Text = GetValue(values, "shippingCharges", "0");
@@ -261,7 +275,13 @@ public partial class SalesWizardWindow : Window
     private void LoadSalesPersonOptions() =>
         _salesPersonLookup.BindSalesPersonComboBox(SalesPersonComboBox);
 
+    private void LoadDeliveryStatusOptions() =>
+        _deliveryStatusLookup.BindDeliveryStatusComboBox(DeliveryStatusComboBox);
+
     private static string GetSalesPersonValue(ComboBox combo) =>
+        combo.SelectedItem?.ToString()?.Trim() ?? combo.Text.Trim();
+
+    private static string GetDeliveryStatusValue(ComboBox combo) =>
         combo.SelectedItem?.ToString()?.Trim() ?? combo.Text.Trim();
 
     private void LoadCustomerOptions()
@@ -316,6 +336,8 @@ public partial class SalesWizardWindow : Window
                     Sku = row.Table.Columns.Contains("sku") ? row["sku"]?.ToString()?.Trim() ?? string.Empty : string.Empty,
                     HsCode = row.Table.Columns.Contains("hscCode") ? row["hscCode"]?.ToString()?.Trim() ?? string.Empty : string.Empty,
                     Unit = row.Table.Columns.Contains("unit") ? row["unit"]?.ToString()?.Trim() ?? string.Empty : string.Empty,
+                    PiecesPerBox = row.Table.Columns.Contains("piecesPerBox") ? ParseDecimal(row["piecesPerBox"]?.ToString()) : 0m,
+                    BoxesPerCarton = row.Table.Columns.Contains("boxesPerCarton") ? ParseDecimal(row["boxesPerCarton"]?.ToString()) : 0m,
                     CostPrice = row.Table.Columns.Contains("costPrice") ? ParseDecimal(row["costPrice"]?.ToString()) : 0m,
                     SalePrice = row.Table.Columns.Contains("salePrice") ? ParseDecimal(row["salePrice"]?.ToString()) : 0m,
                     TaxSchedule = row.Table.Columns.Contains("taxSchedule") ? row["taxSchedule"]?.ToString()?.Trim() ?? string.Empty : string.Empty
@@ -498,6 +520,7 @@ public partial class SalesWizardWindow : Window
 
         _lines = new ObservableCollection<DocumentLine>(
             orderLines.Select((line, index) => CloneLineForInvoice(line, invoiceNo, index + 1, location)));
+        NormalizeLoadedLineUnits();
         _linesLoadedFromOrder = true;
         RefreshInvoiceItemsGrid();
         RefreshLineTaxRates();
@@ -751,7 +774,8 @@ public partial class SalesWizardWindow : Window
             Quantity = 1,
             UnitPrice = 0,
             UnitCost = 0,
-            UnitName = "Pcs",
+            UnitName = _unitConversion.ResolveDefaultUnitName(),
+            ConversionFactor = _unitConversion.ResolveConversionFactor(_unitConversion.ResolveDefaultUnitName()),
             Warehouse = LocationComboBox.Text.Trim()
         });
         _linesLoadedFromOrder = false;
@@ -792,8 +816,58 @@ public partial class SalesWizardWindow : Window
         _lines = string.IsNullOrWhiteSpace(invoiceNo)
             ? new ObservableCollection<DocumentLine>()
             : new ObservableCollection<DocumentLine>(_lineStore.Load("sales-lines.json", invoiceNo));
+        NormalizeLoadedLineUnits();
         UpdateAvailableQuantities();
         RefreshInvoiceItemsGrid();
+    }
+
+    private void NormalizeLoadedLineUnits()
+    {
+        foreach (var line in _lines)
+        {
+            if (string.IsNullOrWhiteSpace(line.UnitName))
+            {
+                line.UnitName = _unitConversion.ResolveDefaultUnitName();
+            }
+
+            var pack = ResolveLinePackProfile(line);
+            line.ConversionFactor = _unitConversion.ResolveConversionFactor(
+                line.UnitName,
+                pack,
+                ResolveProductBaseUnit(line));
+        }
+    }
+
+    private ProductPackProfile ResolveLinePackProfile(DocumentLine line)
+    {
+        if (_productRowsByName.TryGetValue(line.ProductName, out var productRow))
+        {
+            return _unitConversion.ResolvePackProfile(productRow);
+        }
+
+        if (_productLookup.TryGetValue(line.ProductName, out var product))
+        {
+            return _unitConversion.ResolvePackProfile(product.PiecesPerBox, product.BoxesPerCarton);
+        }
+
+        return ProductPackProfile.Empty;
+    }
+
+    private static bool IsPackSaleUnit(string? unitName) =>
+        !string.IsNullOrWhiteSpace(unitName) &&
+        (unitName.Contains("box", StringComparison.OrdinalIgnoreCase) ||
+         unitName.Contains("carton", StringComparison.OrdinalIgnoreCase) ||
+         unitName.Contains("ctn", StringComparison.OrdinalIgnoreCase));
+
+    private string? ResolveProductBaseUnit(DocumentLine line)
+    {
+        if (_productLookup.TryGetValue(line.ProductName, out var product) &&
+            !string.IsNullOrWhiteSpace(product.Unit))
+        {
+            return product.Unit;
+        }
+
+        return null;
     }
 
     private void RefreshInvoiceItemsGrid() =>
@@ -802,13 +876,47 @@ public partial class SalesWizardWindow : Window
     private void ScheduleInvoiceItemsGridRefresh() =>
         DataGridRefreshHelper.ScheduleRefresh(InvoiceItemsGrid, _lines, Dispatcher);
 
+    private void InvoiceItemsGrid_OnGotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (e.NewFocus is DataGridCell cell && !cell.IsEditing && !cell.IsReadOnly)
+        {
+            InvoiceItemsGrid.BeginEdit(e);
+        }
+    }
+
+    private void InvoiceItemsGrid_OnPreviewMouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        var cell = FindVisualParent<DataGridCell>(e.OriginalSource as DependencyObject);
+        if (cell != null && !cell.IsEditing && !cell.IsReadOnly)
+        {
+            InvoiceItemsGrid.CurrentCell = new DataGridCellInfo(cell.DataContext, cell.Column);
+            InvoiceItemsGrid.BeginEdit();
+        }
+    }
+
+    private static T? FindVisualParent<T>(DependencyObject? child) where T : DependencyObject
+    {
+        while (child != null)
+        {
+            if (child is T t) return t;
+            child = System.Windows.Media.VisualTreeHelper.GetParent(child);
+        }
+        return null;
+    }
+
     private void InvoiceItemsGrid_OnCellEditEnding(object sender, System.Windows.Controls.DataGridCellEditEndingEventArgs e)
     {
-        if (e.EditingElement is System.Windows.Controls.ComboBox combo)
+        if (e.EditAction == DataGridEditAction.Cancel)
         {
-            combo.GetBindingExpression(System.Windows.Controls.ComboBox.TextProperty)?.UpdateSource();
-            if (e.Row.Item is DocumentLine line)
+            return;
+        }
+
+        if (e.EditingElement is System.Windows.Controls.ComboBox combo && e.Row.Item is DocumentLine line)
+        {
+            var header = e.Column.Header?.ToString();
+            if (string.Equals(header, "Product", StringComparison.OrdinalIgnoreCase))
             {
+                combo.GetBindingExpression(System.Windows.Controls.ComboBox.TextProperty)?.UpdateSource();
                 ApplyProductText(line, combo.Text);
             }
         }
@@ -823,17 +931,28 @@ public partial class SalesWizardWindow : Window
         }), System.Windows.Threading.DispatcherPriority.Background);
     }
 
-    private void ProductComboBox_OnSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    private void ProductComboBox_OnDropDownClosed(object sender, EventArgs e)
     {
-        ApplySelectedProduct(sender);
+        if (sender is not System.Windows.Controls.ComboBox combo || combo.DataContext is not DocumentLine line)
+        {
+            return;
+        }
+
+        if (combo.SelectedItem is null && string.IsNullOrWhiteSpace(combo.Text))
+        {
+            return;
+        }
+
+        combo.GetBindingExpression(System.Windows.Controls.ComboBox.TextProperty)?.UpdateSource();
+        ApplyProductText(line, combo.Text);
+        NormalizeLineNumbers();
+        UpdateAvailableQuantities();
+        UpdateLineSummary();
+        RecalculateTotals();
+        ScheduleInvoiceItemsGridRefresh();
     }
 
     private void ProductComboBox_OnLostFocus(object sender, RoutedEventArgs e)
-    {
-        ApplySelectedProduct(sender);
-    }
-
-    private void ApplySelectedProduct(object sender)
     {
         if (sender is not System.Windows.Controls.ComboBox combo || combo.DataContext is not DocumentLine line)
         {
@@ -844,6 +963,78 @@ public partial class SalesWizardWindow : Window
         ApplyProductText(line, combo.Text);
         NormalizeLineNumbers();
         UpdateAvailableQuantities();
+        UpdateLineSummary();
+        RecalculateTotals();
+        ScheduleInvoiceItemsGridRefresh();
+    }
+
+    private void UnitComboBox_OnDropDownOpened(object sender, EventArgs e)
+    {
+        if (sender is System.Windows.Controls.ComboBox combo && combo.DataContext is DocumentLine line)
+        {
+            combo.Tag = line.UnitName;
+        }
+    }
+
+    private void UnitComboBox_OnDropDownClosed(object sender, EventArgs e)
+    {
+        if (sender is not System.Windows.Controls.ComboBox combo || combo.DataContext is not DocumentLine line)
+        {
+            return;
+        }
+
+        var selected = combo.SelectedItem?.ToString();
+        if (string.IsNullOrWhiteSpace(selected))
+        {
+            return;
+        }
+
+        var previousUnit = combo.Tag?.ToString();
+        combo.Tag = null;
+        ApplyUnitToLine(line, selected, previousUnit);
+    }
+
+    private void UnitComboBox_OnLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.ComboBox combo || combo.DataContext is not DocumentLine line)
+        {
+            return;
+        }
+
+        ApplyUnitToLine(line, combo.SelectedItem?.ToString(), combo.Tag?.ToString());
+        combo.Tag = null;
+    }
+
+    private void ApplyUnitToLine(DocumentLine line, string? selectedUnit, string? previousUnit = null)
+    {
+        if (string.IsNullOrWhiteSpace(selectedUnit))
+        {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(previousUnit))
+        {
+            line.UnitName = previousUnit.Trim();
+        }
+
+        _productLookup.TryGetValue(line.ProductName, out var product);
+        var pack = ResolveLinePackProfile(line);
+        var productSalePrice = product?.SalePrice > 0 ? product.SalePrice : (decimal?)null;
+
+        // Recompute unit price from the product's base sale unit whenever available.
+        // This avoids stale rates caused by DataGrid/ComboBox event ordering.
+        if (productSalePrice is > 0)
+        {
+            line.UnitPrice = 0;
+        }
+
+        _unitConversion.ApplyUnitToLine(
+            line,
+            selectedUnit,
+            productSalePrice,
+            product?.Unit,
+            pack);
+
         UpdateLineSummary();
         RecalculateTotals();
         ScheduleInvoiceItemsGridRefresh();
@@ -866,15 +1057,13 @@ public partial class SalesWizardWindow : Window
         line.ProductName = product.Name;
         line.Sku = product.Sku;
         line.HsCode = product.HsCode;
-        if (!string.IsNullOrWhiteSpace(product.Unit))
-        {
-            line.UnitName = product.Unit;
-        }
-
-        if (line.UnitPrice <= 0)
-        {
-            line.UnitPrice = product.SalePrice > 0 ? product.SalePrice : product.CostPrice;
-        }
+        var pack = _unitConversion.ResolvePackProfile(product.PiecesPerBox, product.BoxesPerCarton);
+        var unitToApply = IsPackSaleUnit(line.UnitName)
+            ? line.UnitName!
+            : _unitConversion.ResolveDefaultUnitName(product.Unit);
+        var salePrice = product.SalePrice > 0 ? product.SalePrice : product.CostPrice;
+        line.UnitPrice = 0;
+        _unitConversion.ApplyUnitToLine(line, unitToApply, salePrice, product.Unit, pack);
 
         if (line.UnitCost <= 0 && product.CostPrice > 0)
         {
@@ -931,7 +1120,8 @@ public partial class SalesWizardWindow : Window
         }
 
         var totals = _calculationService.Calculate(_lines, 0, 0);
-        LineSummaryText.Text = $"{_lines.Count} item(s), Qty {totals.TotalQuantity:0.##}, Subtotal {totals.Subtotal:0.00}";
+        var baseQty = _lines.Sum(DocumentLineQuantityHelper.GetBaseQuantity);
+        LineSummaryText.Text = $"{_lines.Count} item(s), Qty {totals.TotalQuantity:0.##}, Base units {baseQty:0.##}, Subtotal {totals.Subtotal:0.00}";
     }
 
     private void RecalculateTotals()
@@ -1067,8 +1257,8 @@ public partial class SalesWizardWindow : Window
             total = 0;
         }
 
-        var qty = _lines.Sum(line => line.Quantity);
-        var costTotal = _lines.Sum(line => line.Quantity * line.UnitCost);
+        var qty = _lines.Sum(DocumentLineQuantityHelper.GetBaseQuantity);
+        var costTotal = _lines.Sum(line => DocumentLineQuantityHelper.GetBaseQuantity(line) * line.UnitCost);
         var first = _lines.FirstOrDefault();
 
         Values["invoiceNo"] = invoiceNo;
@@ -1081,6 +1271,17 @@ public partial class SalesWizardWindow : Window
         Values["termDays"] = TermDaysTextBox.Text.Trim();
         Values["warehouse"] = location;
         Values["salesRep"] = GetSalesPersonValue(SalesPersonComboBox);
+        Values["deliveryStatus"] = GetDeliveryStatusValue(DeliveryStatusComboBox);
+        if (string.IsNullOrWhiteSpace(Values["deliveryStatus"]))
+        {
+            Values["deliveryStatus"] = _deliveryStatusLookup.ResolveDefaultStatusName();
+        }
+
+        if (string.IsNullOrWhiteSpace(GetValue(Values, "loadFormNo")))
+        {
+            Values["loadFormNo"] = string.Empty;
+        }
+
         Values["status"] = string.IsNullOrWhiteSpace(_savedStatus) ? "Draft" : _savedStatus;
 
         Values["shippingCharges"] = shipping.ToString("0.00", CultureInfo.InvariantCulture);
@@ -1142,6 +1343,7 @@ public partial class SalesWizardWindow : Window
             : paymentAmount > 0
                 ? "Partial"
                 : "Unpaid";
+
         Values["postingStatus"] = "Draft";
 
         if (first is not null)
@@ -1187,6 +1389,10 @@ public partial class SalesWizardWindow : Window
         public string HsCode { get; init; } = string.Empty;
 
         public string Unit { get; init; } = string.Empty;
+
+        public decimal PiecesPerBox { get; init; }
+
+        public decimal BoxesPerCarton { get; init; }
 
         public decimal CostPrice { get; init; }
 

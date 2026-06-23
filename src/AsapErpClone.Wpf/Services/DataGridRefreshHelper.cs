@@ -62,6 +62,26 @@ public static class DataGridRefreshHelper
             DispatcherPriority.ApplicationIdle);
     }
 
+    public static void CommitEditAndRefresh(DataGrid grid, object? itemsSource)
+    {
+        if (itemsSource is null)
+        {
+            return;
+        }
+
+        try
+        {
+            grid.CommitEdit(DataGridEditingUnit.Cell, true);
+            grid.CommitEdit(DataGridEditingUnit.Row, true);
+        }
+        catch (InvalidOperationException)
+        {
+            // Row is not in edit mode.
+        }
+
+        RefreshItems(grid, itemsSource);
+    }
+
     private static bool IsInEditTransaction(object itemsSource)
     {
         if (CollectionViewSource.GetDefaultView(itemsSource) is IEditableCollectionView editableView)

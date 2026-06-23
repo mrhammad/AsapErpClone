@@ -213,6 +213,11 @@ public sealed class PendingSalesOrderItem
                 parts.Add(OrderTotal.ToString("0.00", CultureInfo.InvariantCulture));
             }
 
+            if (OrderDate.HasValue)
+            {
+                parts.Add(OrderDate.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            }
+
             return string.Join(" · ", parts);
         }
     }

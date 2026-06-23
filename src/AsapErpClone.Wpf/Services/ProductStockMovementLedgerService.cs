@@ -32,7 +32,9 @@ public sealed class ProductStockMovementLedgerService
         var toDate = request.ToDate.Date.AddDays(1).AddTicks(-1);
 
         var rawEntries = CollectEntries(sku, locationFilter).ToList();
-        var openingBalance = ComputeBalanceBefore(rawEntries, fromDate);
+        var currentStock = GetCurrentStockQuantity(sku, locationFilter);
+        var untrackedBaseline = currentStock - ComputeNetQuantity(rawEntries);
+        var openingBalance = untrackedBaseline + ComputeBalanceBefore(rawEntries, fromDate);
         var rangeEntries = rawEntries
             .Where(entry => entry.OccurredAt >= fromDate && entry.OccurredAt <= toDate)
             .OrderBy(entry => entry.OccurredAt)
@@ -81,7 +83,6 @@ public sealed class ProductStockMovementLedgerService
         });
 
         var typeSummaries = BuildTypeSummaries(rangeEntries);
-        var currentStock = GetCurrentStockQuantity(sku, locationFilter);
 
         return new StockMovementLedgerResult
         {
@@ -594,6 +595,17 @@ public sealed class ProductStockMovementLedgerService
         }
 
         return balance;
+    }
+
+    private static decimal ComputeNetQuantity(IReadOnlyList<MovementEntry> entries)
+    {
+        decimal net = 0;
+        foreach (var entry in entries)
+        {
+            net += entry.QtyIn - entry.QtyOut;
+        }
+
+        return net;
     }
 
     private static string BuildPurchasePartyNote(DataRow row)

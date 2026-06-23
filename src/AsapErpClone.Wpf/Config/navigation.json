@@ -21,6 +21,7 @@
       { "title": "Invoices", "moduleId": "sales-list" },
       { "title": "Sales Orders", "moduleId": "sales-orders" },
       { "title": "Sales Returns", "moduleId": "sales-returns" },
+      { "title": "Load Form", "moduleId": "load-forms" },
       { "title": "Point of Sale (POS)", "moduleId": "sales-pos" }
     ]
   },
@@ -115,6 +116,8 @@
       { "title": "Company Settings", "moduleId": "admin-company-settings" },
       { "title": "Prefix Setup", "moduleId": "settings-prefixes" },
       { "title": "Sales Persons", "moduleId": "settings-sales-persons" },
+      { "title": "Load Form Controls", "moduleId": "settings-load-form-control" },
+      { "title": "Delivery Statuses", "moduleId": "settings-delivery-statuses" },
       { "title": "Users", "moduleId": "admin-users" }
     ]
   }

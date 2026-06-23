@@ -1,11 +1,16 @@
 using System.Windows;
 using AsapErpClone.Wpf.Services;
 using AsapErpClone.Wpf.Views;
+using QuestPDF.Infrastructure;
 
 namespace AsapErpClone.Wpf;
 
 public partial class App : Application
 {
+    static App()
+    {
+        QuestPDF.Settings.License = LicenseType.Community;
+    }
     private void Application_Startup(object sender, StartupEventArgs e)
     {
         ShutdownMode = ShutdownMode.OnExplicitShutdown;

@@ -112,7 +112,7 @@ public sealed class SalesStockAvailabilityService
 
         var existingQty = currentCartLines
             .Where(line => line.Sku.Equals(sku, StringComparison.OrdinalIgnoreCase))
-            .Sum(line => line.Quantity);
+            .Sum(DocumentLineQuantityHelper.GetBaseQuantity);
 
         var requested = existingQty + additionalQuantity;
         var available = GetAvailableQuantity(sku, location);
@@ -208,7 +208,7 @@ public sealed class SalesStockAvailabilityService
                 totals[key] = requirement;
             }
 
-            requirement.Quantity += line.Quantity;
+            requirement.Quantity += DocumentLineQuantityHelper.GetBaseQuantity(line);
             if (string.IsNullOrWhiteSpace(requirement.ProductName) && !string.IsNullOrWhiteSpace(line.ProductName))
             {
                 requirement.ProductName = line.ProductName;
