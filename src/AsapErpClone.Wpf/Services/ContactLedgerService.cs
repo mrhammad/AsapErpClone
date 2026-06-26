@@ -28,12 +28,7 @@ public sealed class ContactLedgerService
 
     public ContactLedgerResult Build(IDictionary<string, string> contactValues)
     {
-        var contactName = ReadValue(contactValues, "contactName");
-        if (string.IsNullOrWhiteSpace(contactName))
-        {
-            contactName = ReadValue(contactValues, "businessName");
-        }
-
+        var contactName = ContactPartyMatcher.ResolveLedgerName(contactValues);
         var contactType = ReadValue(contactValues, "contactType", "Customer");
         var isCustomer = IsCustomerRole(contactType);
         var isSupplier = IsSupplierRole(contactType);
@@ -61,14 +56,14 @@ public sealed class ContactLedgerService
 
         if (isCustomer)
         {
-            rawEntries.AddRange(BuildCustomerSalesEntries(contactName));
-            rawEntries.AddRange(BuildCustomerReturnEntries(contactName));
+            rawEntries.AddRange(BuildCustomerSalesEntries(contactValues));
+            rawEntries.AddRange(BuildCustomerReturnEntries(contactValues));
         }
 
         if (isSupplier)
         {
-            rawEntries.AddRange(BuildSupplierPurchaseEntries(contactName));
-            rawEntries.AddRange(BuildSupplierReturnEntries(contactName));
+            rawEntries.AddRange(BuildSupplierPurchaseEntries(contactValues));
+            rawEntries.AddRange(BuildSupplierReturnEntries(contactValues));
         }
 
         var sorted = rawEntries
@@ -146,7 +141,7 @@ public sealed class ContactLedgerService
         }
     }
 
-    private IEnumerable<LedgerEntry> BuildCustomerSalesEntries(string contactName)
+    private IEnumerable<LedgerEntry> BuildCustomerSalesEntries(IDictionary<string, string> contactValues)
     {
         var schema = _schemaCatalog.GetSchemaOrDefault("sales-list", "Sales Invoices");
         var table = _recordStore.Load(schema);
@@ -154,12 +149,12 @@ public sealed class ContactLedgerService
 
         foreach (DataRow row in table.Rows)
         {
-            if (!ReadText(row, "customer").Equals(contactName, StringComparison.OrdinalIgnoreCase))
+            if (!ContactPartyMatcher.MatchesContact(contactValues, ReadText(row, "customer")))
             {
                 continue;
             }
 
-            if (!ReportDataHelper.IsPosted(row))
+            if (!ReportDataHelper.IsPartyLedgerDocument(row))
             {
                 continue;
             }
@@ -172,10 +167,11 @@ public sealed class ContactLedgerService
             }
 
             var invoiceAt = ResolveDateTime(row, "invoiceDate");
+            var entryType = ReportDataHelper.IsPosted(row) ? "INVOICE" : "DRAFT INVOICE";
             yield return new LedgerEntry(
                 invoiceAt,
                 0,
-                "INVOICE",
+                entryType,
                 invoiceNo,
                 Debit: total,
                 Credit: 0);
@@ -196,14 +192,14 @@ public sealed class ContactLedgerService
         }
     }
 
-    private IEnumerable<LedgerEntry> BuildCustomerReturnEntries(string contactName)
+    private IEnumerable<LedgerEntry> BuildCustomerReturnEntries(IDictionary<string, string> contactValues)
     {
         var schema = _schemaCatalog.GetSchemaOrDefault("sales-returns", "Sales Returns");
         var table = _recordStore.Load(schema);
 
         foreach (DataRow row in table.Rows)
         {
-            if (!ReadText(row, "customer").Equals(contactName, StringComparison.OrdinalIgnoreCase))
+            if (!ContactPartyMatcher.MatchesContact(contactValues, ReadText(row, "customer")))
             {
                 continue;
             }
@@ -230,7 +226,7 @@ public sealed class ContactLedgerService
         }
     }
 
-    private IEnumerable<LedgerEntry> BuildSupplierPurchaseEntries(string contactName)
+    private IEnumerable<LedgerEntry> BuildSupplierPurchaseEntries(IDictionary<string, string> contactValues)
     {
         var schema = _schemaCatalog.GetSchemaOrDefault("purchases-list", "Purchases");
         var table = _recordStore.Load(schema);
@@ -238,12 +234,12 @@ public sealed class ContactLedgerService
 
         foreach (DataRow row in table.Rows)
         {
-            if (!ReadText(row, "supplier").Equals(contactName, StringComparison.OrdinalIgnoreCase))
+            if (!ContactPartyMatcher.MatchesContact(contactValues, ReadText(row, "supplier")))
             {
                 continue;
             }
 
-            if (!ReportDataHelper.IsPosted(row))
+            if (!ReportDataHelper.IsPartyLedgerDocument(row))
             {
                 continue;
             }
@@ -256,10 +252,11 @@ public sealed class ContactLedgerService
             }
 
             var purchaseAt = ResolveDateTime(row, "purchaseDate");
+            var entryType = ReportDataHelper.IsPosted(row) ? "PURCHASE" : "DRAFT PURCHASE";
             yield return new LedgerEntry(
                 purchaseAt,
                 0,
-                "PURCHASE",
+                entryType,
                 purchaseNo,
                 Debit: 0,
                 Credit: total);
@@ -420,14 +417,14 @@ public sealed class ContactLedgerService
         !string.IsNullOrWhiteSpace(method) &&
         method.Contains("cheque", StringComparison.OrdinalIgnoreCase);
 
-    private IEnumerable<LedgerEntry> BuildSupplierReturnEntries(string contactName)
+    private IEnumerable<LedgerEntry> BuildSupplierReturnEntries(IDictionary<string, string> contactValues)
     {
         var schema = _schemaCatalog.GetSchemaOrDefault("purchase-returns", "Purchase Returns");
         var table = _recordStore.Load(schema);
 
         foreach (DataRow row in table.Rows)
         {
-            if (!ReadText(row, "supplier").Equals(contactName, StringComparison.OrdinalIgnoreCase))
+            if (!ContactPartyMatcher.MatchesContact(contactValues, ReadText(row, "supplier")))
             {
                 continue;
             }

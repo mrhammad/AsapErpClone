@@ -226,12 +226,7 @@ public sealed class ReportLookupService
         return value.Trim();
     }
 
-    private static string ResolveContactName(DataRow row)
-    {
-        var business = ReportDataHelper.ReadText(row, "businessName");
-        var contact = ReportDataHelper.ReadText(row, "contactName");
-        return !string.IsNullOrWhiteSpace(business) ? business : contact;
-    }
+    private static string ResolveContactName(DataRow row) => ContactPartyMatcher.ResolveDisplayName(row);
 
     public sealed class ContactInfo
     {

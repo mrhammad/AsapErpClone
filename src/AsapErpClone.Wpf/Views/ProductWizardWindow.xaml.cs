@@ -12,11 +12,15 @@ namespace AsapErpClone.Wpf.Views;
 public partial class ProductWizardWindow : Window
 {
     private readonly bool _isEditMode;
+    private string _loadedParentSku = string.Empty;
+    private string _productCodeBeforeEdit = string.Empty;
     private readonly LocationLookupService _locationLookup;
     private readonly ProductMasterLookupService _productMasterLookup;
     private readonly ProductLocationInventoryService _productLocationInventory;
+    private readonly ProductVariantService _productVariantService;
     private readonly TaxScheduleService _taxScheduleService;
     private readonly ObservableCollection<ProductLocationInventoryRow> _locationInventoryRows = [];
+    private readonly ObservableCollection<ProductVariantRow> _variantRows = [];
     private readonly Dictionary<string, CheckBox> _locationCheckboxes = new(StringComparer.OrdinalIgnoreCase);
     private string _imageDataBase64 = string.Empty;
     private string _imageFileName = string.Empty;
@@ -30,12 +34,15 @@ public partial class ProductWizardWindow : Window
         _locationLookup = new LocationLookupService(recordStore, schemaCatalog);
         _productMasterLookup = new ProductMasterLookupService(recordStore);
         _productLocationInventory = new ProductLocationInventoryService(recordStore, schemaCatalog);
+        _productVariantService = new ProductVariantService(recordStore, schemaCatalog);
         _taxScheduleService = new TaxScheduleService(recordStore, schemaCatalog);
         HeaderTitleText.Text = isEditMode ? "Edit Product" : "Create New Product";
         SaveButton.Content = isEditMode ? "Update Product" : "Create Product";
 
         LocationInventoryGrid.ItemsSource = _locationInventoryRows;
-        StockTypeCombo.SelectionChanged += (_, _) => UpdateInventorySectionVisibility();
+        VariantsGrid.ItemsSource = _variantRows;
+        ConfigureVariantGridColumns();
+        StockTypeCombo.SelectionChanged += (_, _) => UpdateProductTypeUi();
         ProductTypeCombo.SelectionChanged += ProductTypeCombo_OnSelectionChanged;
         BuildLocationCheckboxes();
         LoadClassificationOptions();
@@ -48,10 +55,13 @@ public partial class ProductWizardWindow : Window
             LoadValues(initialValues);
         }
 
+        UpdateProductTypeUi();
         RecalculateProfitAndMargin();
     }
 
     public Dictionary<string, string?> Values { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public IReadOnlyList<ProductVariant> ProductVariants { get; private set; } = [];
 
     private void LoadClassificationOptions()
     {
@@ -103,7 +113,8 @@ public partial class ProductWizardWindow : Window
         SelectComboByText(ProductTypeCombo, GetValue(values, "productType", "Single"));
         SelectComboByText(StockTypeCombo, GetValue(values, "stockType", "Stock Item"));
         ProductNameTextBox.Text = GetValue(values, "name");
-        SkuTextBox.Text = GetValue(values, "sku");
+        _loadedParentSku = GetValue(values, "sku");
+        SkuTextBox.Text = _loadedParentSku;
         BarcodeTextBox.Text = GetValue(values, "barcode");
         HsCodeTextBox.Text = GetValue(values, "hscCode");
         FbrDescriptionTextBox.Text = GetValue(values, "fbrDescription");
@@ -125,6 +136,7 @@ public partial class ProductWizardWindow : Window
         PurchaseDiscountTextBox.Text = GetValue(values, "purchaseDiscountPercent", "0");
 
         LoadLocationInventory(values);
+        LoadVariantRows(_loadedParentSku);
         LoadProductImage(values);
 
         WarrantyPeriodTextBox.Text = GetValue(values, "warrantyPeriod");
@@ -313,7 +325,40 @@ public partial class ProductWizardWindow : Window
 
         if (string.IsNullOrWhiteSpace(sku))
         {
-            MessageBox.Show(this, "SKU is required.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(
+                this,
+                IsVariantProductSelected() ? "Product Code is required." : "SKU is required.",
+                "Validation",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return;
+        }
+
+        if (IsVariantProductSelected())
+        {
+            if (TracksStockForVariants() && string.IsNullOrWhiteSpace(GetPrimaryLocationValue()))
+            {
+                MessageBox.Show(this, "Location is required for variant stock items.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            ApplyAutoVariantSkus();
+            var variants = BuildVariantsForSave(sku);
+            var variantError = _productVariantService.TryValidateVariants(
+                sku,
+                variants,
+                _isEditMode ? _loadedParentSku : null);
+            if (variantError is not null)
+            {
+                MessageBox.Show(this, variantError, "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            ProductVariants = variants;
+        }
+        else if (TracksInventory() && string.IsNullOrWhiteSpace(GetPrimaryLocationValue()))
+        {
+            MessageBox.Show(this, "Location is required for stock items.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 
@@ -329,15 +374,9 @@ public partial class ProductWizardWindow : Window
             return;
         }
 
-        if (TracksInventory() && string.IsNullOrWhiteSpace(GetPrimaryLocationValue()))
-        {
-            MessageBox.Show(this, "Location is required for stock items.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return;
-        }
-
         SyncPrimaryLocationToInventory();
 
-        if (TracksInventory() && _locationInventoryRows.Count == 0)
+        if (!IsVariantProductSelected() && TracksInventory() && _locationInventoryRows.Count == 0)
         {
             MessageBox.Show(this, "Select at least one location for this stock item.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
@@ -346,6 +385,11 @@ public partial class ProductWizardWindow : Window
         var costPrice = ParseDecimal(CostPriceTextBox.Text);
         var salePrice = ParseDecimal(SalePriceTextBox.Text);
         var locationEntries = BuildLocationEntriesForSave();
+
+        if (IsVariantProductSelected())
+        {
+            _productLocationInventory.ApplyAggregatesToValues(Values, locationEntries);
+        }
 
         Values["productType"] = GetComboValue(ProductTypeCombo);
         Values["stockType"] = GetComboValue(StockTypeCombo);
@@ -371,7 +415,10 @@ public partial class ProductWizardWindow : Window
         Values["marginPercent"] = ParseDecimal(MarginPercentTextBox.Text).ToString("0.##", CultureInfo.InvariantCulture);
         Values["maxDiscountPercent"] = ParseDecimal(MaxDiscountTextBox.Text).ToString("0.##", CultureInfo.InvariantCulture);
         Values["purchaseDiscountPercent"] = ParseDecimal(PurchaseDiscountTextBox.Text).ToString("0.##", CultureInfo.InvariantCulture);
-        _productLocationInventory.ApplyAggregatesToValues(Values, locationEntries);
+        if (!IsVariantProductSelected())
+        {
+            _productLocationInventory.ApplyAggregatesToValues(Values, locationEntries);
+        }
         Values["warrantyPeriod"] = WarrantyPeriodTextBox.Text.Trim();
         Values["expiryWarningDays"] = ParseInt(ExpiryWarningDaysTextBox.Text).ToString(CultureInfo.InvariantCulture);
         Values["weight"] = ParseDecimal(WeightTextBox.Text).ToString("0.###", CultureInfo.InvariantCulture);
@@ -389,14 +436,12 @@ public partial class ProductWizardWindow : Window
             Values["updatedOn"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
         }
 
-        DialogResult = true;
-        Close();
+        this.CloseWithResult(true);
     }
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
-        Close();
+        this.CloseWithResult(false);
     }
 
     private void UnitCombo_OnSelectionChanged(object sender, SelectionChangedEventArgs e) =>
@@ -589,13 +634,76 @@ public partial class ProductWizardWindow : Window
         LocationSelectButton.Content = string.Join(", ", additionalLocations);
     }
 
-    private bool IsServiceProductSelected()
+    private void ConfigureVariantGridColumns()
     {
-        var productType = GetComboValue(ProductTypeCombo);
-        return productType.Equals("Service", StringComparison.OrdinalIgnoreCase);
+        if (VariantsGrid.Columns[0] is DataGridComboBoxColumn sizeTypeColumn)
+        {
+            sizeTypeColumn.ItemsSource = ProductVariantService.DefaultSizeTypes;
+        }
     }
 
-    private bool TracksInventory()
+    private void LoadVariantRows(string parentSku)
+    {
+        _variantRows.Clear();
+        if (!IsVariantProductSelected() || string.IsNullOrWhiteSpace(parentSku))
+        {
+            return;
+        }
+
+        foreach (var variant in _productVariantService.LoadVariants(parentSku))
+        {
+            _variantRows.Add(ProductVariantRow.FromVariant(variant));
+        }
+    }
+
+    private void AddVariationButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        var cost = ParseDecimal(CostPriceTextBox.Text);
+        var sale = ParseDecimal(SalePriceTextBox.Text);
+        var parentSku = SkuTextBox.Text.Trim();
+        var nextIndex = ProductVariantService.GetNextVariantSkuIndex(parentSku, _variantRows.Select(row => row.Sku));
+        _variantRows.Add(new ProductVariantRow
+        {
+            SizeType = "Standard",
+            VariationTitle = "Standard",
+            CostPrice = cost,
+            SalePrice = sale,
+            IsActive = true,
+            Sku = ProductVariantService.BuildVariantSku(parentSku, nextIndex)
+        });
+    }
+
+    private void SkuTextBox_OnGotFocus(object sender, RoutedEventArgs e) =>
+        _productCodeBeforeEdit = SkuTextBox.Text.Trim();
+
+    private void SkuTextBox_OnLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (!IsVariantProductSelected())
+        {
+            return;
+        }
+
+        ApplyAutoVariantSkus(_productCodeBeforeEdit);
+    }
+
+    private void ApplyAutoVariantSkus(string? previousParentSku = null) =>
+        ProductVariantService.ApplyAutoVariantSkus(
+            SkuTextBox.Text.Trim(),
+            _variantRows,
+            previousParentSku ?? (_isEditMode ? _loadedParentSku : null));
+
+    private IReadOnlyList<ProductVariant> BuildVariantsForSave(string parentSku)
+    {
+        var lineNo = 1;
+        return _variantRows
+            .Select(row => row.ToVariant(parentSku, lineNo++))
+            .ToList();
+    }
+
+    private bool IsVariantProductSelected() =>
+        ProductVariantService.IsVariantProductType(GetComboValue(ProductTypeCombo));
+
+    private bool TracksStockForVariants()
     {
         if (IsServiceProductSelected())
         {
@@ -606,8 +714,74 @@ public partial class ProductWizardWindow : Window
         return !stockType.Equals("Non Stock", StringComparison.OrdinalIgnoreCase);
     }
 
+    private void UpdateProductTypeUi()
+    {
+        var isVariant = IsVariantProductSelected();
+        SkuLabelText.Text = isVariant ? "Product Code *" : "SKU *";
+        VariationsSectionBorder.Visibility = isVariant ? Visibility.Visible : Visibility.Collapsed;
+
+        if (isVariant && _variantRows.Count == 0 && string.IsNullOrWhiteSpace(_loadedParentSku))
+        {
+            AddVariationButton_OnClick(this, new RoutedEventArgs());
+        }
+
+        UpdateInventorySectionVisibility();
+    }
+
+    private void ProductTypeCombo_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (IsServiceProductSelected())
+        {
+            SelectComboByText(StockTypeCombo, "Non Stock");
+        }
+
+        UpdateProductTypeUi();
+    }
+
+    private bool IsServiceProductSelected()
+    {
+        var productType = GetComboValue(ProductTypeCombo);
+        return productType.Equals("Service", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private bool TracksInventory()
+    {
+        if (IsServiceProductSelected() || IsVariantProductSelected())
+        {
+            return false;
+        }
+
+        var stockType = GetComboValue(StockTypeCombo);
+        return !stockType.Equals("Non Stock", StringComparison.OrdinalIgnoreCase);
+    }
+
     private IReadOnlyList<ProductLocationInventoryEntry> BuildLocationEntriesForSave()
     {
+        if (IsVariantProductSelected())
+        {
+            if (!TracksStockForVariants())
+            {
+                return [];
+            }
+
+            var variantLocation = GetPrimaryLocationValue();
+            if (string.IsNullOrWhiteSpace(variantLocation))
+            {
+                return [];
+            }
+
+            return
+            [
+                new ProductLocationInventoryEntry
+                {
+                    Location = variantLocation,
+                    Stock = 0,
+                    LowStockAlert = 0,
+                    BinLocation = string.Empty
+                }
+            ];
+        }
+
         if (TracksInventory())
         {
             return _locationInventoryRows.Select(row => row.ToEntry()).ToList();
@@ -631,20 +805,10 @@ public partial class ProductWizardWindow : Window
         ];
     }
 
-    private void ProductTypeCombo_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (IsServiceProductSelected())
-        {
-            SelectComboByText(StockTypeCombo, "Non Stock");
-        }
-
-        UpdateInventorySectionVisibility();
-    }
-
     private void UpdateInventorySectionVisibility()
     {
         var tracksInventory = TracksInventory();
         InventorySectionBorder.Visibility = tracksInventory ? Visibility.Visible : Visibility.Collapsed;
-        PrimaryLocationComboBox.IsEnabled = true;
+        PrimaryLocationComboBox.IsEnabled = tracksInventory || IsVariantProductSelected();
     }
 }

@@ -33,12 +33,9 @@ public sealed class SellPaymentReportService
         filter = ReportFilterHelper.WithResolvedDates(filter);
         var contacts = _lookup.LoadContactDirectory();
         var schema = _schemaCatalog.GetSchemaOrDefault("sales-list", "Sales");
-        var salesRows = _recordStore.Load(schema).Rows.Cast<DataRow>()
-            .Where(ReportDataHelper.IsPosted)
-            .ToDictionary(
-                row => ReportDataHelper.ReadText(row, "invoiceNo"),
-                row => row,
-                StringComparer.OrdinalIgnoreCase);
+        var salesRows = ReportDataHelper.IndexRowsBy(
+            _recordStore.Load(schema).Rows.Cast<DataRow>().Where(ReportDataHelper.IsPosted),
+            "invoiceNo");
 
         var rows = new List<ReportTableRow>();
         var coveredInvoices = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

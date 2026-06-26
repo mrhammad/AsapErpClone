@@ -803,7 +803,7 @@
     {
       "id": "stock-adjustments",
       "title": "Stock Adjustments",
-      "description": "Manual stock corrections for increase, decrease, damage, loss, found, and recount actions.",
+      "description": "Manual stock corrections for increase, decrease, damage, loss, found, recount, and opening quantity balance.",
       "storageFile": "stock-adjustments.json",
       "fields": [
         { "key": "adjustmentNo", "label": "Adjustment No", "required": true },
@@ -1157,6 +1157,41 @@
         { "key": "totalValue", "label": "Total Value", "type": "currency" },
         { "key": "notes", "label": "Notes", "type": "textarea" }
       ]
+    },
+    {
+      "id": "reports-purchases",
+      "title": "Purchase Reports",
+      "description": "Purchase summary, supplier, and product analysis.",
+      "storageFile": "reports-purchases.json",
+      "fields": [{ "key": "reportName", "label": "Report Name" }]
+    },
+    {
+      "id": "reports-customers",
+      "title": "Customer Reports",
+      "description": "Customer receivables, ageing, and ledger views.",
+      "storageFile": "reports-customers.json",
+      "fields": [{ "key": "reportName", "label": "Report Name" }]
+    },
+    {
+      "id": "reports-suppliers",
+      "title": "Supplier Reports",
+      "description": "Supplier payables, ageing, and ledger views.",
+      "storageFile": "reports-suppliers.json",
+      "fields": [{ "key": "reportName", "label": "Report Name" }]
+    },
+    {
+      "id": "reports-stock",
+      "title": "Stock Reports",
+      "description": "Stock valuation and movement summaries.",
+      "storageFile": "reports-stock.json",
+      "fields": [{ "key": "reportName", "label": "Report Name" }]
+    },
+    {
+      "id": "reports-products",
+      "title": "Product Reports",
+      "description": "Product sales and purchase performance.",
+      "storageFile": "reports-products.json",
+      "fields": [{ "key": "reportName", "label": "Report Name" }]
     },
     {
       "id": "settings-prefixes",

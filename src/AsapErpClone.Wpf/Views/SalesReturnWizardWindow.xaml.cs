@@ -20,7 +20,7 @@ public partial class SalesReturnWizardWindow : Window
     private readonly ReturnPostingService _returnPostingService;
     private readonly SalesReturnQuantityService _returnQuantityService;
     private readonly PaymentAccountLookupService _paymentAccountLookup;
-    private readonly ModuleSchema _salesSchema = BuildSalesSchema();
+    private readonly ModuleSchema _salesSchema;
     private readonly List<InvoiceOption> _invoiceOptions = [];
     private readonly ObservableCollection<ReturnLineItem> _returnLines = [];
     private bool _isInitializing;
@@ -44,6 +44,7 @@ public partial class SalesReturnWizardWindow : Window
         _workflowService = workflowService;
         _recordStore = new JsonRecordStore("AsapErpClone");
         var schemaCatalog = new ConfigurationService(AppContext.BaseDirectory).LoadSchemaCatalog();
+        _salesSchema = schemaCatalog.GetSchemaOrDefault("sales-list", "Sales Invoices");
         _returnPostingService = new ReturnPostingService(_recordStore, schemaCatalog);
         _returnQuantityService = new SalesReturnQuantityService(_recordStore, _lineStore);
         _paymentAccountLookup = new PaymentAccountLookupService(_recordStore);
@@ -505,9 +506,8 @@ public partial class SalesReturnWizardWindow : Window
         var message = _isEditMode
             ? $"Sale return {context.ReturnNo} updated and refund of {context.RefundAmount:0.00} processed."
             : $"Sale return {context.ReturnNo} saved and refund of {context.RefundAmount:0.00} processed.";
-        MessageBox.Show(this, message, "Sale Return", MessageBoxButton.OK, MessageBoxImage.Information);
-        DialogResult = true;
-        Close();
+        WizardUiTestContext.ShowInformationIfAllowed(this, message, "Sale Return");
+        this.CloseWithResult(true);
     }
 
     private bool TryBuildReturnSaveContext(out ReturnSaveContext? context)
@@ -780,34 +780,6 @@ public partial class SalesReturnWizardWindow : Window
         return string.IsNullOrWhiteSpace(value) ? fallback : value;
     }
 
-    private static ModuleSchema BuildSalesSchema()
-    {
-        return new ModuleSchema
-        {
-            Id = "sales-list",
-            Title = "Sales Invoices",
-            StorageFile = "sales.json",
-            Fields =
-            [
-                new FieldSchema { Key = "invoiceNo", Label = "Invoice No" },
-                new FieldSchema { Key = "invoiceDate", Label = "Date" },
-                new FieldSchema { Key = "customer", Label = "Customer" },
-                new FieldSchema { Key = "warehouse", Label = "Warehouse" },
-                new FieldSchema { Key = "sku", Label = "SKU" },
-                new FieldSchema { Key = "productName", Label = "Product Name" },
-                new FieldSchema { Key = "quantity", Label = "Quantity" },
-                new FieldSchema { Key = "unitPrice", Label = "Unit Price" },
-                new FieldSchema { Key = "invoiceTotal", Label = "Invoice Total" },
-                new FieldSchema { Key = "paymentAmount", Label = "Payment Amount" },
-                new FieldSchema { Key = "paymentStatus", Label = "Payment Status" },
-                new FieldSchema { Key = "paymentMethod", Label = "Payment Method" },
-                new FieldSchema { Key = "paymentAccount", Label = "Payment Account" },
-                new FieldSchema { Key = "paymentReferenceNo", Label = "Payment Reference No" },
-                new FieldSchema { Key = "notes", Label = "Notes" }
-            ]
-        };
-    }
-
     private sealed class InvoiceOption
     {
         public string InvoiceNo { get; init; } = string.Empty;
@@ -901,7 +873,6 @@ public partial class SalesReturnWizardWindow : Window
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
-        Close();
+        this.CloseWithResult(false);
     }
 }

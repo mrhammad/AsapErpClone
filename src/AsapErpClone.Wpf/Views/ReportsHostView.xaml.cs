@@ -430,6 +430,6 @@ public partial class ReportsHostView : UserControl
         {
             Owner = Window.GetWindow(this)
         };
-        window.ShowDialog();
+        ModelessDialogRunner.Show(window);
     }
 }

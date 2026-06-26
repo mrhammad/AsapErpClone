@@ -107,24 +107,21 @@ public partial class StockAdjustmentWizardWindow : Window
     {
         try
         {
-            var productsTable = _recordStore.Load(BuildProductsSchema());
+            var schemaCatalog = new ConfigurationService(AppContext.BaseDirectory).LoadSchemaCatalog();
+            var catalogResolver = new ProductCatalogResolver(_recordStore, schemaCatalog);
             _productLookup.Clear();
-            _productOptions = productsTable.Rows
-                .Cast<DataRow>()
-                .Select(row => new ProductCatalogItem
-                {
-                    Name = row.Table.Columns.Contains("name") ? row["name"]?.ToString()?.Trim() ?? string.Empty : string.Empty,
-                    Sku = row.Table.Columns.Contains("sku") ? row["sku"]?.ToString()?.Trim() ?? string.Empty : string.Empty
-                })
-                .Where(item => !string.IsNullOrWhiteSpace(item.Name))
-                .GroupBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
-                .Select(group => group.First())
-                .OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+            _productOptions = catalogResolver.LoadActiveSellableProducts()
                 .Select(item =>
                 {
-                    _productLookup[item.Name] = item;
-                    return item.Name;
+                    var catalogItem = new ProductCatalogItem
+                    {
+                        Name = item.DisplayName,
+                        Sku = item.Sku
+                    };
+                    _productLookup[item.DisplayName] = catalogItem;
+                    return item.DisplayName;
                 })
+                .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
         }
         catch
@@ -392,13 +389,13 @@ public partial class StockAdjustmentWizardWindow : Window
                 return;
             }
 
-            if (IsInboundType(adjustmentType) && line.Difference < 0)
+            if (!IsAbsoluteQuantityType(adjustmentType) && IsInboundType(adjustmentType) && line.Difference < 0)
             {
                 MessageBox.Show(this, "Selected adjustment type only allows increase in quantity.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
-            if (IsOutboundType(adjustmentType) && line.Difference > 0)
+            if (!IsAbsoluteQuantityType(adjustmentType) && IsOutboundType(adjustmentType) && line.Difference > 0)
             {
                 MessageBox.Show(this, "Selected adjustment type only allows decrease in quantity.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
@@ -442,9 +439,12 @@ public partial class StockAdjustmentWizardWindow : Window
         Values["status"] = "Completed";
         Values["notes"] = ReasonTextBox.Text.Trim();
 
-        DialogResult = true;
-        Close();
+        this.CloseWithResult(true);
     }
+
+    private static bool IsAbsoluteQuantityType(string adjustmentType) =>
+        adjustmentType.Equals("Recount", StringComparison.OrdinalIgnoreCase) ||
+        adjustmentType.Equals("Opening Qty. Balance", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsInboundType(string adjustmentType)
     {
@@ -521,8 +521,7 @@ public partial class StockAdjustmentWizardWindow : Window
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
-        Close();
+        this.CloseWithResult(false);
     }
 
     private sealed class ProductCatalogItem

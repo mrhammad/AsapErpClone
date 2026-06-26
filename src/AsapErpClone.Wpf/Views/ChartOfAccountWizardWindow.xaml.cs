@@ -276,14 +276,12 @@ public partial class ChartOfAccountWizardWindow : Window
         Values["description"] = DescriptionTextBox.Text.Trim();
         Values["level"] = "0";
 
-        DialogResult = true;
-        Close();
+        this.CloseWithResult(true);
     }
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
-        Close();
+        this.CloseWithResult(false);
     }
 
     private sealed record ParentAccountOption(string AccountName, string DisplayName, string AccountType);

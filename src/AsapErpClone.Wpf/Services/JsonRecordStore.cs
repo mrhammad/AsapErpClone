@@ -1,27 +1,95 @@
+using System.Collections.Concurrent;
 using System.Data;
+using System.Globalization;
 using System.Text.Json;
+using Microsoft.Data.SqlClient;
 using AsapErpClone.Wpf.Models;
 
 namespace AsapErpClone.Wpf.Services;
 
-public sealed class JsonRecordStore
+public interface IModuleRecordStore
 {
-    private static readonly JsonSerializerOptions SerializerOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        WriteIndented = true
-    };
+    DataTable Load(ModuleSchema schema);
+    void Save(ModuleSchema schema, DataTable table);
+    string ResolveDataPath(ModuleSchema schema);
+}
+
+public sealed class JsonRecordStore : IModuleRecordStore
+{
+    private const string SqlVersionPropertyKey = "__SqlScopeVersion";
+    private static readonly ConcurrentDictionary<string, DataTable> ModuleTableCache = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly string _rootPath;
+    private readonly DataPersistenceOptions _options;
 
     public JsonRecordStore(string appName)
     {
+        _options = DataPersistenceRuntime.Options;
+        if (string.IsNullOrWhiteSpace(appName))
+        {
+            appName = _options.AppName;
+        }
+
         var localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         _rootPath = Path.Combine(localData, appName, "Data");
         Directory.CreateDirectory(_rootPath);
     }
 
+    static JsonRecordStore()
+    {
+        DataChangeBus.Changed += scope =>
+        {
+            if (scope.StartsWith("module:", StringComparison.OrdinalIgnoreCase))
+            {
+                ModuleTableCache.TryRemove(scope["module:".Length..], out _);
+            }
+            else if (scope.StartsWith("module-file:", StringComparison.OrdinalIgnoreCase))
+            {
+                ModuleTableCache.TryRemove(scope["module-file:".Length..], out _);
+            }
+        };
+    }
+
     public DataTable Load(ModuleSchema schema)
+    {
+        EnsureSqlAvailable();
+
+        DataTable table;
+        var cacheKey = ModuleStorageScope.GetCacheKey(schema);
+        if (ModuleTableCache.TryGetValue(cacheKey, out var cached))
+        {
+            table = cached.Copy();
+        }
+        else
+        {
+            table = LoadFromSql(schema);
+            ModuleTableCache[cacheKey] = table.Copy();
+        }
+
+        EnsureTableColumns(table, schema);
+        ModuleRowDeduplicator.DeduplicateDataTable(table, schema);
+        return table;
+    }
+
+    public void Save(ModuleSchema schema, DataTable table)
+    {
+        EnsureSqlAvailable();
+        EnsureTableColumns(table, schema);
+        SaveToSql(schema, table);
+        DataChangeBus.Publish(ModuleStorageScope.GetChangeScopeKey(schema));
+        ModuleTableCache.TryRemove(ModuleStorageScope.GetCacheKey(schema), out _);
+    }
+
+    private void EnsureSqlAvailable()
+    {
+        if (!SqlPersistenceHelpers.CanUseSql(_options))
+        {
+            throw new InvalidOperationException(
+                "SQL Server is required. Configure Config/database.json with providerMode \"sql\" and a valid sqlConnectionString.");
+        }
+    }
+
+    private DataTable LoadFromSql(ModuleSchema schema)
     {
         var table = new DataTable(schema.Title);
         foreach (var field in schema.Fields)
@@ -29,54 +97,107 @@ public sealed class JsonRecordStore
             table.Columns.Add(field.Key, typeof(string));
         }
 
-        var fullPath = ResolveDataPath(schema);
-        if (!File.Exists(fullPath))
-        {
-            return table;
-        }
+        using var connection = SqlPersistenceHelpers.CreateConnection(_options);
+        connection.Open();
+        SqlPersistenceHelpers.EnsureModuleTable(connection, schema);
+        SqlPersistenceHelpers.EnsureDataVersionTable(connection);
 
-        using var stream = File.OpenRead(fullPath);
-        using var document = JsonDocument.Parse(stream);
-        if (document.RootElement.ValueKind != JsonValueKind.Array)
+        var tableName = SqlPersistenceHelpers.ModuleTable(schema);
+        using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT * FROM [dbo].[{tableName}] ORDER BY [Id]";
         {
-            return table;
-        }
-
-        foreach (var element in document.RootElement.EnumerateArray())
-        {
-            if (element.ValueKind != JsonValueKind.Object)
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
             {
-                continue;
-            }
+                var row = table.NewRow();
+                foreach (var field in schema.Fields)
+                {
+                    var columnName = SqlPersistenceHelpers.ToSqlIdentifier(field.Key);
+                    if (!TryGetReaderOrdinal(reader, columnName, out var ordinal))
+                    {
+                        row[field.Key] = string.Empty;
+                        continue;
+                    }
 
-            var tableRow = table.NewRow();
-            foreach (var field in schema.Fields)
-            {
-                tableRow[field.Key] = ReadJsonProperty(element, field.Key);
-            }
+                    row[field.Key] = reader.IsDBNull(ordinal)
+                        ? string.Empty
+                        : Convert.ToString(reader.GetValue(ordinal), CultureInfo.InvariantCulture) ?? string.Empty;
+                }
 
-            table.Rows.Add(tableRow);
+                table.Rows.Add(row);
+            }
         }
 
+        using (var versionCommand = connection.CreateCommand())
+        {
+            versionCommand.CommandText = @"
+SELECT [VersionNo]
+FROM [dbo].[DataVersionState]
+WHERE [ScopeKey] = @scopeKey";
+            versionCommand.Parameters.AddWithValue("@scopeKey", ModuleStorageScope.GetChangeScopeKey(schema));
+            var version = versionCommand.ExecuteScalar();
+            table.ExtendedProperties[SqlVersionPropertyKey] = version is null or DBNull ? 0L : Convert.ToInt64(version);
+        }
+
+        ModuleRowDeduplicator.DeduplicateDataTable(table, schema);
         return table;
     }
 
-    public void Save(ModuleSchema schema, DataTable table)
+    private void SaveToSql(ModuleSchema schema, DataTable table)
     {
-        var rows = new List<Dictionary<string, string?>>();
-        foreach (DataRow tableRow in table.Rows)
-        {
-            var record = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-            foreach (var field in schema.Fields)
-            {
-                record[field.Key] = tableRow[field.Key]?.ToString();
-            }
+        ModuleRowDeduplicator.DeduplicateDataTable(table, schema);
+        using var connection = SqlPersistenceHelpers.CreateConnection(_options);
+        connection.Open();
+        SqlPersistenceHelpers.EnsureModuleTable(connection, schema);
+        SqlPersistenceHelpers.EnsureDataVersionTable(connection);
+        var tableName = SqlPersistenceHelpers.ModuleTable(schema);
+        var scopeKey = ModuleStorageScope.GetChangeScopeKey(schema);
+        using var transaction = connection.BeginTransaction();
+        SqlPersistenceHelpers.AcquireAppLock(connection, transaction, scopeKey);
+        var currentVersion = SqlPersistenceHelpers.ReadDataVersion(connection, transaction, scopeKey, lockForUpdate: true);
 
-            rows.Add(record);
+        using (var deleteCommand = connection.CreateCommand())
+        {
+            deleteCommand.Transaction = transaction;
+            deleteCommand.CommandText = $"DELETE FROM [dbo].[{tableName}]";
+            deleteCommand.ExecuteNonQuery();
         }
 
-        var json = JsonSerializer.Serialize(rows, SerializerOptions);
-        File.WriteAllText(ResolveDataPath(schema), json);
+        if (table.Rows.Count > 0)
+        {
+            var columnSql = string.Join(", ", schema.Fields.Select(field => $"[{SqlPersistenceHelpers.ToSqlIdentifier(field.Key)}]"));
+            var parameterSql = string.Join(", ", schema.Fields.Select((_, index) => $"@p{index}"));
+            using var insertCommand = connection.CreateCommand();
+            insertCommand.Transaction = transaction;
+            insertCommand.CommandText = $"INSERT INTO [dbo].[{tableName}] ({columnSql}) VALUES ({parameterSql})";
+
+            for (var index = 0; index < schema.Fields.Count; index++)
+            {
+                insertCommand.Parameters.Add(new SqlParameter($"@p{index}", SqlDbType.NVarChar));
+            }
+
+            foreach (DataRow row in table.Rows)
+            {
+                if (row.RowState == DataRowState.Deleted)
+                {
+                    continue;
+                }
+
+                for (var index = 0; index < schema.Fields.Count; index++)
+                {
+                    var field = schema.Fields[index];
+                    insertCommand.Parameters[index].Value = table.Columns.Contains(field.Key)
+                        ? row[field.Key]?.ToString() ?? string.Empty
+                        : string.Empty;
+                }
+
+                insertCommand.ExecuteNonQuery();
+            }
+        }
+
+        SqlPersistenceHelpers.UpsertDataVersion(connection, transaction, scopeKey, currentVersion + 1);
+        transaction.Commit();
+        table.ExtendedProperties[SqlVersionPropertyKey] = currentVersion + 1;
     }
 
     public string ResolveDataPath(ModuleSchema schema)
@@ -88,28 +209,44 @@ public sealed class JsonRecordStore
         return Path.Combine(_rootPath, fileName);
     }
 
-    private static string ReadJsonProperty(JsonElement element, string key)
+    internal static void EnsureTableColumns(DataTable table, ModuleSchema schema)
     {
-        foreach (var property in element.EnumerateObject())
+        foreach (var field in schema.Fields)
         {
-            if (!property.Name.Equals(key, StringComparison.OrdinalIgnoreCase))
+            if (!table.Columns.Contains(field.Key))
+            {
+                table.Columns.Add(field.Key, typeof(string));
+            }
+        }
+
+        foreach (DataRow row in table.Rows)
+        {
+            if (row.RowState == DataRowState.Deleted)
             {
                 continue;
             }
 
-            return ConvertJsonValue(property.Value);
+            foreach (var field in schema.Fields)
+            {
+                if (row.IsNull(field.Key))
+                {
+                    row[field.Key] = string.Empty;
+                }
+            }
         }
-
-        return string.Empty;
     }
 
-    private static string ConvertJsonValue(JsonElement value) => value.ValueKind switch
+    private static bool TryGetReaderOrdinal(SqlDataReader reader, string columnName, out int ordinal)
     {
-        JsonValueKind.String => value.GetString() ?? string.Empty,
-        JsonValueKind.Number => value.GetRawText(),
-        JsonValueKind.True => "true",
-        JsonValueKind.False => "false",
-        JsonValueKind.Null => string.Empty,
-        _ => value.ToString()
-    };
+        try
+        {
+            ordinal = reader.GetOrdinal(columnName);
+            return true;
+        }
+        catch (IndexOutOfRangeException)
+        {
+            ordinal = -1;
+            return false;
+        }
+    }
 }

@@ -664,9 +664,8 @@ public partial class PurchaseReturnWizardWindow : Window
             : _isEditMode
                 ? $"Purchase return {returnNo} updated. Status: {Values["settlementStatus"]}."
                 : $"Purchase return {returnNo} saved. Status: {Values["settlementStatus"]}.";
-        MessageBox.Show(this, message, "Purchase Return", MessageBoxButton.OK, MessageBoxImage.Information);
-        DialogResult = true;
-        Close();
+        WizardUiTestContext.ShowInformationIfAllowed(this, message, "Purchase Return");
+        this.CloseWithResult(true);
     }
 
     private void ProcessPurchaseRefund(string purchaseNo, string returnNo, decimal settlementAmount)
@@ -830,7 +829,6 @@ public partial class PurchaseReturnWizardWindow : Window
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
-        Close();
+        this.CloseWithResult(false);
     }
 }

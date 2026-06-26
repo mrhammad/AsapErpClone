@@ -148,8 +148,7 @@ public partial class RecordEditorWindow : Window
             Values[field.Key] = value;
         }
 
-        DialogResult = true;
-        Close();
+        this.CloseWithResult(true);
     }
 
     private static string? ExtractValue(FrameworkElement control)
@@ -166,7 +165,6 @@ public partial class RecordEditorWindow : Window
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
-        Close();
+        this.CloseWithResult(false);
     }
 }

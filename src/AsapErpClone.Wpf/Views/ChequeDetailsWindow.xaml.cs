@@ -53,13 +53,11 @@ public partial class ChequeDetailsWindow : Window
             }
         }
 
-        DialogResult = true;
-        Close();
+        this.CloseWithResult(true);
     }
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
-        Close();
+        this.CloseWithResult(false);
     }
 }

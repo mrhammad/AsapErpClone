@@ -30,7 +30,7 @@ public sealed class UserAuthenticationService
         var table = _recordStore.Load(schema);
         if (SystemUserBootstrapService.EnsureSuperAdminRow(table))
         {
-            _recordStore.Save(schema, table);
+            TrySaveUsersTable(schema, table);
         }
 
         var row = table.Rows.Cast<DataRow>()
@@ -60,7 +60,7 @@ public sealed class UserAuthenticationService
         if (row.Table.Columns.Contains("lastLogin"))
         {
             row["lastLogin"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
-            _recordStore.Save(schema, table);
+            TrySaveUsersTable(schema, table);
         }
 
         user = new AuthenticatedUser
@@ -86,4 +86,20 @@ public sealed class UserAuthenticationService
         var value = row[column]?.ToString()?.Trim();
         return string.IsNullOrWhiteSpace(value) ? fallback : value;
     }
+
+    private void TrySaveUsersTable(ModuleSchema schema, DataTable table)
+    {
+        try
+        {
+            _recordStore.Save(schema, table);
+        }
+        catch (InvalidOperationException ex) when (IsConcurrentUsersUpdate(ex))
+        {
+            // Best-effort save during login. Another window updated users first.
+            // We should not block sign-in if credentials are already valid.
+        }
+    }
+
+    private static bool IsConcurrentUsersUpdate(InvalidOperationException ex) =>
+        ex.Message.Contains("modified in another window", StringComparison.OrdinalIgnoreCase);
 }

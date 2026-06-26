@@ -76,20 +76,17 @@ public partial class PaymentSupervisionDetailWindow : Window
     private void ApproveButton_OnClick(object sender, RoutedEventArgs e)
     {
         ApproveRequested = true;
-        DialogResult = true;
-        Close();
+        this.CloseWithResult(true);
     }
 
     private void RejectButton_OnClick(object sender, RoutedEventArgs e)
     {
         RejectRequested = true;
-        DialogResult = true;
-        Close();
+        this.CloseWithResult(true);
     }
 
     private void BackButton_OnClick(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
-        Close();
+        this.CloseWithResult(false);
     }
 }

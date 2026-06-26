@@ -90,7 +90,7 @@ public partial class RecordContactOpeningPaymentWindow : Window
         {
             Owner = this
         };
-        if (chequeWindow.ShowDialog() == true)
+        if (ModelessDialogRunner.Show(chequeWindow) == true)
         {
             _chequeNumber = chequeWindow.ChequeNumber;
             _chequeBankName = chequeWindow.BankName;
@@ -149,7 +149,7 @@ public partial class RecordContactOpeningPaymentWindow : Window
             if (string.IsNullOrWhiteSpace(_chequeNumber))
             {
                 var chequeWindow = new ChequeDetailsWindow(paymentStore: _paymentStore) { Owner = this };
-                if (chequeWindow.ShowDialog() != true)
+                if (ModelessDialogRunner.Show(chequeWindow) != true)
                 {
                     return;
                 }
@@ -176,8 +176,7 @@ public partial class RecordContactOpeningPaymentWindow : Window
             }
         }
 
-        DialogResult = true;
-        Close();
+        this.CloseWithResult(true);
     }
 
     private bool TryValidateUniqueChequeNumber(string chequeNumber)
@@ -210,7 +209,6 @@ public partial class RecordContactOpeningPaymentWindow : Window
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
-        Close();
+        this.CloseWithResult(false);
     }
 }

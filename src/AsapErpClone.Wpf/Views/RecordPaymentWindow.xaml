@@ -85,13 +85,15 @@
                     </Grid>
                 </Border>
 
-                <Border BorderBrush="#BFDBFE"
+                <Border x:Name="SupervisionNoticeBorder"
+                        BorderBrush="#BFDBFE"
                         BorderThickness="1"
                         Background="#EFF6FF"
                         CornerRadius="6"
                         Padding="10"
                         Margin="0,0,0,10">
-                    <TextBlock Text="Payment supervision enabled: payment is saved as pending until approved."
+                    <TextBlock x:Name="SupervisionNoticeText"
+                               Text="Payment supervision enabled: payment is saved as pending until approved."
                                Foreground="#0C4A6E" />
                 </Border>
 

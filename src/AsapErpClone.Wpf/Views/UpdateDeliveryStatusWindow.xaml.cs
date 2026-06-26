@@ -42,14 +42,12 @@ public partial class UpdateDeliveryStatusWindow : Window
         }
 
         StatusUpdated = true;
-        DialogResult = true;
-        Close();
+        this.CloseWithResult(true);
     }
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
-        Close();
+        this.CloseWithResult(false);
     }
 
     private static string ReadRowText(DataRow row, string column, string fallback = "")

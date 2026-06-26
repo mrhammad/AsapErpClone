@@ -79,14 +79,12 @@ public partial class TaxScheduleWizardWindow : Window
             return;
         }
 
-        DialogResult = true;
-        Close();
+        this.CloseWithResult(true);
     }
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
-        Close();
+        this.CloseWithResult(false);
     }
 
     private void SetReadOnly(bool readOnly)

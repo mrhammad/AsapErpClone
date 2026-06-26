@@ -97,50 +97,23 @@ public partial class DocumentLinesWindow : Window
     {
         try
         {
-            var productSchema = new ModuleSchema
+            var schemaCatalog = new ConfigurationService(AppContext.BaseDirectory).LoadSchemaCatalog();
+            var catalogResolver = new ProductCatalogResolver(_recordStore, schemaCatalog);
+            foreach (var item in catalogResolver.LoadActiveSellableProducts())
             {
-                Id = "products-list",
-                Title = "Products",
-                StorageFile = "products.json",
-                Fields =
-                [
-                    new FieldSchema { Key = "sku", Label = "SKU" },
-                    new FieldSchema { Key = "name", Label = "Name" },
-                    new FieldSchema { Key = "productName", Label = "Product Name" },
-                    new FieldSchema { Key = "unit", Label = "Unit" },
-                    new FieldSchema { Key = "unitName", Label = "Unit Name" },
-                    new FieldSchema { Key = "hscCode", Label = "HS Code" },
-                    new FieldSchema { Key = "hsCode", Label = "HS Code Legacy" },
-                    new FieldSchema { Key = "costPrice", Label = "Cost Price" },
-                    new FieldSchema { Key = "salePrice", Label = "Sale Price" }
-                ]
-            };
-
-            var table = _recordStore.Load(productSchema);
-            foreach (DataRow row in table.Rows)
-            {
-                var name = FirstNonEmpty(
-                    row["name"]?.ToString(),
-                    row["productName"]?.ToString());
-                var sku = FirstNonEmpty(row["sku"]?.ToString());
-                if (string.IsNullOrWhiteSpace(name) && string.IsNullOrWhiteSpace(sku))
-                {
-                    continue;
-                }
-
                 _productCatalog.Add(new ProductCatalogItem
                 {
-                    Name = string.IsNullOrWhiteSpace(name) ? sku : name,
-                    Sku = sku,
-                    Unit = FirstNonEmpty(row["unit"]?.ToString(), row["unitName"]?.ToString()),
-                    HsCode = FirstNonEmpty(row["hscCode"]?.ToString(), row["hsCode"]?.ToString()),
-                    CostPrice = TryParseDecimal(row["costPrice"]?.ToString(), 0),
-                    SalePrice = TryParseDecimal(row["salePrice"]?.ToString(), 0)
+                    Name = item.DisplayName,
+                    Sku = item.Sku,
+                    Unit = item.Unit,
+                    HsCode = item.HsCode,
+                    CostPrice = item.CostPrice,
+                    SalePrice = item.SalePrice
                 });
             }
 
             var deduped = _productCatalog
-                .GroupBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+                .GroupBy(item => item.Sku, StringComparer.OrdinalIgnoreCase)
                 .Select(group => group.First())
                 .OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
@@ -316,14 +289,12 @@ public partial class DocumentLinesWindow : Window
             });
         }
 
-        DialogResult = true;
-        Close();
+        this.CloseWithResult(true);
     }
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
-        Close();
+        this.CloseWithResult(false);
     }
 
     private static decimal TryParseDecimal(string? text, decimal fallback)

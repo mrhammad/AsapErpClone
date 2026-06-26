@@ -90,7 +90,7 @@ public partial class StockLevelViewWindow : Window
                 _ledgerService,
                 _locationLookup,
                 request) { Owner = this };
-            window.ShowDialog();
+            ModelessDialogRunner.Show(window);
         }
         catch (Exception ex)
         {

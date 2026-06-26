@@ -20,7 +20,7 @@ public sealed class SystemUserBootstrapService
         var table = _recordStore.Load(schema);
         if (EnsureSuperAdminRow(table))
         {
-            _recordStore.Save(schema, table);
+            TrySaveUsersTable(schema, table);
         }
     }
 
@@ -168,4 +168,20 @@ public sealed class SystemUserBootstrapService
 
         return row[column]?.ToString()?.Trim() ?? string.Empty;
     }
+
+    private void TrySaveUsersTable(ModuleSchema schema, DataTable table)
+    {
+        try
+        {
+            _recordStore.Save(schema, table);
+        }
+        catch (InvalidOperationException ex) when (IsConcurrentUsersUpdate(ex))
+        {
+            // Another window/process updated the Users module first.
+            // Bootstrapping is best-effort and should not block startup.
+        }
+    }
+
+    private static bool IsConcurrentUsersUpdate(InvalidOperationException ex) =>
+        ex.Message.Contains("modified in another window", StringComparison.OrdinalIgnoreCase);
 }

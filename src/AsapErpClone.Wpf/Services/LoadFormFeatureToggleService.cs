@@ -33,7 +33,14 @@ public sealed class LoadFormFeatureToggleService
             return;
         }
 
-        _recordStore.Save(schema, table);
+        try
+        {
+            _recordStore.Save(schema, table);
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("modified in another window", StringComparison.OrdinalIgnoreCase))
+        {
+            // Another window/session already seeded this setting.
+        }
     }
 
     private static bool EnsureDefaultRow(DataTable table)

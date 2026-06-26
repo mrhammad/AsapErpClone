@@ -61,6 +61,16 @@ public partial class RecordPaymentWindow : Window
         _paymentAccountLookup.BindPaymentAccountComboBox(
             PaymentAccountCombo,
             ReadRowText(invoiceRow, "paymentAccount"));
+
+        if (AppSession.IsSuperUser)
+        {
+            SupervisionNoticeBorder.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            SupervisionNoticeText.Text =
+                "Payment supervision enabled: payment is saved as pending until approved.";
+        }
     }
 
     public decimal PaymentAmount { get; private set; }
@@ -101,7 +111,7 @@ public partial class RecordPaymentWindow : Window
         {
             Owner = this
         };
-        if (chequeWindow.ShowDialog() == true)
+        if (ModelessDialogRunner.Show(chequeWindow) == true)
         {
             _chequeNumber = chequeWindow.ChequeNumber;
             _chequeBankName = chequeWindow.BankName;
@@ -161,7 +171,7 @@ public partial class RecordPaymentWindow : Window
             if (string.IsNullOrWhiteSpace(_chequeNumber))
             {
                 var chequeWindow = new ChequeDetailsWindow(paymentStore: _paymentStore) { Owner = this };
-                if (chequeWindow.ShowDialog() != true)
+                if (ModelessDialogRunner.Show(chequeWindow) != true)
                 {
                     return;
                 }
@@ -188,8 +198,7 @@ public partial class RecordPaymentWindow : Window
             }
         }
 
-        DialogResult = true;
-        Close();
+        this.CloseWithResult(true);
     }
 
     private bool TryValidateUniqueChequeNumber(string chequeNumber)
@@ -235,7 +244,6 @@ public partial class RecordPaymentWindow : Window
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
-        Close();
+        this.CloseWithResult(false);
     }
 }

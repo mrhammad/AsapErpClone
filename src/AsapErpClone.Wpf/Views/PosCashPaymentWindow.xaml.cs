@@ -53,8 +53,7 @@ public partial class PosCashPaymentWindow : Window
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
-        Close();
+        this.CloseWithResult(false);
     }
 
     private void TryComplete()
@@ -70,7 +69,6 @@ public partial class PosCashPaymentWindow : Window
 
         AmountTendered = tendered;
         Change = tendered - TotalDue;
-        DialogResult = true;
-        Close();
+        this.CloseWithResult(true);
     }
 }

@@ -66,8 +66,10 @@
                             </ComboBox>
                         </StackPanel>
                         <StackPanel Grid.Row="1" Grid.Column="2" Margin="8,0,0,8">
-                            <TextBlock Text="SKU *" Margin="0,0,0,4" />
-                            <TextBox x:Name="SkuTextBox" />
+                            <TextBlock x:Name="SkuLabelText" Text="SKU *" Margin="0,0,0,4" />
+                            <TextBox x:Name="SkuTextBox"
+                                     GotFocus="SkuTextBox_OnGotFocus"
+                                     LostFocus="SkuTextBox_OnLostFocus" />
                         </StackPanel>
 
                         <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,8,8">
@@ -319,6 +321,66 @@
                             <TextBox x:Name="FbrRateTextBox" />
                         </StackPanel>
                     </Grid>
+                </Border>
+
+                <Border x:Name="VariationsSectionBorder"
+                        BorderBrush="#D6DCE2"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="10"
+                        Margin="0,0,0,10"
+                        Visibility="Collapsed">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,8">
+                            <TextBlock Text="Variations"
+                                       FontWeight="Bold"
+                                       FontSize="16"
+                                       VerticalAlignment="Center" />
+                            <Button Content="Add Variation"
+                                    HorizontalAlignment="Right"
+                                    Padding="10,4"
+                                    Click="AddVariationButton_OnClick" />
+                        </Grid>
+                        <TextBlock Text="Each variation is a sellable SKU with its own price and stock. Variant SKUs are assigned automatically as Product Code-1, Product Code-2, and so on."
+                                   Foreground="#64748B"
+                                   FontSize="12"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,8" />
+                        <DataGrid x:Name="VariantsGrid"
+                                  AutoGenerateColumns="False"
+                                  CanUserAddRows="False"
+                                  HeadersVisibility="Column"
+                                  MinHeight="140"
+                                  MaxHeight="260">
+                            <DataGrid.Columns>
+                                <DataGridComboBoxColumn Header="Size Type"
+                                                        SelectedItemBinding="{Binding SizeType, UpdateSourceTrigger=PropertyChanged}"
+                                                        Width="110" />
+                                <DataGridTextColumn Header="Size / Variation Title *"
+                                                    Binding="{Binding VariationTitle, UpdateSourceTrigger=PropertyChanged}"
+                                                    Width="*" />
+                                <DataGridTextColumn Header="Color"
+                                                    Binding="{Binding Color, UpdateSourceTrigger=PropertyChanged}"
+                                                    Width="100" />
+                                <DataGridTextColumn Header="Style"
+                                                    Binding="{Binding Style, UpdateSourceTrigger=PropertyChanged}"
+                                                    Width="100" />
+                                <DataGridTextColumn Header="SKU"
+                                                    Binding="{Binding Sku, UpdateSourceTrigger=PropertyChanged}"
+                                                    IsReadOnly="True"
+                                                    Width="120" />
+                                <DataGridTextColumn Header="Cost"
+                                                    Binding="{Binding CostPrice, StringFormat={}{0:0.00}, UpdateSourceTrigger=PropertyChanged}"
+                                                    Width="80" />
+                                <DataGridTextColumn Header="Sale Price"
+                                                    Binding="{Binding SalePrice, StringFormat={}{0:0.00}, UpdateSourceTrigger=PropertyChanged}"
+                                                    Width="90" />
+                                <DataGridCheckBoxColumn Header="Active"
+                                                        Binding="{Binding IsActive, UpdateSourceTrigger=PropertyChanged}"
+                                                        Width="70" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </StackPanel>
                 </Border>
 
                 <Border x:Name="InventorySectionBorder"

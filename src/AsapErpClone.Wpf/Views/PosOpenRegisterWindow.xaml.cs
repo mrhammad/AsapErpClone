@@ -43,7 +43,6 @@ public partial class PosOpenRegisterWindow : Window
         }
 
         OpeningCashAmount = amount;
-        DialogResult = true;
-        Close();
+        this.CloseWithResult(true);
     }
 }

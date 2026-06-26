@@ -70,7 +70,7 @@ public static class PurchaseOrderReceiptHelper
             defaults,
             purchaseLines) { Owner = owner };
 
-        if (wizard.ShowDialog() != true)
+        if (ModelessDialogRunner.Show(wizard) != true)
         {
             return false;
         }

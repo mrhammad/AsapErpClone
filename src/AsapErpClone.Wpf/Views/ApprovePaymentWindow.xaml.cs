@@ -138,14 +138,12 @@ public partial class ApprovePaymentWindow : Window
             OtherDeduction = deductions.OtherDeduction
         };
 
-        DialogResult = true;
-        Close();
+        this.CloseWithResult(true);
     }
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
-        Close();
+        this.CloseWithResult(false);
     }
 
     private static decimal ReadDecimal(string text) =>

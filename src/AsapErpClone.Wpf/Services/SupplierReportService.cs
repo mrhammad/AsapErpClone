@@ -52,9 +52,11 @@ public sealed class SupplierReportService
 
     public IReadOnlyList<ReportTableRow> BuildLedgerRows(string supplierName, DateRangeFilter filter)
     {
+        var contacts = LoadContacts();
+        var aliases = ContactPartyMatcher.ResolveMatchingAliases(contacts, supplierName);
         var rows = LoadPurchases().Rows.Cast<DataRow>()
             .Select(MapPurchase)
-            .Where(row => row.Supplier.Equals(supplierName, StringComparison.OrdinalIgnoreCase))
+            .Where(row => aliases.Contains(row.Supplier))
             .Where(row => InDateRange(row.Date, filter))
             .OrderByDescending(row => row.Date)
             .Select(row => new ReportTableRow
@@ -156,6 +158,12 @@ public sealed class SupplierReportService
             })
             .OrderByDescending(row => ParseAmount(row.Col6))
             .ToList());
+    }
+
+    private DataTable LoadContacts()
+    {
+        var schema = _schemaCatalog.GetSchemaOrDefault("contacts", "Contacts");
+        return _recordStore.Load(schema);
     }
 
     private DataTable LoadPurchases()

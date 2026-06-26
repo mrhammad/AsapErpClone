@@ -138,7 +138,11 @@
                             <TextBlock Text="Sales Person" Margin="0,0,0,4" />
                             <ComboBox x:Name="SalesPersonComboBox" />
                         </StackPanel>
-                        <StackPanel Grid.Row="2" Grid.Column="2" Grid.ColumnSpan="3" Margin="8,0,0,0">
+                        <StackPanel x:Name="DeliveryStatusPanel"
+                                    Grid.Row="2"
+                                    Grid.Column="2"
+                                    Grid.ColumnSpan="3"
+                                    Margin="8,0,0,0">
                             <TextBlock Text="Delivery Status" Margin="0,0,0,4" />
                             <ComboBox x:Name="DeliveryStatusComboBox" />
                         </StackPanel>

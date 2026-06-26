@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Collections.Concurrent;
 using System.Data;
 using System.Globalization;
 using System.Windows;
@@ -15,6 +16,7 @@ namespace AsapErpClone.Wpf;
 
 public partial class MainWindow : Window
 {
+    private static readonly ConcurrentDictionary<string, byte> OpenWorkflowLocks = new(StringComparer.OrdinalIgnoreCase);
     private static readonly BalanceBrushConverter ClosingBalanceBrushConverter = new();
     private static readonly CurrencyDisplayConverter CurrencyDisplayValueConverter = new();
     private static readonly TrueStringVisibilityConverter TrueStringVisibilityConverter = new();
@@ -34,6 +36,7 @@ public partial class MainWindow : Window
     private readonly LocationLookupService _locationLookup;
     private readonly ProductMasterLookupService _productMasterLookup;
     private readonly ProductLocationInventoryService _productLocationInventory;
+    private readonly ProductVariantService _productVariantService;
     private readonly PurchaseOrderFulfillmentService _purchaseOrderFulfillment;
     private readonly GeneralLedgerLinkService _generalLedgerLink;
     private readonly ContactLedgerService _contactLedgerService;
@@ -49,7 +52,12 @@ public partial class MainWindow : Window
     private readonly PurchaseStockReceiptRepairService _purchaseStockReceiptRepair;
     private readonly LoadFormFeatureToggleService _loadFormFeatureToggleService;
     private bool _purchaseStockRepairApplied;
+    private bool _purchaseOrderStatusesReconciled;
+    private bool _liveStockSyncedThisSession;
+    private bool _transactionGlAccountsEnsured;
     private bool _isLoadFormFeatureEnabled;
+    private int _dataChangeReloadSuspendCount;
+    private readonly Dictionary<string, Window> _openModelessWindows = new(StringComparer.OrdinalIgnoreCase);
 
     private ModuleSchema? _selectedSchema;
     private DataTable? _selectedTable;
@@ -77,6 +85,7 @@ public partial class MainWindow : Window
         _locationLookup = new LocationLookupService(_recordStore, _schemaCatalog);
         _productMasterLookup = new ProductMasterLookupService(_recordStore, _schemaCatalog);
         _productLocationInventory = new ProductLocationInventoryService(_recordStore, _schemaCatalog);
+        _productVariantService = new ProductVariantService(_recordStore, _schemaCatalog);
         _purchaseOrderFulfillment = new PurchaseOrderFulfillmentService(_recordStore, _documentLineStore, _schemaCatalog);
         _chartAccountValidation = new ChartOfAccountValidationService(_recordStore, _schemaCatalog);
         _journalVoucherSyncService = new JournalVoucherSyncService(_recordStore, _schemaCatalog);
@@ -111,9 +120,66 @@ public partial class MainWindow : Window
         SearchTextBox.TextChanged += SearchTextBox_OnTextChanged;
         ReportsHostPanel.Initialize(_recordStore, _documentLineStore, _stockMovementLineStore, _schemaCatalog);
         InitializePaymentSupervisionPanel();
+        DataChangeBus.Changed += DataChangeBus_OnChanged;
+        Closed += (_, _) => DataChangeBus.Changed -= DataChangeBus_OnChanged;
 
         ApplySignedInUserDisplay();
         LoadNavigationTree();
+    }
+
+    private void DataChangeBus_OnChanged(string scope)
+    {
+        if (_selectedSchema is null || _selectedTable is null)
+        {
+            return;
+        }
+
+        var isCurrentModuleScope = ModuleStorageScope.MatchesChangeScope(_selectedSchema, scope);
+        var isPaymentScope = scope.Equals("document-payments", StringComparison.OrdinalIgnoreCase) &&
+                             (IsSalesInvoiceModule(_selectedSchema.Id) ||
+                              IsPurchaseModule(_selectedSchema.Id) ||
+                              IsPaymentSupervisionModule(_selectedSchema.Id));
+        if (!isCurrentModuleScope && !isPaymentScope)
+        {
+            return;
+        }
+
+        if (_dataChangeReloadSuspendCount > 0)
+        {
+            return;
+        }
+
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_selectedSchema is null || _dataChangeReloadSuspendCount > 0)
+            {
+                return;
+            }
+
+            ReloadSelectedTableFromStore();
+        });
+    }
+
+    private IDisposable SuspendDataChangeReload()
+    {
+        _dataChangeReloadSuspendCount++;
+        return new DataChangeReloadSuspendScope(this);
+    }
+
+    private sealed class DataChangeReloadSuspendScope(MainWindow owner) : IDisposable
+    {
+        private bool _disposed;
+
+        public void Dispose()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            owner._dataChangeReloadSuspendCount = Math.Max(0, owner._dataChangeReloadSuspendCount - 1);
+        }
     }
 
     private void ApplySignedInUserDisplay()
@@ -148,8 +214,92 @@ public partial class MainWindow : Window
 
         if (Application.Current is App app)
         {
-            Close();
+            foreach (var window in Application.Current.Windows.OfType<MainWindow>().ToList())
+            {
+                window.Close();
+            }
+
             app.PresentLoginWindow();
+        }
+    }
+
+    private void OpenNewWindowButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        var window = new MainWindow
+        {
+            Owner = null,
+            WindowStartupLocation = WindowStartupLocation.CenterScreen,
+            WindowState = WindowState.Normal
+        };
+        window.Show();
+    }
+
+    private void OpenWindowsManagerButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        ShowModelessUnique(
+            "manager:windows",
+            () => new OpenWindowsManagerWindow(() =>
+                Application.Current.Windows
+                    .OfType<Window>()
+                    .ToList())
+            {
+                Owner = this
+            });
+    }
+
+    private void ShowModelessUnique(string key, Func<Window> createWindow)
+    {
+        if (_openModelessWindows.TryGetValue(key, out var existing) && existing.IsVisible)
+        {
+            if (existing.WindowState == WindowState.Minimized)
+            {
+                existing.WindowState = WindowState.Normal;
+            }
+
+            existing.Activate();
+            existing.Focus();
+            return;
+        }
+
+        var window = createWindow();
+        ModelessDialogRunner.EnableUnattendedClose(window);
+        _openModelessWindows[key] = window;
+        window.Closed += (_, _) => _openModelessWindows.Remove(key);
+        window.Show();
+        window.Activate();
+    }
+
+    private static bool? ShowAsModelessDialog(Window window) => ModelessDialogRunner.Show(window);
+
+    private static IDisposable? TryAcquireWorkflowLock(string key)
+    {
+        if (OpenWorkflowLocks.TryAdd(key, 0))
+        {
+            return new WorkflowLockToken(key);
+        }
+
+        return null;
+    }
+
+    private sealed class WorkflowLockToken : IDisposable
+    {
+        private readonly string _key;
+        private bool _disposed;
+
+        public WorkflowLockToken(string key)
+        {
+            _key = key;
+        }
+
+        public void Dispose()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            OpenWorkflowLocks.TryRemove(_key, out _);
         }
     }
 
@@ -305,7 +455,8 @@ public partial class MainWindow : Window
     {
         try
         {
-            _selectedSchema = _schemaCatalog.GetSchemaOrDefault(node.ModuleId!, node.Title);
+            var moduleId = ModuleStorageScope.ResolveNavigationModuleId(node.ModuleId!);
+            _selectedSchema = _schemaCatalog.GetSchemaOrDefault(moduleId, node.Title);
             if (!_isLoadFormFeatureEnabled && IsLoadFormModule(_selectedSchema.Id))
             {
                 StatusText.Text = "Load Form workflow is disabled from Settings.";
@@ -323,6 +474,20 @@ public partial class MainWindow : Window
                 SetPaymentSupervisionMode(true);
                 SetButtonsEnabled(false);
                 StatusText.Text = "Payment supervision queue ready.";
+                return;
+            }
+
+            if (IsReportsModule(_selectedSchema.Id))
+            {
+                _selectedTable = null;
+                _activeView = null;
+                ModuleTitleText.Text = _selectedSchema.Title;
+                SetDashboardMode(false);
+                SetPosMode(false);
+                SetPaymentSupervisionMode(false);
+                SetReportsMode(_selectedSchema.Id);
+                SetButtonsEnabled(false);
+                StatusText.Text = $"Loaded {_selectedSchema.Title}.";
                 return;
             }
 
@@ -350,10 +515,6 @@ public partial class MainWindow : Window
             if (_selectedSchema.Id.Equals("contacts", StringComparison.OrdinalIgnoreCase))
             {
                 NormalizeContactRows(_selectedTable);
-                if (SyncContactBalances(_selectedTable))
-                {
-                    _recordStore.Save(_selectedSchema, _selectedTable);
-                }
             }
 
             if (IsChartOfAccountsModule(_selectedSchema.Id))
@@ -364,10 +525,6 @@ public partial class MainWindow : Window
             if (IsPaymentAccountsModule(_selectedSchema.Id))
             {
                 NormalizePaymentAccountRows(_selectedTable);
-                if (SyncPaymentAccountBalances(_selectedTable))
-                {
-                    _recordStore.Save(_selectedSchema, _selectedTable);
-                }
             }
 
             if (IsFiscalYearModule(_selectedSchema.Id))
@@ -425,35 +582,32 @@ public partial class MainWindow : Window
                 return;
             }
 
-            if (IsReportsModule(_selectedSchema.Id))
-            {
-                SetDashboardMode(false);
-                SetPosMode(false);
-                SetReportsMode(_selectedSchema.Id);
-                SetButtonsEnabled(false);
-                ModuleTitleText.Text = _selectedSchema.Title;
-                StatusText.Text = $"Loaded {_selectedSchema.Title}.";
-                return;
-            }
-
             SetPosMode(false);
             SetReportsMode(null);
             if (IsPurchaseOrderModule(_selectedSchema.Id))
             {
-                _purchaseOrderFulfillment.ReconcileAllPurchaseOrderStatuses();
-                _selectedTable = _recordStore.Load(_selectedSchema);
-                _activeView = _selectedTable.DefaultView;
+                if (!_purchaseOrderStatusesReconciled)
+                {
+                    _purchaseOrderFulfillment.ReconcileAllPurchaseOrderStatuses();
+                    _purchaseOrderStatusesReconciled = true;
+                    _selectedTable = _recordStore.Load(_selectedSchema);
+                    _activeView = _selectedTable.DefaultView;
+                }
             }
 
             var liveStockRefreshed = 0;
             if (IsProductModule(_selectedSchema.Id) || IsStockLevelsModule(_selectedSchema.Id))
             {
                 EnsurePurchaseStockReceiptsRepaired();
-                liveStockRefreshed = _productLocationInventory.RefreshProductsFromStockLevels();
-                if (IsProductModule(_selectedSchema.Id) && liveStockRefreshed > 0)
+                if (!_liveStockSyncedThisSession)
                 {
-                    _selectedTable = _recordStore.Load(_selectedSchema);
-                    _activeView = _selectedTable.DefaultView;
+                    liveStockRefreshed = _productLocationInventory.RefreshProductsFromStockLevels();
+                    _liveStockSyncedThisSession = true;
+                    if (IsProductModule(_selectedSchema.Id) && liveStockRefreshed > 0)
+                    {
+                        _selectedTable = _recordStore.Load(_selectedSchema);
+                        _activeView = _selectedTable.DefaultView;
+                    }
                 }
             }
 
@@ -463,7 +617,7 @@ public partial class MainWindow : Window
             ConfigureFilterControls();
             ApplyCurrentFilter();
 
-            var statusMessage = $"Loaded '{_selectedSchema.Title}' with {_selectedTable.Rows.Count} record(s). Data file: {_recordStore.ResolveDataPath(_selectedSchema)}";
+            var statusMessage = $"Loaded '{_selectedSchema.Title}' with {_selectedTable.Rows.Count} record(s). Storage: {PersistenceStatusFormatter.DescribeModuleLocation(_selectedSchema)}";
             if (IsProductModule(_selectedSchema.Id) && liveStockRefreshed > 0)
             {
                 statusMessage += $" Live stock synced for {liveStockRefreshed} product(s) from Stock Levels.";
@@ -616,10 +770,18 @@ public partial class MainWindow : Window
         }
 
         Dictionary<string, string?> values;
+        ProductWizardWindow? productWizard = null;
         if (_selectedSchema.Id.Equals("contacts", StringComparison.OrdinalIgnoreCase))
         {
+            using var workflowLock = TryAcquireWorkflowLock("create:contacts");
+            if (workflowLock is null)
+            {
+                MessageBox.Show(this, "A contact create window is already open.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             var wizard = new ContactWizardWindow(isEditMode: false) { Owner = this };
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -628,6 +790,13 @@ public partial class MainWindow : Window
         }
         else if (IsPurchaseModule(_selectedSchema.Id))
         {
+            using var workflowLock = TryAcquireWorkflowLock("create:purchase");
+            if (workflowLock is null)
+            {
+                MessageBox.Show(this, "A purchase create window is already open.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             ReloadSelectedTableFromStore();
             var defaults = new Dictionary<string, string>
             {
@@ -643,7 +812,7 @@ public partial class MainWindow : Window
                 _documentCalculationService,
                 defaults) { Owner = this };
 
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -652,6 +821,13 @@ public partial class MainWindow : Window
         }
         else if (IsPurchaseOrderModule(_selectedSchema.Id))
         {
+            using var workflowLock = TryAcquireWorkflowLock("create:purchase-order");
+            if (workflowLock is null)
+            {
+                MessageBox.Show(this, "A purchase order create window is already open.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             var defaults = new Dictionary<string, string>
             {
                 ["poNo"] = GenerateNextDocumentNumber(_selectedTable, "poNo", "PO"),
@@ -668,7 +844,7 @@ public partial class MainWindow : Window
                 _documentCalculationService,
                 defaults) { Owner = this };
 
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -677,6 +853,13 @@ public partial class MainWindow : Window
         }
         else if (IsSalesOrderModule(_selectedSchema.Id))
         {
+            using var workflowLock = TryAcquireWorkflowLock("create:sales-order");
+            if (workflowLock is null)
+            {
+                MessageBox.Show(this, "A sales order create window is already open.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             var defaults = new Dictionary<string, string>
             {
                 ["orderNo"] = GenerateNextDocumentNumber(_selectedTable, "orderNo", "SO"),
@@ -691,7 +874,7 @@ public partial class MainWindow : Window
                 _documentCalculationService,
                 defaults) { Owner = this };
 
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -700,6 +883,13 @@ public partial class MainWindow : Window
         }
         else if (IsSalesReturnModule(_selectedSchema.Id))
         {
+            using var workflowLock = TryAcquireWorkflowLock("create:sales-return");
+            if (workflowLock is null)
+            {
+                MessageBox.Show(this, "A sales return create window is already open.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             var defaults = new Dictionary<string, string>
             {
                 ["returnNo"] = GenerateNextDocumentNumber(_selectedTable, "returnNo", "SRN"),
@@ -711,7 +901,7 @@ public partial class MainWindow : Window
                 _documentLineStore,
                 _workflowService,
                 defaults) { Owner = this };
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -720,6 +910,13 @@ public partial class MainWindow : Window
         }
         else if (IsLoadFormModule(_selectedSchema.Id))
         {
+            using var workflowLock = TryAcquireWorkflowLock("create:load-form");
+            if (workflowLock is null)
+            {
+                MessageBox.Show(this, "A load form create window is already open.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             var defaults = new Dictionary<string, string>
             {
                 ["loadFormNo"] = GenerateNextDocumentNumber(_selectedTable, "loadFormNo", "LF"),
@@ -731,7 +928,7 @@ public partial class MainWindow : Window
                 isEditMode: false,
                 _documentLineStore,
                 defaults) { Owner = this };
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -740,6 +937,13 @@ public partial class MainWindow : Window
         }
         else if (IsPurchaseReturnModule(_selectedSchema.Id))
         {
+            using var workflowLock = TryAcquireWorkflowLock("create:purchase-return");
+            if (workflowLock is null)
+            {
+                MessageBox.Show(this, "A purchase return create window is already open.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             var defaults = new Dictionary<string, string>
             {
                 ["returnNo"] = GenerateNextDocumentNumber(_selectedTable, "returnNo", "PRN"),
@@ -751,7 +955,7 @@ public partial class MainWindow : Window
                 _documentLineStore,
                 _workflowService,
                 defaults) { Owner = this };
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -760,9 +964,16 @@ public partial class MainWindow : Window
         }
         else if (IsSalesModule(_selectedSchema.Id))
         {
+            using var workflowLock = TryAcquireWorkflowLock("create:sales");
+            if (workflowLock is null)
+            {
+                MessageBox.Show(this, "A sales create window is already open.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             var defaults = new Dictionary<string, string>
             {
-                ["invoiceNo"] = GenerateNextDocumentNumber(_selectedTable, "invoiceNo", "INV"),
+                ["invoiceNo"] = GenerateNextSalesInvoiceNumber(),
                 ["invoiceDate"] = TransactionDateTimeHelper.ToStorageNow(),
                 ["warehouse"] = _locationLookup.ResolveDefaultLocation(),
                 ["status"] = "Draft"
@@ -774,7 +985,7 @@ public partial class MainWindow : Window
                 _documentCalculationService,
                 defaults) { Owner = this };
 
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -783,6 +994,13 @@ public partial class MainWindow : Window
         }
         else if (IsStockAdjustmentModule(_selectedSchema.Id))
         {
+            using var workflowLock = TryAcquireWorkflowLock("create:stock-adjustment");
+            if (workflowLock is null)
+            {
+                MessageBox.Show(this, "A stock adjustment create window is already open.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             var defaults = new Dictionary<string, string>
             {
                 ["adjustmentNo"] = GenerateNextDocumentNumber(_selectedTable, "adjustmentNo", "ADJ"),
@@ -798,7 +1016,7 @@ public partial class MainWindow : Window
                 _workflowService,
                 defaults) { Owner = this };
 
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -807,6 +1025,13 @@ public partial class MainWindow : Window
         }
         else if (IsStockTransferModule(_selectedSchema.Id))
         {
+            using var workflowLock = TryAcquireWorkflowLock("create:stock-transfer");
+            if (workflowLock is null)
+            {
+                MessageBox.Show(this, "A stock transfer create window is already open.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             var defaults = new Dictionary<string, string>
             {
                 ["transferNo"] = GenerateNextDocumentNumber(_selectedTable, "transferNo", "TRF"),
@@ -822,7 +1047,7 @@ public partial class MainWindow : Window
                 _workflowService,
                 defaults) { Owner = this };
 
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -832,7 +1057,7 @@ public partial class MainWindow : Window
         else if (IsProductCategoryModule(_selectedSchema.Id))
         {
             var wizard = new ProductCategoryWizardWindow(isEditMode: false) { Owner = this };
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -842,7 +1067,7 @@ public partial class MainWindow : Window
         else if (IsProductBrandModule(_selectedSchema.Id))
         {
             var wizard = new ProductBrandWizardWindow(isEditMode: false) { Owner = this };
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -852,7 +1077,7 @@ public partial class MainWindow : Window
         else if (IsProductUnitModule(_selectedSchema.Id))
         {
             var wizard = new ProductUnitWizardWindow(isEditMode: false) { Owner = this };
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -862,7 +1087,7 @@ public partial class MainWindow : Window
         else if (IsSettingsSalesPersonModule(_selectedSchema.Id))
         {
             var wizard = new SalesPersonWizardWindow(isEditMode: false) { Owner = this };
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -872,7 +1097,7 @@ public partial class MainWindow : Window
         else if (IsSettingsDeliveryStatusModule(_selectedSchema.Id))
         {
             var wizard = new DeliveryStatusWizardWindow(isEditMode: false) { Owner = this };
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -881,6 +1106,13 @@ public partial class MainWindow : Window
         }
         else if (IsProductModule(_selectedSchema.Id))
         {
+            using var workflowLock = TryAcquireWorkflowLock("create:product");
+            if (workflowLock is null)
+            {
+                MessageBox.Show(this, "A product create window is already open.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             var defaults = new Dictionary<string, string>
             {
                 ["sku"] = GenerateNextProductSku(_selectedTable),
@@ -891,13 +1123,13 @@ public partial class MainWindow : Window
                 ["brand"] = _productMasterLookup.ResolveDefaultBrand(),
                 ["status"] = "Active"
             };
-            var wizard = new ProductWizardWindow(isEditMode: false, defaults) { Owner = this };
-            if (wizard.ShowDialog() != true)
+            productWizard = new ProductWizardWindow(isEditMode: false, defaults) { Owner = this };
+            if (ShowAsModelessDialog(productWizard) != true)
             {
                 return;
             }
 
-            values = wizard.Values;
+            values = productWizard.Values;
         }
         else if (IsChartOfAccountsModule(_selectedSchema.Id))
         {
@@ -905,7 +1137,7 @@ public partial class MainWindow : Window
                 isEditMode: false,
                 accountsTable: _selectedTable) { Owner = this };
 
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -915,7 +1147,7 @@ public partial class MainWindow : Window
         else if (IsPaymentAccountsModule(_selectedSchema.Id))
         {
             var wizard = new PaymentAccountWizardWindow(isEditMode: false) { Owner = this };
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -925,7 +1157,7 @@ public partial class MainWindow : Window
         else if (IsFiscalYearModule(_selectedSchema.Id))
         {
             var wizard = new FiscalYearWizardWindow(isEditMode: false) { Owner = this };
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -935,7 +1167,7 @@ public partial class MainWindow : Window
         else if (IsTaxScheduleModule(_selectedSchema.Id))
         {
             var wizard = new TaxScheduleWizardWindow(isEditMode: false) { Owner = this };
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -945,7 +1177,7 @@ public partial class MainWindow : Window
         else
         {
             var editor = new RecordEditorWindow(_selectedSchema) { Owner = this };
-            if (editor.ShowDialog() != true)
+            if (ShowAsModelessDialog(editor) != true)
             {
                 return;
             }
@@ -990,6 +1222,7 @@ public partial class MainWindow : Window
             }
         }
 
+        JsonRecordStore.EnsureTableColumns(_selectedTable, _selectedSchema);
         var row = _selectedTable.NewRow();
         foreach (var field in _selectedSchema.Fields)
         {
@@ -1002,10 +1235,15 @@ public partial class MainWindow : Window
         }
 
         _selectedTable.Rows.Add(row);
+        Dictionary<string, string?>? createdContactSnapshot = null;
         if (_selectedSchema.Id.Equals("contacts", StringComparison.OrdinalIgnoreCase))
         {
             NormalizeContactRows(_selectedTable);
             SyncContactBalances(_selectedTable);
+            createdContactSnapshot = _selectedSchema.Fields.ToDictionary(
+                field => field.Key,
+                field => row[field.Key]?.ToString() ?? string.Empty,
+                StringComparer.OrdinalIgnoreCase);
         }
         else if (IsChartOfAccountsModule(_selectedSchema.Id))
         {
@@ -1030,13 +1268,25 @@ public partial class MainWindow : Window
 
         TryApplyInlineDocumentPayment(_selectedSchema, row, values);
         var addAutoPostResult = TryAutoPostOnSave(row);
-        ApplyCurrentFilter();
         PersistSelectedModule();
+        if (_selectedSchema.Id.Equals("contacts", StringComparison.OrdinalIgnoreCase))
+        {
+            EnsureContactVisibleAfterSave(createdContactSnapshot);
+        }
+        else if (IsSalesInvoiceModule(_selectedSchema.Id))
+        {
+            EnsureSalesInvoiceVisibleAfterSave(ReadRowText(row, "invoiceNo"));
+        }
+        else
+        {
+            ApplyCurrentFilter();
+        }
         ApplyLoadFormFeatureToggleChangesIfNeeded();
         RefreshPaymentAccountBalances();
         RefreshContactBalances();
         SyncPurchaseOrderFromPurchaseValues(values);
         SyncProductLocationInventory(values);
+        SyncProductVariantData(productWizard, values);
         StatusText.Text = BuildSaveStatusMessage(
             $"Added one record to '{_selectedSchema.Title}'. Changes were saved automatically.",
             addAutoPostResult);
@@ -1106,7 +1356,13 @@ public partial class MainWindow : Window
         try
         {
             _recordStore.Save(_selectedSchema, _selectedTable);
-            StatusText.Text = $"Saved {_selectedTable.Rows.Count} record(s) to {_recordStore.ResolveDataPath(_selectedSchema)}";
+            StatusText.Text = $"Saved {_selectedTable.Rows.Count} record(s) to {PersistenceStatusFormatter.DescribeModuleLocation(_selectedSchema)}";
+        }
+        catch (InvalidOperationException ex) when (
+            ex.Message.Contains("modified in another window", StringComparison.OrdinalIgnoreCase) &&
+            TryPersistContactsWithReloadAfterConcurrency())
+        {
+            StatusText.Text = "Contacts were updated in another window. Your change was merged and saved.";
         }
         catch (Exception ex)
         {
@@ -1154,7 +1410,7 @@ public partial class MainWindow : Window
             Owner = this,
             WindowStartupLocation = WindowStartupLocation.CenterScreen
         };
-        if (registerWindow.ShowDialog() != true)
+        if (ShowAsModelessDialog(registerWindow) != true)
         {
             StatusText.Text = "POS register open cancelled.";
             return;
@@ -1167,7 +1423,7 @@ public partial class MainWindow : Window
             _workflowService,
             registerWindow.OpeningCashAmount);
 
-        posWindow.ShowDialog();
+        ShowAsModelessDialog(posWindow);
         if (_selectedNode is not null && IsPosModule(_selectedNode.ModuleId ?? string.Empty))
         {
             StatusText.Text = "POS session closed. Click Open POS to start again.";
@@ -1592,9 +1848,15 @@ public partial class MainWindow : Window
 
     private void TryEnsureTransactionGlAccounts()
     {
+        if (_transactionGlAccountsEnsured)
+        {
+            return;
+        }
+
         try
         {
             new ChartOfAccountPostingSetupService(_recordStore, _schemaCatalog).EnsureRequiredAccounts();
+            _transactionGlAccountsEnsured = true;
         }
         catch
         {
@@ -1912,7 +2174,7 @@ public partial class MainWindow : Window
                 ? "sales"
                 : "generic";
         var editor = new DocumentLinesWindow(_selectedSchema.Title, documentNo, existingLines, lineMode) { Owner = this };
-        if (editor.ShowDialog() != true)
+        if (ShowAsModelessDialog(editor) != true)
         {
             return;
         }
@@ -2183,6 +2445,13 @@ public partial class MainWindow : Window
         return $"{prefix}-{DateTime.Today:yyyy}-{(max + 1):0000}";
     }
 
+    private string GenerateNextSalesInvoiceNumber()
+    {
+        var canonicalSchema = _schemaCatalog.GetSchemaOrDefault("sales-list", "Sales Invoices");
+        var storeTable = _recordStore.Load(canonicalSchema);
+        return GenerateNextDocumentNumber(storeTable, "invoiceNo", "INV");
+    }
+
     private static string GenerateNextProductSku(DataTable table)
     {
         const string column = "sku";
@@ -2267,6 +2536,12 @@ public partial class MainWindow : Window
 
     private void NormalizeContactRows(DataTable table)
     {
+        var schema = _selectedSchema is not null &&
+                     _selectedSchema.Id.Equals("contacts", StringComparison.OrdinalIgnoreCase)
+            ? _selectedSchema
+            : _schemaCatalog.GetSchemaOrDefault("contacts", "Contacts");
+        JsonRecordStore.EnsureTableColumns(table, schema);
+
         var prefixes = GetContactPrefixSettings();
         foreach (DataRow row in table.Rows)
         {
@@ -2493,7 +2768,7 @@ public partial class MainWindow : Window
 
         if (changed)
         {
-            _recordStore.Save(_selectedSchema, table);
+            TrySaveBestEffortForDefaults(table);
         }
     }
 
@@ -2522,7 +2797,7 @@ public partial class MainWindow : Window
 
         if (changed)
         {
-            _recordStore.Save(_selectedSchema, table);
+            TrySaveBestEffortForDefaults(table);
         }
     }
 
@@ -2538,7 +2813,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        _recordStore.Save(_selectedSchema, table);
+        TrySaveBestEffortForDefaults(table);
     }
 
     private void EnsureDefaultAdminUser(DataTable table)
@@ -2550,7 +2825,31 @@ public partial class MainWindow : Window
 
         if (SystemUserBootstrapService.EnsureSuperAdminRow(table))
         {
+            try
+            {
+                _recordStore.Save(_selectedSchema, table);
+            }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("modified in another window", StringComparison.OrdinalIgnoreCase))
+            {
+                // Best-effort guard row update; another window already saved Users.
+            }
+        }
+    }
+
+    private void TrySaveBestEffortForDefaults(DataTable table)
+    {
+        if (_selectedSchema is null)
+        {
+            return;
+        }
+
+        try
+        {
             _recordStore.Save(_selectedSchema, table);
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("modified in another window", StringComparison.OrdinalIgnoreCase))
+        {
+            // Defaults seeding is best-effort. Another window/session already saved.
         }
     }
 
@@ -2702,7 +3001,7 @@ public partial class MainWindow : Window
         {
             if (SyncContactBalances(_selectedTable))
             {
-                _recordStore.Save(_selectedSchema, _selectedTable);
+                TrySaveSchemaBestEffort(_selectedSchema, _selectedTable);
             }
 
             SyncContactOpeningPaymentFlags(_selectedTable);
@@ -2713,11 +3012,23 @@ public partial class MainWindow : Window
         var table = _recordStore.Load(schema);
         if (_contactLedgerService.SyncStoredBalances(schema, table))
         {
-            _recordStore.Save(schema, table);
+            TrySaveSchemaBestEffort(schema, table);
         }
 
         SyncContactOpeningPaymentFlags(table);
-        _recordStore.Save(schema, table);
+        TrySaveSchemaBestEffort(schema, table);
+    }
+
+    private void TrySaveSchemaBestEffort(ModuleSchema schema, DataTable table)
+    {
+        try
+        {
+            _recordStore.Save(schema, table);
+        }
+        catch (InvalidOperationException ex) when (ex.Message.Contains("modified in another window", StringComparison.OrdinalIgnoreCase))
+        {
+            // Non-critical sync save; another window/session already wrote newer data.
+        }
     }
 
     private bool SyncPaymentAccountBalances(DataTable table)
@@ -4683,7 +4994,7 @@ public partial class MainWindow : Window
 
         var deliveryStatusLookup = new DeliveryStatusLookupService(_recordStore, _schemaCatalog);
         var window = new UpdateDeliveryStatusWindow(rowView.Row, deliveryStatusLookup) { Owner = this };
-        if (window.ShowDialog() != true || !window.StatusUpdated)
+        if (ShowAsModelessDialog(window) != true || !window.StatusUpdated)
         {
             return;
         }
@@ -5160,11 +5471,11 @@ public partial class MainWindow : Window
 
         if (isViewMode)
         {
-            wizard.ShowDialog();
+            ShowAsModelessDialog(wizard);
             return;
         }
 
-        if (wizard.ShowDialog() != true)
+        if (ShowAsModelessDialog(wizard) != true)
         {
             return;
         }
@@ -5318,11 +5629,11 @@ public partial class MainWindow : Window
 
         if (isViewMode)
         {
-            wizard.ShowDialog();
+            ShowAsModelessDialog(wizard);
             return;
         }
 
-        if (wizard.ShowDialog() != true)
+        if (ShowAsModelessDialog(wizard) != true)
         {
             return;
         }
@@ -5374,7 +5685,7 @@ public partial class MainWindow : Window
         if (isViewMode)
         {
             var details = new PaymentAccountDetailsWindow(initialValues, _paymentAccountLedgerService) { Owner = this };
-            details.ShowDialog();
+            ShowAsModelessDialog(details);
             if (details.AccountUpdated)
             {
                 foreach (var field in _selectedSchema.Fields)
@@ -5400,7 +5711,7 @@ public partial class MainWindow : Window
             isEditMode: true,
             isViewMode: false,
             initialValues: initialValues) { Owner = this };
-        if (wizard.ShowDialog() == true)
+        if (ShowAsModelessDialog(wizard) == true)
         {
             foreach (var field in _selectedSchema.Fields)
             {
@@ -6537,7 +6848,7 @@ public partial class MainWindow : Window
 
             var ledger = _contactLedgerService.Build(contactValues);
             var window = new ContactAccountLedgerWindow(ledger) { Owner = this };
-            window.ShowDialog();
+            ShowAsModelessDialog(window);
 
             if (_selectedTable is not null && SyncContactBalances(_selectedTable))
             {
@@ -6611,7 +6922,7 @@ public partial class MainWindow : Window
             Owner = this
         };
 
-        if (paymentWindow.ShowDialog() != true)
+        if (ShowAsModelessDialog(paymentWindow) != true)
         {
             return;
         }
@@ -6659,7 +6970,7 @@ public partial class MainWindow : Window
             initialValues,
             _productStockMovementLedgerService,
             _locationLookup) { Owner = this };
-        viewWindow.ShowDialog();
+        ShowAsModelessDialog(viewWindow);
     }
 
     private void OpenStockMovementLedger(DataRowView selectedRow)
@@ -6686,7 +6997,7 @@ public partial class MainWindow : Window
                 _productStockMovementLedgerService,
                 _locationLookup,
                 request) { Owner = this };
-            window.ShowDialog();
+            ShowAsModelessDialog(window);
         }
         catch (Exception ex)
         {
@@ -6706,7 +7017,7 @@ public partial class MainWindow : Window
             field => selectedRow.Row[field.Key]?.ToString() ?? string.Empty);
 
         var viewWindow = new ContactViewWindow(initialValues, _contactLedgerService) { Owner = this };
-        viewWindow.ShowDialog();
+        ShowAsModelessDialog(viewWindow);
 
         if (!viewWindow.ContactUpdated || viewWindow.UpdatedValues is null)
         {
@@ -6800,7 +7111,7 @@ public partial class MainWindow : Window
         var invoiceNo = ReadRowText(rowView.Row, "invoiceNo");
         var approvedPaid = GetApprovedPaidAmount(DocumentPaymentStore.SaleDocumentType, invoiceNo, rowView.Row);
         var paymentWindow = new RecordPaymentWindow(rowView.Row, approvedPaidOverride: approvedPaid) { Owner = this };
-        if (paymentWindow.ShowDialog() != true)
+        if (ShowAsModelessDialog(paymentWindow) != true)
         {
             return;
         }
@@ -6852,7 +7163,7 @@ public partial class MainWindow : Window
             dateLabel: "Purchase Date:",
             approvedPaidOverride: approvedPaid) { Owner = this };
 
-        if (paymentWindow.ShowDialog() != true)
+        if (ShowAsModelessDialog(paymentWindow) != true)
         {
             return;
         }
@@ -6999,56 +7310,147 @@ public partial class MainWindow : Window
 
     private void ApplyInvoicePayment(DataRow invoiceRow, RecordPaymentWindow paymentWindow)
     {
-        var payment = _paymentRecordingService.RecordPendingPayment(
-            DocumentPaymentStore.SaleDocumentType,
-            invoiceRow,
-            "invoiceNo",
-            "customer",
-            "invoiceTotal",
-            paymentWindow.PaymentAmount,
-            paymentWindow.PaymentDate,
-            paymentWindow.PaymentMethod,
-            paymentWindow.PaymentAccount,
-            paymentWindow.ReferenceNo,
-            paymentWindow.Notes,
-            paymentWindow.IsChequePayment ? paymentWindow.ChequeNumber : null,
-            paymentWindow.IsChequePayment ? paymentWindow.ChequeBankName : null,
-            paymentWindow.IsChequePayment ? paymentWindow.ChequeExpectedCreditDate : null);
+        var invoiceNo = ReadRowText(invoiceRow, "invoiceNo");
+        using (SuspendDataChangeReload())
+        {
+            var payment = _paymentRecordingService.RecordPendingPayment(
+                DocumentPaymentStore.SaleDocumentType,
+                invoiceRow,
+                "invoiceNo",
+                "customer",
+                "invoiceTotal",
+                paymentWindow.PaymentAmount,
+                paymentWindow.PaymentDate,
+                paymentWindow.PaymentMethod,
+                paymentWindow.PaymentAccount,
+                paymentWindow.ReferenceNo,
+                paymentWindow.Notes,
+                paymentWindow.IsChequePayment ? paymentWindow.ChequeNumber : null,
+                paymentWindow.IsChequePayment ? paymentWindow.ChequeBankName : null,
+                paymentWindow.IsChequePayment ? paymentWindow.ChequeExpectedCreditDate : null);
 
-        UpdatePendingPaymentFlags(invoiceRow, payment);
-        PersistSelectedModule();
-        RefreshPaymentAccountBalances();
-        RefreshContactBalances();
-        RefreshRecordsGridBindings();
-        ApplyCurrentFilter();
-        StatusText.Text = $"Payment {payment.PaymentId} submitted for approval against invoice {payment.DocumentNo}.";
+            invoiceRow = FindInvoiceRow(invoiceNo) ?? invoiceRow;
+
+            if (AppSession.IsSuperUser)
+            {
+                var approval = new PaymentApprovalResult
+                {
+                    Approved = true,
+                    CreditDate = paymentWindow.PaymentDate,
+                    ApprovalNotes = "Auto-approved at entry by Super Admin.",
+                    Wht = 0m,
+                    AdvanceTax = 0m,
+                    BankCharges = 0m,
+                    OtherDeduction = 0m
+                };
+
+                var invoiceSchema = _selectedSchema ?? _schemaCatalog.GetSchemaOrDefault("sales-list", "Sales Invoices");
+                ApproveSalePayment(invoiceRow, payment, approval, "invoiceTotal", invoiceSchema);
+                UpdatePendingPaymentFlags(invoiceRow, null);
+                PersistSelectedModule();
+                RefreshPaymentAccountBalances();
+                RefreshContactBalances();
+                RefreshRecordsGridBindings();
+                ApplyCurrentFilter();
+                StatusText.Text = $"Payment {payment.PaymentId} approved for invoice {payment.DocumentNo}.";
+                return;
+            }
+
+            UpdatePendingPaymentFlags(invoiceRow, payment);
+            PersistSelectedModule();
+            RefreshPaymentAccountBalances();
+            RefreshContactBalances();
+            RefreshRecordsGridBindings();
+            ApplyCurrentFilter();
+            StatusText.Text = $"Payment {payment.PaymentId} submitted for approval against invoice {payment.DocumentNo}.";
+        }
     }
 
     private void ApplyPurchasePayment(DataRow purchaseRow, RecordPaymentWindow paymentWindow)
     {
-        var payment = _paymentRecordingService.RecordPendingPayment(
-            DocumentPaymentStore.PurchaseDocumentType,
-            purchaseRow,
-            "purchaseNo",
-            "supplier",
-            "grandTotal",
-            paymentWindow.PaymentAmount,
-            paymentWindow.PaymentDate,
-            paymentWindow.PaymentMethod,
-            paymentWindow.PaymentAccount,
-            paymentWindow.ReferenceNo,
-            paymentWindow.Notes,
-            paymentWindow.IsChequePayment ? paymentWindow.ChequeNumber : null,
-            paymentWindow.IsChequePayment ? paymentWindow.ChequeBankName : null,
-            paymentWindow.IsChequePayment ? paymentWindow.ChequeExpectedCreditDate : null);
+        var purchaseNo = ReadRowText(purchaseRow, "purchaseNo");
+        using (SuspendDataChangeReload())
+        {
+            var payment = _paymentRecordingService.RecordPendingPayment(
+                DocumentPaymentStore.PurchaseDocumentType,
+                purchaseRow,
+                "purchaseNo",
+                "supplier",
+                "grandTotal",
+                paymentWindow.PaymentAmount,
+                paymentWindow.PaymentDate,
+                paymentWindow.PaymentMethod,
+                paymentWindow.PaymentAccount,
+                paymentWindow.ReferenceNo,
+                paymentWindow.Notes,
+                paymentWindow.IsChequePayment ? paymentWindow.ChequeNumber : null,
+                paymentWindow.IsChequePayment ? paymentWindow.ChequeBankName : null,
+                paymentWindow.IsChequePayment ? paymentWindow.ChequeExpectedCreditDate : null);
 
-        UpdatePendingPaymentFlags(purchaseRow, payment);
-        PersistSelectedModule();
-        RefreshPaymentAccountBalances();
-        RefreshContactBalances();
-        RefreshRecordsGridBindings();
-        ApplyCurrentFilter();
-        StatusText.Text = $"Payment {payment.PaymentId} submitted for approval against purchase {payment.DocumentNo}.";
+            purchaseRow = FindPurchaseRow(purchaseNo) ?? purchaseRow;
+
+            if (AppSession.IsSuperUser)
+            {
+                var approval = new PaymentApprovalResult
+                {
+                    Approved = true,
+                    CreditDate = paymentWindow.PaymentDate,
+                    ApprovalNotes = "Auto-approved at entry by Super Admin.",
+                    Wht = 0m,
+                    AdvanceTax = 0m,
+                    BankCharges = 0m,
+                    OtherDeduction = 0m
+                };
+
+                var purchaseSchema = _selectedSchema ?? _schemaCatalog.GetSchemaOrDefault("purchases-list", "Purchases");
+                var status = ApprovePurchasePayment(purchaseRow, payment, approval, "grandTotal", purchaseSchema);
+                ErpWorkflowService.MarkPurchaseReceived(purchaseRow);
+                SyncPurchaseOrderFromPurchaseRow(purchaseRow);
+                purchaseRow = FindPurchaseRow(purchaseNo) ?? purchaseRow;
+                UpdatePendingPaymentFlags(purchaseRow, null);
+                PersistSelectedModule();
+                RefreshPaymentAccountBalances();
+                RefreshContactBalances();
+                RefreshRecordsGridBindings();
+                ApplyCurrentFilter();
+                StatusText.Text = status;
+                return;
+            }
+
+            UpdatePendingPaymentFlags(purchaseRow, payment);
+            PersistSelectedModule();
+            RefreshPaymentAccountBalances();
+            RefreshContactBalances();
+            RefreshRecordsGridBindings();
+            ApplyCurrentFilter();
+            StatusText.Text = $"Payment {payment.PaymentId} submitted for approval against purchase {payment.DocumentNo}.";
+        }
+    }
+
+    private DataRow? FindInvoiceRow(string invoiceNo)
+    {
+        if (_selectedTable is null || string.IsNullOrWhiteSpace(invoiceNo))
+        {
+            return null;
+        }
+
+        return _selectedTable.Rows.Cast<DataRow>()
+            .FirstOrDefault(row =>
+                row.Table.Columns.Contains("invoiceNo") &&
+                ReadRowText(row, "invoiceNo").Equals(invoiceNo, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private DataRow? FindPurchaseRow(string purchaseNo)
+    {
+        if (_selectedTable is null || string.IsNullOrWhiteSpace(purchaseNo))
+        {
+            return null;
+        }
+
+        return _selectedTable.Rows.Cast<DataRow>()
+            .FirstOrDefault(row =>
+                row.Table.Columns.Contains("purchaseNo") &&
+                ReadRowText(row, "purchaseNo").Equals(purchaseNo, StringComparison.OrdinalIgnoreCase));
     }
 
     private void RowApprovePaymentButton_OnClick(object sender, RoutedEventArgs e)
@@ -7072,7 +7474,7 @@ public partial class MainWindow : Window
         }
 
         var approvalWindow = new ApprovePaymentWindow(pending) { Owner = this };
-        if (approvalWindow.ShowDialog() != true || approvalWindow.Result is null)
+        if (ShowAsModelessDialog(approvalWindow) != true || approvalWindow.Result is null)
         {
             return;
         }
@@ -7141,7 +7543,7 @@ public partial class MainWindow : Window
         var context = _paymentSupervisionService.BuildDetailContext(payment);
         var detailWindow = new PaymentSupervisionDetailWindow(context) { Owner = this };
         detailWindow.ViewDocumentRequested += (_, _) => ViewDocumentForPayment(payment);
-        if (detailWindow.ShowDialog() == true)
+        if (ShowAsModelessDialog(detailWindow) == true)
         {
             if (detailWindow.ApproveRequested)
             {
@@ -7167,7 +7569,7 @@ public partial class MainWindow : Window
         }
 
         var approvalWindow = new ApprovePaymentWindow(payment) { Owner = this };
-        if (approvalWindow.ShowDialog() != true || approvalWindow.Result is null)
+        if (ShowAsModelessDialog(approvalWindow) != true || approvalWindow.Result is null)
         {
             return;
         }
@@ -7522,7 +7924,7 @@ public partial class MainWindow : Window
                 field => field.Key,
                 field => document.Row[field.Key]?.ToString() ?? string.Empty);
             var viewWindow = new ContactViewWindow(contactValues, _contactLedgerService) { Owner = this };
-            viewWindow.ShowDialog();
+            ShowAsModelessDialog(viewWindow);
         }
         else
         {
@@ -7644,13 +8046,15 @@ public partial class MainWindow : Window
             field => field.Key,
             field => rowView.Row[field.Key]?.ToString() ?? string.Empty);
 
-        var wizard = new SalesReturnWizardWindow(
-            isEditMode: true,
-            _documentLineStore,
-            _workflowService,
-            initialValues,
-            isViewOnly: true) { Owner = this };
-        wizard.ShowDialog();
+        var returnNo = ReadRowText(rowView.Row, "returnNo");
+        ShowModelessUnique(
+            $"view:sales-return:{returnNo}",
+            () => new SalesReturnWizardWindow(
+                isEditMode: true,
+                _documentLineStore,
+                _workflowService,
+                initialValues,
+                isViewOnly: true) { Owner = this });
     }
 
     private void ViewLoadFormRow(DataRowView rowView)
@@ -7664,12 +8068,14 @@ public partial class MainWindow : Window
             field => field.Key,
             field => rowView.Row[field.Key]?.ToString() ?? string.Empty);
 
-        var wizard = new LoadFormWizardWindow(
-            isEditMode: true,
-            _documentLineStore,
-            initialValues,
-            isViewOnly: true) { Owner = this };
-        wizard.ShowDialog();
+        var loadFormNo = ReadRowText(rowView.Row, "loadFormNo");
+        ShowModelessUnique(
+            $"view:load-form:{loadFormNo}",
+            () => new LoadFormWizardWindow(
+                isEditMode: true,
+                _documentLineStore,
+                initialValues,
+                isViewOnly: true) { Owner = this });
     }
 
     private void ViewSalesInvoiceRow(DataRowView rowView, ModuleSchema? schema)
@@ -7685,14 +8091,15 @@ public partial class MainWindow : Window
             field => field.Key,
             field => rowView.Row[field.Key]?.ToString() ?? string.Empty);
 
-        var wizard = new SalesWizardWindow(
-            isEditMode: true,
-            _documentLineStore,
-            _documentCalculationService,
-            initialValues,
-            isViewOnly: true,
-            chequePayment: chequePayment) { Owner = this };
-        wizard.ShowDialog();
+        ShowModelessUnique(
+            $"view:sales:{invoiceNo}",
+            () => new SalesWizardWindow(
+                isEditMode: true,
+                _documentLineStore,
+                _documentCalculationService,
+                initialValues,
+                isViewOnly: true,
+                chequePayment: chequePayment) { Owner = this });
     }
 
     private void ViewPurchaseRow(DataRowView rowView) =>
@@ -7717,7 +8124,7 @@ public partial class MainWindow : Window
             purchaseRecord,
             _schemaCatalog) { Owner = this };
 
-        detailsWindow.ShowDialog();
+        ShowAsModelessDialog(detailsWindow);
         if (!detailsWindow.DataChanged)
         {
             return;
@@ -7753,14 +8160,15 @@ public partial class MainWindow : Window
             field => field.Key,
             field => rowView.Row[field.Key]?.ToString() ?? string.Empty);
 
-        var wizard = new PurchaseWizardWindow(
-            isEditMode: true,
-            _documentLineStore,
-            _documentCalculationService,
-            initialValues,
-            isViewOnly: true,
-            chequePayment: chequePayment) { Owner = this };
-        wizard.ShowDialog();
+        ShowModelessUnique(
+            $"view:purchase:{purchaseNo}",
+            () => new PurchaseWizardWindow(
+                isEditMode: true,
+                _documentLineStore,
+                _documentCalculationService,
+                initialValues,
+                isViewOnly: true,
+                chequePayment: chequePayment) { Owner = this });
     }
 
     private DocumentPaymentRecord? ResolveChequePaymentForView(string documentType, string documentNo)
@@ -7855,6 +8263,16 @@ public partial class MainWindow : Window
         var documentNoColumn = IsSalesInvoiceModule(moduleId) ? "invoiceNo" : "purchaseNo";
         var totalColumn = IsSalesInvoiceModule(moduleId) ? "invoiceTotal" : "grandTotal";
 
+        var paymentsByDocument = _documentPaymentStore.LoadAll()
+            .Where(payment => payment.DocumentType.Equals(documentType, StringComparison.OrdinalIgnoreCase))
+            .GroupBy(payment => payment.DocumentNo, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(
+                group => group.Key,
+                group => (IReadOnlyList<DocumentPaymentRecord>)group
+                    .OrderByDescending(payment => payment.RecordedAt)
+                    .ToList(),
+                StringComparer.OrdinalIgnoreCase);
+
         foreach (DataRow row in table.Rows)
         {
             var documentNo = ReadRowText(row, documentNoColumn);
@@ -7863,11 +8281,17 @@ public partial class MainWindow : Window
                 continue;
             }
 
-            var pending = _documentPaymentStore.GetLatestPending(documentType, documentNo);
+            if (!paymentsByDocument.TryGetValue(documentNo, out var documentPayments))
+            {
+                documentPayments = [];
+            }
+
+            var pending = documentPayments
+                .FirstOrDefault(payment => payment.Status.Equals("Pending", StringComparison.OrdinalIgnoreCase));
             row["pendingPaymentFlag"] = pending is null ? string.Empty : "Yes";
             row["pendingPaymentId"] = pending?.PaymentId ?? string.Empty;
             row["onHoldSupervisionAmount"] = FormatOnHoldSupervisionAmount(pending);
-            _paymentRecordingService.ApplyApprovedTotals(row, documentType, documentNo, totalColumn);
+            _paymentRecordingService.ApplyApprovedTotals(row, documentType, documentNo, totalColumn, documentPayments);
             SyncOutstandingBalance(row, totalColumn);
         }
     }
@@ -7985,7 +8409,7 @@ public partial class MainWindow : Window
             defaults,
             invoiceLines) { Owner = this };
 
-        if (wizard.ShowDialog() != true)
+        if (ShowAsModelessDialog(wizard) != true)
         {
             return;
         }
@@ -8210,10 +8634,22 @@ public partial class MainWindow : Window
             : string.Empty;
 
         Dictionary<string, string?> values;
+        ProductWizardWindow? productWizard = null;
+        var previousProductSku = IsProductModule(_selectedSchema.Id)
+            ? ReadRowText(selectedRow.Row, "sku")
+            : string.Empty;
         if (_selectedSchema.Id.Equals("contacts", StringComparison.OrdinalIgnoreCase))
         {
+            var contactCode = ReadRowText(selectedRow.Row, "contactCode");
+            using var workflowLock = TryAcquireWorkflowLock($"edit:contacts:{contactCode}");
+            if (workflowLock is null)
+            {
+                MessageBox.Show(this, "This contact is already open in another window.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             var wizard = new ContactWizardWindow(isEditMode: true, initialValues) { Owner = this };
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -8222,13 +8658,21 @@ public partial class MainWindow : Window
         }
         else if (IsPurchaseModule(_selectedSchema.Id))
         {
+            var purchaseNo = ReadRowText(selectedRow.Row, "purchaseNo");
+            using var workflowLock = TryAcquireWorkflowLock($"edit:purchase:{purchaseNo}");
+            if (workflowLock is null)
+            {
+                MessageBox.Show(this, "This purchase is already open in another window.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             var wizard = new PurchaseWizardWindow(
                 isEditMode: true,
                 _documentLineStore,
                 _documentCalculationService,
                 initialValues) { Owner = this };
 
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -8237,6 +8681,14 @@ public partial class MainWindow : Window
         }
         else if (IsPurchaseOrderModule(_selectedSchema.Id))
         {
+            var poNo = ReadRowText(selectedRow.Row, "poNo");
+            using var workflowLock = TryAcquireWorkflowLock($"edit:purchase-order:{poNo}");
+            if (workflowLock is null)
+            {
+                MessageBox.Show(this, "This purchase order is already open in another window.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             var isReadOnlyPo = IsReadOnlyPurchaseOrderStatus(ReadRowText(selectedRow.Row, "poStatus"));
             var wizard = new PurchaseOrderWizardWindow(
                 isEditMode: true,
@@ -8245,8 +8697,7 @@ public partial class MainWindow : Window
                 initialValues,
                 isReadOnlyPo) { Owner = this };
 
-            var poNo = ReadRowText(selectedRow.Row, "poNo");
-            wizard.ShowDialog();
+            ShowAsModelessDialog(wizard);
             RefreshPurchaseOrderRowFromStore(selectedRow, poNo);
 
             if (wizard.DialogResult != true)
@@ -8260,13 +8711,21 @@ public partial class MainWindow : Window
         }
         else if (IsSalesOrderModule(_selectedSchema.Id))
         {
+            var orderNo = ReadRowText(selectedRow.Row, "orderNo");
+            using var workflowLock = TryAcquireWorkflowLock($"edit:sales-order:{orderNo}");
+            if (workflowLock is null)
+            {
+                MessageBox.Show(this, "This sales order is already open in another window.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             var wizard = new SalesOrderWizardWindow(
                 isEditMode: true,
                 _documentLineStore,
                 _documentCalculationService,
                 initialValues) { Owner = this };
 
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -8275,12 +8734,20 @@ public partial class MainWindow : Window
         }
         else if (IsSalesReturnModule(_selectedSchema.Id))
         {
+            var returnNo = ReadRowText(selectedRow.Row, "returnNo");
+            using var workflowLock = TryAcquireWorkflowLock($"edit:sales-return:{returnNo}");
+            if (workflowLock is null)
+            {
+                MessageBox.Show(this, "This sales return is already open in another window.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             var wizard = new SalesReturnWizardWindow(
                 isEditMode: true,
                 _documentLineStore,
                 _workflowService,
                 initialValues) { Owner = this };
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -8295,11 +8762,19 @@ public partial class MainWindow : Window
                 return;
             }
 
+            var loadFormNo = ReadRowText(selectedRow.Row, "loadFormNo");
+            using var workflowLock = TryAcquireWorkflowLock($"edit:load-form:{loadFormNo}");
+            if (workflowLock is null)
+            {
+                MessageBox.Show(this, "This load form is already open in another window.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             var wizard = new LoadFormWizardWindow(
                 isEditMode: true,
                 _documentLineStore,
                 initialValues) { Owner = this };
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -8308,12 +8783,20 @@ public partial class MainWindow : Window
         }
         else if (IsPurchaseReturnModule(_selectedSchema.Id))
         {
+            var returnNo = ReadRowText(selectedRow.Row, "returnNo");
+            using var workflowLock = TryAcquireWorkflowLock($"edit:purchase-return:{returnNo}");
+            if (workflowLock is null)
+            {
+                MessageBox.Show(this, "This purchase return is already open in another window.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             var wizard = new PurchaseReturnWizardWindow(
                 isEditMode: true,
                 _documentLineStore,
                 _workflowService,
                 initialValues) { Owner = this };
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -8322,13 +8805,21 @@ public partial class MainWindow : Window
         }
         else if (IsSalesModule(_selectedSchema.Id) || IsPosModule(_selectedSchema.Id))
         {
+            var invoiceNo = ReadRowText(selectedRow.Row, "invoiceNo");
+            using var workflowLock = TryAcquireWorkflowLock($"edit:sales:{invoiceNo}");
+            if (workflowLock is null)
+            {
+                MessageBox.Show(this, "This sales invoice is already open in another window.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             var wizard = new SalesWizardWindow(
                 isEditMode: true,
                 _documentLineStore,
                 _documentCalculationService,
                 initialValues) { Owner = this };
 
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -8337,13 +8828,21 @@ public partial class MainWindow : Window
         }
         else if (IsStockAdjustmentModule(_selectedSchema.Id))
         {
+            var adjustmentNo = ReadRowText(selectedRow.Row, "adjustmentNo");
+            using var workflowLock = TryAcquireWorkflowLock($"edit:stock-adjustment:{adjustmentNo}");
+            if (workflowLock is null)
+            {
+                MessageBox.Show(this, "This stock adjustment is already open in another window.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             var wizard = new StockAdjustmentWizardWindow(
                 isEditMode: true,
                 _stockMovementLineStore,
                 _workflowService,
                 initialValues) { Owner = this };
 
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -8352,13 +8851,21 @@ public partial class MainWindow : Window
         }
         else if (IsStockTransferModule(_selectedSchema.Id))
         {
+            var transferNo = ReadRowText(selectedRow.Row, "transferNo");
+            using var workflowLock = TryAcquireWorkflowLock($"edit:stock-transfer:{transferNo}");
+            if (workflowLock is null)
+            {
+                MessageBox.Show(this, "This stock transfer is already open in another window.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
             var wizard = new StockTransferWizardWindow(
                 isEditMode: true,
                 _stockMovementLineStore,
                 _workflowService,
                 initialValues) { Owner = this };
 
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -8368,7 +8875,7 @@ public partial class MainWindow : Window
         else if (IsProductCategoryModule(_selectedSchema.Id))
         {
             var wizard = new ProductCategoryWizardWindow(isEditMode: true, initialValues) { Owner = this };
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -8378,7 +8885,7 @@ public partial class MainWindow : Window
         else if (IsProductBrandModule(_selectedSchema.Id))
         {
             var wizard = new ProductBrandWizardWindow(isEditMode: true, initialValues) { Owner = this };
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -8388,7 +8895,7 @@ public partial class MainWindow : Window
         else if (IsProductUnitModule(_selectedSchema.Id))
         {
             var wizard = new ProductUnitWizardWindow(isEditMode: true, initialValues) { Owner = this };
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -8398,7 +8905,7 @@ public partial class MainWindow : Window
         else if (IsSettingsSalesPersonModule(_selectedSchema.Id))
         {
             var wizard = new SalesPersonWizardWindow(isEditMode: true, initialValues) { Owner = this };
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -8408,7 +8915,7 @@ public partial class MainWindow : Window
         else if (IsSettingsDeliveryStatusModule(_selectedSchema.Id))
         {
             var wizard = new DeliveryStatusWizardWindow(isEditMode: true, initialValues) { Owner = this };
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -8417,13 +8924,21 @@ public partial class MainWindow : Window
         }
         else if (IsProductModule(_selectedSchema.Id))
         {
-            var wizard = new ProductWizardWindow(isEditMode: true, initialValues) { Owner = this };
-            if (wizard.ShowDialog() != true)
+            var sku = ReadRowText(selectedRow.Row, "sku");
+            using var workflowLock = TryAcquireWorkflowLock($"edit:product:{sku}");
+            if (workflowLock is null)
+            {
+                MessageBox.Show(this, "This product is already open in another window.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            productWizard = new ProductWizardWindow(isEditMode: true, initialValues) { Owner = this };
+            if (ShowAsModelessDialog(productWizard) != true)
             {
                 return;
             }
 
-            values = wizard.Values;
+            values = productWizard.Values;
         }
         else if (IsChartOfAccountsModule(_selectedSchema.Id))
         {
@@ -8433,7 +8948,7 @@ public partial class MainWindow : Window
                 initialValues: initialValues,
                 currentAccountName: previousChartAccountName) { Owner = this };
 
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -8443,7 +8958,7 @@ public partial class MainWindow : Window
         else if (IsPaymentAccountsModule(_selectedSchema.Id))
         {
             var wizard = new PaymentAccountWizardWindow(isEditMode: true, initialValues: initialValues) { Owner = this };
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -8453,7 +8968,7 @@ public partial class MainWindow : Window
         else if (IsFiscalYearModule(_selectedSchema.Id))
         {
             var wizard = new FiscalYearWizardWindow(isEditMode: true, initialValues: initialValues) { Owner = this };
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -8463,7 +8978,7 @@ public partial class MainWindow : Window
         else if (IsTaxScheduleModule(_selectedSchema.Id))
         {
             var wizard = new TaxScheduleWizardWindow(isEditMode: true, initialValues: initialValues) { Owner = this };
-            if (wizard.ShowDialog() != true)
+            if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
             }
@@ -8476,7 +8991,7 @@ public partial class MainWindow : Window
                 _selectedSchema,
                 initialValues,
                 GetProtectedUserReadOnlyFieldKeys(selectedRow.Row)) { Owner = this };
-            if (editor.ShowDialog() != true)
+            if (ShowAsModelessDialog(editor) != true)
             {
                 return;
             }
@@ -8574,6 +9089,7 @@ public partial class MainWindow : Window
         RefreshContactBalances();
         SyncPurchaseOrderFromPurchaseValues(values);
         SyncProductLocationInventory(values);
+        SyncProductVariantData(productWizard, values, previousProductSku);
         StatusText.Text = BuildSaveStatusMessage(
             $"Updated one record in '{_selectedSchema.Title}'. Changes were saved automatically.",
             editAutoPostResult);
@@ -8685,6 +9201,15 @@ public partial class MainWindow : Window
             }
         }
 
+        if (_selectedSchema is not null && IsProductModule(_selectedSchema.Id))
+        {
+            var deletedSku = ReadRowText(selectedRow.Row, "sku");
+            if (!string.IsNullOrWhiteSpace(deletedSku))
+            {
+                _productVariantService.DeleteVariantsForParent(deletedSku);
+            }
+        }
+
         _selectedTable.Rows.Remove(selectedRow.Row);
         ApplyCurrentFilter();
         PersistSelectedModule();
@@ -8744,6 +9269,12 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (ProductVariantService.IsVariantProductType(
+                values.TryGetValue("productType", out var productType) ? productType : null))
+        {
+            return;
+        }
+
         try
         {
             var entries = ProductLocationInventoryService.ParseEntries(
@@ -8758,6 +9289,53 @@ public partial class MainWindow : Window
                 this,
                 $"Product saved, but stock levels could not be synced: {ex.Message}",
                 "Stock Sync",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+    }
+
+    private void SyncProductVariantData(
+        ProductWizardWindow? productWizard,
+        Dictionary<string, string?> values,
+        string? previousParentSku = null)
+    {
+        if (_selectedSchema is null || !IsProductModule(_selectedSchema.Id))
+        {
+            return;
+        }
+
+        try
+        {
+            _productVariantService.ClearVariantsIfNotVariantProduct(values);
+
+            if (!string.IsNullOrWhiteSpace(previousParentSku) &&
+                values.TryGetValue("sku", out var currentSku) &&
+                !previousParentSku.Equals(currentSku, StringComparison.OrdinalIgnoreCase))
+            {
+                _productVariantService.DeleteVariantsForParent(previousParentSku);
+            }
+
+            if (!ProductVariantService.IsVariantProductType(
+                    values.TryGetValue("productType", out var productType) ? productType : null) ||
+                productWizard is null)
+            {
+                return;
+            }
+
+            var parentSku = values.TryGetValue("sku", out var sku) ? sku ?? string.Empty : string.Empty;
+            if (string.IsNullOrWhiteSpace(parentSku))
+            {
+                return;
+            }
+
+            _productVariantService.SaveAndSync(parentSku, values, productWizard.ProductVariants);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                this,
+                $"Product saved, but variations could not be synced: {ex.Message}",
+                "Product Variations",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
         }
@@ -8823,10 +9401,210 @@ public partial class MainWindow : Window
 
         _selectedTable = _recordStore.Load(_selectedSchema);
         _activeView = _selectedTable.DefaultView;
+        if (IsSalesInvoiceModule(_selectedSchema.Id) || IsPurchaseModule(_selectedSchema.Id))
+        {
+            SyncDocumentPaymentColumns(_selectedTable, _selectedSchema.Id);
+        }
+
         RecordsGrid.ItemsSource = _activeView;
         ConfigureFilterControls();
         ApplyCurrentFilter();
     }
+
+    private bool TryPersistContactsWithReloadAfterConcurrency()
+    {
+        if (_selectedSchema is null || _selectedTable is null || !_selectedSchema.Id.Equals("contacts", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var changes = _selectedTable.GetChanges();
+        if (changes is null)
+        {
+            ReloadSelectedTableFromStore();
+            return true;
+        }
+
+        var latest = _recordStore.Load(_selectedSchema);
+        if (!TryApplyContactChanges(changes, latest))
+        {
+            return false;
+        }
+
+        NormalizeContactRows(latest);
+        _recordStore.Save(_selectedSchema, latest);
+        _selectedTable = latest;
+        _activeView = _selectedTable.DefaultView;
+        RecordsGrid.ItemsSource = _activeView;
+        ConfigureFilterControls();
+        ApplyCurrentFilter();
+        RecordsGrid.Items.Refresh();
+        return true;
+    }
+
+    private void EnsureSalesInvoiceVisibleAfterSave(string invoiceNo)
+    {
+        if (_selectedSchema is null || _selectedTable is null || !IsSalesInvoiceModule(_selectedSchema.Id))
+        {
+            return;
+        }
+
+        SearchTextBox.Text = string.Empty;
+        FilterValueOneCombo.SelectedIndex = -1;
+        FilterValueTwoCombo.SelectedIndex = -1;
+        FilterValueThreeCombo.SelectedIndex = -1;
+        FilterValueFourCombo.SelectedIndex = -1;
+        ApplyCurrentFilter();
+
+        if (string.IsNullOrWhiteSpace(invoiceNo) || _activeView is null)
+        {
+            return;
+        }
+
+        for (var index = 0; index < _activeView.Count; index++)
+        {
+            if (_activeView[index] is not DataRowView rowView)
+            {
+                continue;
+            }
+
+            if (!ReadRowText(rowView.Row, "invoiceNo").Equals(invoiceNo, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            RecordsGrid.SelectedItem = rowView;
+            RecordsGrid.ScrollIntoView(rowView);
+            break;
+        }
+    }
+
+    private void EnsureContactVisibleAfterSave(IReadOnlyDictionary<string, string?>? contactValues)
+    {
+        if (_selectedSchema is null || _selectedTable is null || !_selectedSchema.Id.Equals("contacts", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        ReloadSelectedTableFromStore();
+        var contactCode = contactValues is null
+            ? string.Empty
+            : ReadDictionaryText(contactValues, "contactCode");
+        if (string.IsNullOrWhiteSpace(contactCode))
+        {
+            return;
+        }
+
+        if (FindContactRowByCode(_selectedTable, contactCode) is not null)
+        {
+            return;
+        }
+
+        var latest = _recordStore.Load(_selectedSchema);
+        if (FindContactRowByCode(latest, contactCode) is null && contactValues is not null)
+        {
+            var newRow = latest.NewRow();
+            foreach (var field in _selectedSchema.Fields)
+            {
+                newRow[field.Key] = ReadDictionaryText(contactValues, field.Key);
+            }
+
+            latest.Rows.Add(newRow);
+            NormalizeContactRows(latest);
+            _recordStore.Save(_selectedSchema, latest);
+        }
+
+        _selectedTable = latest;
+        _activeView = _selectedTable.DefaultView;
+        RecordsGrid.ItemsSource = _activeView;
+        ConfigureFilterControls();
+        ApplyCurrentFilter();
+        RecordsGrid.Items.Refresh();
+    }
+
+    private static bool TryApplyContactChanges(DataTable changes, DataTable target)
+    {
+        foreach (DataRow change in changes.Rows)
+        {
+            var state = change.RowState;
+            if (state == DataRowState.Unchanged || state == DataRowState.Detached)
+            {
+                continue;
+            }
+
+            if (state == DataRowState.Deleted)
+            {
+                var originalCode = ReadRowVersionText(change, "contactCode", DataRowVersion.Original);
+                if (string.IsNullOrWhiteSpace(originalCode))
+                {
+                    continue;
+                }
+
+                var existing = FindContactRowByCode(target, originalCode);
+                existing?.Delete();
+                continue;
+            }
+
+            var currentCode = ReadRowVersionText(change, "contactCode", DataRowVersion.Current);
+            var originalKey = state == DataRowState.Modified
+                ? ReadRowVersionText(change, "contactCode", DataRowVersion.Original)
+                : currentCode;
+
+            var destination = FindContactRowByCode(target, originalKey);
+            if (destination is null && !string.IsNullOrWhiteSpace(currentCode))
+            {
+                destination = FindContactRowByCode(target, currentCode);
+            }
+            if (destination is null)
+            {
+                destination = target.NewRow();
+                target.Rows.Add(destination);
+            }
+
+            foreach (DataColumn column in target.Columns)
+            {
+                var columnName = column.ColumnName;
+                if (!changes.Columns.Contains(columnName))
+                {
+                    continue;
+                }
+
+                destination[columnName] = ReadRowVersionText(change, columnName, DataRowVersion.Current);
+            }
+        }
+
+        return true;
+    }
+
+    private static DataRow? FindContactRowByCode(DataTable table, string code)
+    {
+        if (string.IsNullOrWhiteSpace(code) || !table.Columns.Contains("contactCode"))
+        {
+            return null;
+        }
+
+        return table.Rows
+            .Cast<DataRow>()
+            .FirstOrDefault(row =>
+                row.RowState != DataRowState.Deleted &&
+                string.Equals(
+                    row["contactCode"]?.ToString()?.Trim(),
+                    code.Trim(),
+                    StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string ReadRowVersionText(DataRow row, string columnName, DataRowVersion version)
+    {
+        if (!row.Table.Columns.Contains(columnName) || !row.HasVersion(version))
+        {
+            return string.Empty;
+        }
+
+        return row[columnName, version]?.ToString()?.Trim() ?? string.Empty;
+    }
+
+    private static string ReadDictionaryText(IReadOnlyDictionary<string, string?> values, string key) =>
+        values.TryGetValue(key, out var value) ? value?.Trim() ?? string.Empty : string.Empty;
 
     private string GetSecondDefaultLocation()
     {
@@ -8905,10 +9683,10 @@ public partial class MainWindow : Window
             }
         }
 
+        SyncDocumentPaymentColumns(storeTable, canonicalSchema.Id);
         _recordStore.Save(canonicalSchema, storeTable);
         _selectedTable = storeTable;
         _activeView = _selectedTable.DefaultView;
-        SyncDocumentPaymentColumns(_selectedTable, _selectedSchema.Id);
         RecordsGrid.ItemsSource = _activeView;
         ApplyCurrentFilter();
         RecordsGrid.Items.Refresh();
@@ -8947,10 +9725,10 @@ public partial class MainWindow : Window
             }
         }
 
+        SyncDocumentPaymentColumns(storeTable, _selectedSchema.Id);
         _recordStore.Save(_selectedSchema, storeTable);
         _selectedTable = storeTable;
         _activeView = _selectedTable.DefaultView;
-        SyncDocumentPaymentColumns(_selectedTable, _selectedSchema.Id);
         RecordsGrid.ItemsSource = _activeView;
         ApplyCurrentFilter();
         RecordsGrid.Items.Refresh();
@@ -9096,16 +9874,6 @@ public partial class MainWindow : Window
         if (_activeView is null || _selectedSchema is null)
         {
             return;
-        }
-
-        if (IsPaymentAccountsModule(_selectedSchema.Id) && _selectedTable is not null)
-        {
-            SyncPaymentAccountBalances(_selectedTable);
-        }
-
-        if (_selectedSchema.Id.Equals("contacts", StringComparison.OrdinalIgnoreCase) && _selectedTable is not null)
-        {
-            SyncContactBalances(_selectedTable);
         }
 
         var conditions = new List<string>();

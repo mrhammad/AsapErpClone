@@ -74,7 +74,7 @@ public partial class PaymentAccountDetailsWindow : Window
             isViewMode: false,
             initialValues: _accountValues) { Owner = this };
 
-        if (wizard.ShowDialog() == true)
+        if (ModelessDialogRunner.Show(wizard) == true)
         {
             foreach (var pair in wizard.Values)
             {

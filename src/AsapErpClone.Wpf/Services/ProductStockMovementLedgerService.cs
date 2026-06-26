@@ -77,7 +77,7 @@ public sealed class ProductStockMovementLedgerService
             Type = "CLOSING BALANCE",
             Reference = "Closing balance",
             PartyNotes = string.Empty,
-            Balance = running,
+            Balance = currentStock,
             CreatedByDisplay = "System",
             IsClosingRow = true
         });
@@ -162,7 +162,7 @@ public sealed class ProductStockMovementLedgerService
         var schema = _schemaCatalog.GetSchemaOrDefault("purchases-list", "Purchases");
         foreach (DataRow row in _recordStore.Load(schema).Rows)
         {
-            if (!IsPosted(row))
+            if (!ReportDataHelper.IsStockLedgerDocument(row))
             {
                 continue;
             }
@@ -189,13 +189,19 @@ public sealed class ProductStockMovementLedgerService
                         continue;
                     }
 
+                    var baseQty = DocumentLineQuantityHelper.GetBaseQuantity(line);
+                    if (baseQty <= 0)
+                    {
+                        continue;
+                    }
+
                     yield return new MovementEntry(
                         occurredAt,
                         1,
                         "PURCHASE IN",
                         purchaseNo,
                         partyNotes,
-                        QtyIn: line.Quantity,
+                        QtyIn: baseQty,
                         QtyOut: 0,
                         createdBy);
                 }
@@ -236,7 +242,7 @@ public sealed class ProductStockMovementLedgerService
         var schema = _schemaCatalog.GetSchemaOrDefault("sales-list", "Sales Invoices");
         foreach (DataRow row in _recordStore.Load(schema).Rows)
         {
-            if (!IsPosted(row))
+            if (!ReportDataHelper.IsStockLedgerDocument(row))
             {
                 continue;
             }
@@ -263,6 +269,12 @@ public sealed class ProductStockMovementLedgerService
                         continue;
                     }
 
+                    var baseQty = DocumentLineQuantityHelper.GetBaseQuantity(line);
+                    if (baseQty <= 0)
+                    {
+                        continue;
+                    }
+
                     yield return new MovementEntry(
                         occurredAt,
                         2,
@@ -270,7 +282,7 @@ public sealed class ProductStockMovementLedgerService
                         invoiceNo,
                         partyNotes,
                         QtyIn: 0,
-                        QtyOut: line.Quantity,
+                        QtyOut: baseQty,
                         createdBy);
                 }
 
@@ -332,13 +344,19 @@ public sealed class ProductStockMovementLedgerService
                     continue;
                 }
 
+                var baseQty = DocumentLineQuantityHelper.GetBaseQuantity(line);
+                if (baseQty <= 0)
+                {
+                    continue;
+                }
+
                 yield return new MovementEntry(
                     occurredAt,
                     3,
                     "SALE RETURN IN",
                     returnNo,
                     $"{customer} (Return against {invoiceNo})",
-                    QtyIn: line.Quantity,
+                    QtyIn: baseQty,
                     QtyOut: 0,
                     createdBy);
             }
@@ -377,6 +395,12 @@ public sealed class ProductStockMovementLedgerService
                     continue;
                 }
 
+                var baseQty = DocumentLineQuantityHelper.GetBaseQuantity(line);
+                if (baseQty <= 0)
+                {
+                    continue;
+                }
+
                 yield return new MovementEntry(
                     occurredAt,
                     3,
@@ -384,7 +408,7 @@ public sealed class ProductStockMovementLedgerService
                     returnNo,
                     $"{supplier} (Return against {billNo})",
                     QtyIn: 0,
-                    QtyOut: line.Quantity,
+                    QtyOut: baseQty,
                     createdBy);
             }
         }
@@ -395,7 +419,7 @@ public sealed class ProductStockMovementLedgerService
         var schema = _schemaCatalog.GetSchemaOrDefault("stock-adjustments", "Stock Adjustments");
         foreach (DataRow row in _recordStore.Load(schema).Rows)
         {
-            if (!IsPosted(row) ||
+            if (!ReportDataHelper.IsStockLedgerDocument(row) ||
                 !ReadText(row, "status").Equals("Completed", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
@@ -428,10 +452,13 @@ public sealed class ProductStockMovementLedgerService
                 }
 
                 var isInbound = difference > 0;
+                var movementType = adjustmentType.Equals("Opening Qty. Balance", StringComparison.OrdinalIgnoreCase)
+                    ? (isInbound ? "OPENING QTY BALANCE IN" : "OPENING QTY BALANCE OUT")
+                    : (isInbound ? "ADJUSTMENT IN" : "ADJUSTMENT OUT");
                 yield return new MovementEntry(
                     occurredAt,
                     4,
-                    isInbound ? "ADJUSTMENT IN" : "ADJUSTMENT OUT",
+                    movementType,
                     adjustmentNo,
                     string.IsNullOrWhiteSpace(reason) ? adjustmentType : $"{adjustmentType} — {reason}",
                     QtyIn: isInbound ? Math.Abs(difference) : 0,
@@ -446,7 +473,7 @@ public sealed class ProductStockMovementLedgerService
         var schema = _schemaCatalog.GetSchemaOrDefault("stock-transfers", "Stock Transfers");
         foreach (DataRow row in _recordStore.Load(schema).Rows)
         {
-            if (!IsPosted(row) ||
+            if (!ReportDataHelper.IsStockLedgerDocument(row) ||
                 !ReadText(row, "status").Equals("Completed", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
@@ -646,9 +673,6 @@ public sealed class ProductStockMovementLedgerService
 
         return $"System {fallback:HH:mm}";
     }
-
-    private static bool IsPosted(DataRow row) =>
-        ReadText(row, "postingStatus").Equals("Posted", StringComparison.OrdinalIgnoreCase);
 
     private static bool SkuMatches(string candidate, string sku) =>
         !string.IsNullOrWhiteSpace(candidate) &&

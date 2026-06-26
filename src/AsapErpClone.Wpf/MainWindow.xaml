@@ -179,6 +179,16 @@
                             Click="LinkGlSystemButton_OnClick"
                             Visibility="Collapsed"
                             IsEnabled="False" />
+                    <Button x:Name="OpenNewWindowButton"
+                            Content="Open New Window"
+                            Width="150"
+                            Margin="0,0,8,0"
+                            Click="OpenNewWindowButton_OnClick" />
+                    <Button x:Name="OpenWindowsManagerButton"
+                            Content="Windows"
+                            Width="96"
+                            Margin="0,0,8,0"
+                            Click="OpenWindowsManagerButton_OnClick" />
                     <Button x:Name="AddButton"
                             Content="Add"
                             Style="{StaticResource PrimaryActionButtonStyle}"

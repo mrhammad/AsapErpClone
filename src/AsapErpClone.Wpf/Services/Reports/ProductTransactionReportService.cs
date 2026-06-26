@@ -33,18 +33,16 @@ public sealed class ProductTransactionReportService
         if (isSales)
         {
             var schema = _schemaCatalog.GetSchemaOrDefault("sales-list", "Sales");
-            var allowed = _recordStore.Load(schema).Rows.Cast<DataRow>()
-                .Where(row =>
-                {
-                    var date = ReportDataHelper.ReadDate(row, "invoiceDate") ?? DateTime.Today;
-                    return ReportFilterHelper.InDateRange(date, filter) &&
-                           ReportFilterHelper.MatchesOption(filter.OptionTwo, ReportDataHelper.ReadText(row, "customer"), "All") &&
-                           ReportFilterHelper.MatchesOption(filter.OptionThree, ReportDataHelper.ReadText(row, "warehouse"), "All Locations");
-                })
-                .ToDictionary(
-                    row => ReportDataHelper.ReadText(row, "invoiceNo"),
-                    row => row,
-                    StringComparer.OrdinalIgnoreCase);
+            var allowed = ReportDataHelper.IndexRowsBy(
+                _recordStore.Load(schema).Rows.Cast<DataRow>()
+                    .Where(row =>
+                    {
+                        var date = ReportDataHelper.ReadDate(row, "invoiceDate") ?? DateTime.Today;
+                        return ReportFilterHelper.InDateRange(date, filter) &&
+                               ReportFilterHelper.MatchesOption(filter.OptionTwo, ReportDataHelper.ReadText(row, "customer"), "All") &&
+                               ReportFilterHelper.MatchesOption(filter.OptionThree, ReportDataHelper.ReadText(row, "warehouse"), "All Locations");
+                    }),
+                "invoiceNo");
 
             foreach (var line in _lineStore.LoadAll("sales-lines.json"))
             {
@@ -77,19 +75,17 @@ public sealed class ProductTransactionReportService
         else
         {
             var schema = _schemaCatalog.GetSchemaOrDefault("purchases-list", "Purchases");
-            var allowed = _recordStore.Load(schema).Rows.Cast<DataRow>()
-                .Where(row =>
-                {
-                    var date = ReportDataHelper.ReadDate(row, "purchaseDate") ?? DateTime.Today;
-                    return ReportFilterHelper.InDateRange(date, filter) &&
-                           ReportFilterHelper.MatchesOption(filter.OptionTwo, ReportDataHelper.ReadText(row, "supplier"), "All") &&
-                           ReportFilterHelper.MatchesOption(filter.OptionThree, ReportDataHelper.ReadText(row, "warehouse"), "All Locations") &&
-                           ReportFilterHelper.MatchesOption(filter.OptionFive, ReportDataHelper.ReadText(row, "purchaseOrderNo"), "All");
-                })
-                .ToDictionary(
-                    row => ReportDataHelper.ReadText(row, "purchaseNo"),
-                    row => row,
-                    StringComparer.OrdinalIgnoreCase);
+            var allowed = ReportDataHelper.IndexRowsBy(
+                _recordStore.Load(schema).Rows.Cast<DataRow>()
+                    .Where(row =>
+                    {
+                        var date = ReportDataHelper.ReadDate(row, "purchaseDate") ?? DateTime.Today;
+                        return ReportFilterHelper.InDateRange(date, filter) &&
+                               ReportFilterHelper.MatchesOption(filter.OptionTwo, ReportDataHelper.ReadText(row, "supplier"), "All") &&
+                               ReportFilterHelper.MatchesOption(filter.OptionThree, ReportDataHelper.ReadText(row, "warehouse"), "All Locations") &&
+                               ReportFilterHelper.MatchesOption(filter.OptionFive, ReportDataHelper.ReadText(row, "purchaseOrderNo"), "All");
+                    }),
+                "purchaseNo");
 
             foreach (var line in _lineStore.LoadAll("purchase-lines.json"))
             {

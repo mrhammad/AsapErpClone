@@ -28,8 +28,7 @@
   {
     "title": "Products",
     "children": [
-      { "title": "All Products", "moduleId": "products-list" },
-      { "title": "Add Product", "moduleId": "products-create" },
+      { "title": "Products", "moduleId": "products-list" },
       { "title": "Categories", "moduleId": "product-categories" },
       { "title": "Brands", "moduleId": "product-brands" },
       { "title": "Units", "moduleId": "product-units" }

@@ -189,7 +189,20 @@ public sealed class PaymentRecordingService
 
     public void ApplyApprovedTotals(DataRow documentRow, string documentType, string documentNo, string totalColumn)
     {
-        var approvedTotal = _paymentStore.SumApprovedAmount(documentType, documentNo);
+        var documentPayments = _paymentStore.GetForDocument(documentType, documentNo);
+        ApplyApprovedTotals(documentRow, documentType, documentNo, totalColumn, documentPayments);
+    }
+
+    public void ApplyApprovedTotals(
+        DataRow documentRow,
+        string documentType,
+        string documentNo,
+        string totalColumn,
+        IReadOnlyList<DocumentPaymentRecord> documentPayments)
+    {
+        var approvedTotal = documentPayments
+            .Where(item => item.Status.Equals("Approved", StringComparison.OrdinalIgnoreCase))
+            .Sum(item => item.Amount);
         var documentTotal = ReadDecimal(documentRow, totalColumn, 0);
 
         if (documentRow.Table.Columns.Contains("addPayment"))
@@ -211,7 +224,7 @@ public sealed class PaymentRecordingService
                     : "Unpaid";
         }
 
-        var latestApproved = _paymentStore.GetForDocument(documentType, documentNo)
+        var latestApproved = documentPayments
             .FirstOrDefault(item => item.Status.Equals("Approved", StringComparison.OrdinalIgnoreCase));
         if (latestApproved is not null)
         {

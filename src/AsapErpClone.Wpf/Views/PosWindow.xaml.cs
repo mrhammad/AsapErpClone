@@ -374,7 +374,7 @@ public partial class PosWindow : Window
         }
 
         var paymentWindow = new PosMultiplePaymentWindow(total) { Owner = this };
-        if (paymentWindow.ShowDialog() != true)
+        if (ModelessDialogRunner.Show(paymentWindow) != true)
         {
             return;
         }
@@ -393,7 +393,7 @@ public partial class PosWindow : Window
         }
 
         var paymentWindow = new PosPayAllWindow(total) { Owner = this };
-        if (paymentWindow.ShowDialog() != true)
+        if (ModelessDialogRunner.Show(paymentWindow) != true)
         {
             return;
         }
@@ -412,7 +412,7 @@ public partial class PosWindow : Window
     private void CompleteCashCheckout(decimal total)
     {
         var cashWindow = new PosCashPaymentWindow(total) { Owner = this };
-        if (cashWindow.ShowDialog() != true)
+        if (ModelessDialogRunner.Show(cashWindow) != true)
         {
             return;
         }
@@ -468,7 +468,7 @@ public partial class PosWindow : Window
         }
 
         var picker = new PosHeldSalesWindow(_heldSaleStore) { Owner = this };
-        if (picker.ShowDialog() != true || picker.SelectedHold is null)
+        if (ModelessDialogRunner.Show(picker) != true || picker.SelectedHold is null)
         {
             return;
         }
@@ -1195,28 +1195,23 @@ public partial class PosWindow : Window
         _lookupByName.Clear();
         _catalogProducts.Clear();
 
-        var productsSchema = _schemaCatalog.GetSchemaOrDefault("products-list", "Products");
-        var productsTable = _recordStore.Load(productsSchema);
-        foreach (DataRow row in productsTable.Rows)
+        var catalogResolver = new ProductCatalogResolver(_recordStore, _schemaCatalog);
+        foreach (var item in catalogResolver.LoadActiveSellableProducts())
         {
-            var status = ReadRowText(row, "status", "Active");
-            if (!status.Equals("Active", StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
+            var parentRow = item.ParentRow;
             var product = new ProductCatalogItem
             {
-                Name = ReadRowText(row, "name"),
-                Sku = ReadRowText(row, "sku"),
-                Barcode = ReadRowText(row, "barcode"),
-                Unit = ReadRowText(row, "unit", "Pcs"),
-                Category = ReadRowText(row, "category", "General"),
-                Brand = ReadRowText(row, "brand"),
-                CostPrice = ReadDecimal(row, "costPrice"),
-                SalePrice = ReadDecimal(row, "salePrice"),
-                TaxRate = ResolveProductGstRate(row),
-                AdtRate = ResolveProductAdtRate(row)
+                Name = item.DisplayName,
+                Sku = item.Sku,
+                Barcode = item.Barcode,
+                Unit = item.Unit,
+                Category = item.Category,
+                Brand = item.Brand,
+                CostPrice = item.CostPrice,
+                SalePrice = item.SalePrice,
+                TaxRate = ResolveProductGstRate(parentRow),
+                AdtRate = ResolveProductAdtRate(parentRow),
+                ProductRow = parentRow
             };
 
             if (string.IsNullOrWhiteSpace(product.Sku) && string.IsNullOrWhiteSpace(product.Barcode) && string.IsNullOrWhiteSpace(product.Name))
@@ -1241,11 +1236,11 @@ public partial class PosWindow : Window
 
             var stockQty = !string.IsNullOrWhiteSpace(product.Sku) && _stockBySku.TryGetValue(product.Sku, out var qty)
                 ? qty
-                : ReadDecimal(row, "stock");
+                : 0m;
             var salePrice = product.SalePrice > 0 ? product.SalePrice : product.CostPrice;
             var thumbnail = ProductImageHelper.TryCreateThumbnailFromProductRow(
-                ReadRowText(row, "imageData"),
-                ReadRowText(row, "imagePath"));
+                ReadRowText(parentRow, "imageData"),
+                ReadRowText(parentRow, "imagePath"));
 
             _catalogProducts.Add(new PosProductTile
             {
@@ -1298,8 +1293,6 @@ public partial class PosWindow : Window
 
     private void RefreshCartTaxRates()
     {
-        var productsSchema = _schemaCatalog.GetSchemaOrDefault("products-list", "Products");
-        var products = _recordStore.Load(productsSchema);
         var isFiler = ResolveCustomerIsFiler();
         foreach (var line in _cartLines)
         {
@@ -1308,8 +1301,19 @@ public partial class PosWindow : Window
                 continue;
             }
 
-            var productRow = products.Rows.Cast<DataRow>()
-                .FirstOrDefault(row => ReadRowText(row, "sku").Equals(line.Sku, StringComparison.OrdinalIgnoreCase));
+            DataRow? productRow = null;
+            if (_lookupBySku.TryGetValue(line.Sku, out var catalogItem) && catalogItem.ProductRow is not null)
+            {
+                productRow = catalogItem.ProductRow;
+            }
+            else
+            {
+                var productsSchema = _schemaCatalog.GetSchemaOrDefault("products-list", "Products");
+                var products = _recordStore.Load(productsSchema);
+                productRow = products.Rows.Cast<DataRow>()
+                    .FirstOrDefault(row => ReadRowText(row, "sku").Equals(line.Sku, StringComparison.OrdinalIgnoreCase));
+            }
+
             if (productRow is null)
             {
                 continue;
@@ -1425,6 +1429,8 @@ public partial class PosWindow : Window
         public decimal TaxRate { get; init; }
 
         public decimal AdtRate { get; init; }
+
+        public DataRow? ProductRow { get; init; }
     }
 
     private void CustomerComboBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)

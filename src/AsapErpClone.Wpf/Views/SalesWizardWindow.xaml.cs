@@ -20,6 +20,8 @@ public partial class SalesWizardWindow : Window
     private readonly PaymentAccountLookupService _paymentAccountLookup;
     private readonly SalesPersonLookupService _salesPersonLookup;
     private readonly DeliveryStatusLookupService _deliveryStatusLookup;
+    private readonly LoadFormFeatureToggleService _loadFormFeatureToggle;
+    private readonly bool _loadFormFeatureEnabled;
     private readonly SalesStockAvailabilityService _stockAvailability;
     private readonly SalesOrderFulfillmentService _salesOrderFulfillment;
     private readonly ProductUnitConversionService _unitConversion;
@@ -61,6 +63,8 @@ public partial class SalesWizardWindow : Window
         _locationLookup = new LocationLookupService(_recordStore);
         _salesPersonLookup = new SalesPersonLookupService(_recordStore);
         _deliveryStatusLookup = new DeliveryStatusLookupService(_recordStore, _schemaCatalog);
+        _loadFormFeatureToggle = new LoadFormFeatureToggleService(_recordStore, _schemaCatalog);
+        _loadFormFeatureEnabled = _loadFormFeatureToggle.IsEnabled();
         _paymentAccountLookup = new PaymentAccountLookupService(_recordStore, _schemaCatalog);
         _stockAvailability = new SalesStockAvailabilityService(_recordStore, _schemaCatalog);
         _salesOrderFulfillment = new SalesOrderFulfillmentService(_recordStore, _lineStore, _schemaCatalog);
@@ -77,7 +81,11 @@ public partial class SalesWizardWindow : Window
         LoadProductOptions();
         LoadLocationOptions();
         LoadSalesPersonOptions();
-        LoadDeliveryStatusOptions();
+        ConfigureDeliveryStatusVisibility();
+        if (_loadFormFeatureEnabled)
+        {
+            LoadDeliveryStatusOptions();
+        }
         _paymentAccountLookup.BindPaymentAccountComboBox(PaymentAccountComboBox);
         if (_isEditMode)
         {
@@ -138,8 +146,7 @@ public partial class SalesWizardWindow : Window
         SaveButton.Click -= SaveButton_OnClick;
         SaveButton.Click += (_, _) =>
         {
-            DialogResult = false;
-            Close();
+            this.CloseWithResult(false);
         };
 
         foreach (var child in EnumerateInputControls(this))
@@ -207,7 +214,10 @@ public partial class SalesWizardWindow : Window
         InvoiceDatePicker.SelectedDate = DateTime.Today;
         LocationComboBox.Text = _locationLookup.ResolveDefaultLocation();
         _salesPersonLookup.BindSalesPersonComboBox(SalesPersonComboBox);
-        _deliveryStatusLookup.BindDeliveryStatusComboBox(DeliveryStatusComboBox);
+        if (_loadFormFeatureEnabled)
+        {
+            _deliveryStatusLookup.BindDeliveryStatusComboBox(DeliveryStatusComboBox);
+        }
         TermDaysTextBox.Text = "0";
         ShippingChargesTextBox.Text = "0";
         DiscountTextBox.Text = "0";
@@ -239,9 +249,12 @@ public partial class SalesWizardWindow : Window
         }
 
         _salesPersonLookup.BindSalesPersonComboBox(SalesPersonComboBox, salesRep);
-        _deliveryStatusLookup.BindDeliveryStatusComboBox(
-            DeliveryStatusComboBox,
-            GetValue(values, "deliveryStatus", _deliveryStatusLookup.ResolveDefaultStatusName()));
+        if (_loadFormFeatureEnabled)
+        {
+            _deliveryStatusLookup.BindDeliveryStatusComboBox(
+                DeliveryStatusComboBox,
+                GetValue(values, "deliveryStatus", _deliveryStatusLookup.ResolveDefaultStatusName()));
+        }
         _savedStatus = GetValue(values, "status", "Draft");
 
         ShippingChargesTextBox.Text = GetValue(values, "shippingCharges", "0");
@@ -274,6 +287,9 @@ public partial class SalesWizardWindow : Window
 
     private void LoadSalesPersonOptions() =>
         _salesPersonLookup.BindSalesPersonComboBox(SalesPersonComboBox);
+
+    private void ConfigureDeliveryStatusVisibility() =>
+        DeliveryStatusPanel.Visibility = _loadFormFeatureEnabled ? Visibility.Visible : Visibility.Collapsed;
 
     private void LoadDeliveryStatusOptions() =>
         _deliveryStatusLookup.BindDeliveryStatusComboBox(DeliveryStatusComboBox);
@@ -324,39 +340,29 @@ public partial class SalesWizardWindow : Window
     {
         try
         {
-            var schema = _schemaCatalog.GetSchemaOrDefault("products-list", "Products");
-            var products = _recordStore.Load(schema);
+            var catalogResolver = new ProductCatalogResolver(_recordStore, _schemaCatalog);
             _productLookup.Clear();
             _productRowsByName.Clear();
-            _productOptions = products.Rows
-                .Cast<DataRow>()
-                .Select(row => new ProductCatalogItem
-                {
-                    Name = row.Table.Columns.Contains("name") ? row["name"]?.ToString()?.Trim() ?? string.Empty : string.Empty,
-                    Sku = row.Table.Columns.Contains("sku") ? row["sku"]?.ToString()?.Trim() ?? string.Empty : string.Empty,
-                    HsCode = row.Table.Columns.Contains("hscCode") ? row["hscCode"]?.ToString()?.Trim() ?? string.Empty : string.Empty,
-                    Unit = row.Table.Columns.Contains("unit") ? row["unit"]?.ToString()?.Trim() ?? string.Empty : string.Empty,
-                    PiecesPerBox = row.Table.Columns.Contains("piecesPerBox") ? ParseDecimal(row["piecesPerBox"]?.ToString()) : 0m,
-                    BoxesPerCarton = row.Table.Columns.Contains("boxesPerCarton") ? ParseDecimal(row["boxesPerCarton"]?.ToString()) : 0m,
-                    CostPrice = row.Table.Columns.Contains("costPrice") ? ParseDecimal(row["costPrice"]?.ToString()) : 0m,
-                    SalePrice = row.Table.Columns.Contains("salePrice") ? ParseDecimal(row["salePrice"]?.ToString()) : 0m,
-                    TaxSchedule = row.Table.Columns.Contains("taxSchedule") ? row["taxSchedule"]?.ToString()?.Trim() ?? string.Empty : string.Empty
-                })
-                .Where(item => !string.IsNullOrWhiteSpace(item.Name))
-                .GroupBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
-                .Select(group => group.First())
-                .OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+            _productOptions = catalogResolver.LoadActiveSellableProducts()
                 .Select(item =>
                 {
-                    _productLookup[item.Name] = item;
-                    if (products.Rows.Cast<DataRow>().FirstOrDefault(row =>
-                            string.Equals(row["name"]?.ToString()?.Trim(), item.Name, StringComparison.OrdinalIgnoreCase)) is DataRow productRow)
+                    var catalogItem = new ProductCatalogItem
                     {
-                        _productRowsByName[item.Name] = productRow;
-                    }
-
-                    return item.Name;
+                        Name = item.DisplayName,
+                        Sku = item.Sku,
+                        HsCode = item.HsCode,
+                        Unit = item.Unit,
+                        PiecesPerBox = item.PiecesPerBox,
+                        BoxesPerCarton = item.BoxesPerCarton,
+                        CostPrice = item.CostPrice,
+                        SalePrice = item.SalePrice,
+                        TaxSchedule = item.TaxSchedule
+                    };
+                    _productLookup[item.DisplayName] = catalogItem;
+                    _productRowsByName[item.DisplayName] = item.ParentRow;
+                    return item.DisplayName;
                 })
+                .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
         }
         catch
@@ -640,24 +646,7 @@ public partial class SalesWizardWindow : Window
         return contactType.Contains("customer", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string ResolveContactName(DataRow row)
-    {
-        var contactName = row.Table.Columns.Contains("contactName")
-            ? row["contactName"]?.ToString()?.Trim() ?? string.Empty
-            : string.Empty;
-        if (!string.IsNullOrWhiteSpace(contactName))
-        {
-            return contactName;
-        }
-
-        var firstName = row.Table.Columns.Contains("firstName")
-            ? row["firstName"]?.ToString()?.Trim() ?? string.Empty
-            : string.Empty;
-        var lastName = row.Table.Columns.Contains("lastName")
-            ? row["lastName"]?.ToString()?.Trim() ?? string.Empty
-            : string.Empty;
-        return $"{firstName} {lastName}".Trim();
-    }
+    private static string ResolveContactName(DataRow row) => ContactPartyMatcher.ResolveDisplayName(row);
 
     private static string GetValue(IDictionary<string, string> values, string key, string fallback = "")
         => values.TryGetValue(key, out var value) ? value ?? fallback : fallback;
@@ -1271,14 +1260,22 @@ public partial class SalesWizardWindow : Window
         Values["termDays"] = TermDaysTextBox.Text.Trim();
         Values["warehouse"] = location;
         Values["salesRep"] = GetSalesPersonValue(SalesPersonComboBox);
-        Values["deliveryStatus"] = GetDeliveryStatusValue(DeliveryStatusComboBox);
-        if (string.IsNullOrWhiteSpace(Values["deliveryStatus"]))
+        if (_loadFormFeatureEnabled)
         {
-            Values["deliveryStatus"] = _deliveryStatusLookup.ResolveDefaultStatusName();
-        }
+            Values["deliveryStatus"] = GetDeliveryStatusValue(DeliveryStatusComboBox);
+            if (string.IsNullOrWhiteSpace(Values["deliveryStatus"]))
+            {
+                Values["deliveryStatus"] = _deliveryStatusLookup.ResolveDefaultStatusName();
+            }
 
-        if (string.IsNullOrWhiteSpace(GetValue(Values, "loadFormNo")))
+            if (string.IsNullOrWhiteSpace(GetValue(Values, "loadFormNo")))
+            {
+                Values["loadFormNo"] = string.Empty;
+            }
+        }
+        else
         {
+            Values["deliveryStatus"] = string.Empty;
             Values["loadFormNo"] = string.Empty;
         }
 
@@ -1369,15 +1366,9 @@ public partial class SalesWizardWindow : Window
             : string.IsNullOrWhiteSpace(_linkedSalesOrderNo)
                 ? $"Invoice {invoiceNo} created successfully. It is now available in All Invoices list."
                 : $"Invoice {invoiceNo} created successfully from Sales Order {_linkedSalesOrderNo}. It is now available in All Invoices list.";
-        MessageBox.Show(
-            this,
-            successMessage,
-            "Invoice Created",
-            MessageBoxButton.OK,
-            MessageBoxImage.Information);
+        WizardUiTestContext.ShowInformationIfAllowed(this, successMessage, "Invoice Created");
 
-        DialogResult = true;
-        Close();
+        this.CloseWithResult(true);
     }
 
     private sealed class ProductCatalogItem
@@ -1403,8 +1394,7 @@ public partial class SalesWizardWindow : Window
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
-        Close();
+        this.CloseWithResult(false);
     }
 
     private bool IsPostedInvoice()

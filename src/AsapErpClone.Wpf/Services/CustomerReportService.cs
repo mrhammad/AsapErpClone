@@ -52,9 +52,11 @@ public sealed class CustomerReportService
 
     public IReadOnlyList<ReportTableRow> BuildLedgerRows(string customerName, DateRangeFilter filter)
     {
+        var contacts = LoadContacts();
+        var aliases = ContactPartyMatcher.ResolveMatchingAliases(contacts, customerName);
         var rows = LoadSales().Rows.Cast<DataRow>()
             .Select(MapSale)
-            .Where(row => row.Customer.Equals(customerName, StringComparison.OrdinalIgnoreCase))
+            .Where(row => aliases.Contains(row.Customer))
             .Where(row => InDateRange(row.Date, filter))
             .OrderByDescending(row => row.Date)
             .Select(row => new ReportTableRow
@@ -168,22 +170,21 @@ public sealed class CustomerReportService
 
     private HashSet<string> LoadCustomerNames()
     {
-        var schema = _schemaCatalog.GetSchemaOrDefault("contacts", "Contacts");
-        var table = _recordStore.Load(schema);
-        return table.Rows.Cast<DataRow>()
+        return LoadContacts().Rows.Cast<DataRow>()
             .Where(row =>
             {
                 var type = ReportDataHelper.ReadText(row, "contactType");
                 return type.Contains("Customer", StringComparison.OrdinalIgnoreCase);
             })
-            .Select(row =>
-            {
-                var business = ReportDataHelper.ReadText(row, "businessName");
-                var contact = ReportDataHelper.ReadText(row, "contactName");
-                return !string.IsNullOrWhiteSpace(business) ? business : contact;
-            })
+            .Select(ContactPartyMatcher.ResolveDisplayName)
             .Where(name => !string.IsNullOrWhiteSpace(name))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private DataTable LoadContacts()
+    {
+        var schema = _schemaCatalog.GetSchemaOrDefault("contacts", "Contacts");
+        return _recordStore.Load(schema);
     }
 
     private DataTable LoadSales()

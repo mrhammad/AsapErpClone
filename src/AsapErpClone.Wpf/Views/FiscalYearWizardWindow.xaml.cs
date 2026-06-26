@@ -86,14 +86,12 @@ public partial class FiscalYearWizardWindow : Window
             Values["isActive"] = FiscalYearService.InactiveValue;
         }
 
-        DialogResult = true;
-        Close();
+        this.CloseWithResult(true);
     }
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
-        Close();
+        this.CloseWithResult(false);
     }
 
     private void SetReadOnly(bool readOnly)

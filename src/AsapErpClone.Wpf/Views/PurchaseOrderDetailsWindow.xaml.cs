@@ -100,7 +100,7 @@ public partial class PurchaseOrderDetailsWindow : Window
             _poValues,
             isReadOnly: false) { Owner = this };
 
-        if (wizard.ShowDialog() == true)
+        if (ModelessDialogRunner.Show(wizard) == true)
         {
             foreach (var pair in wizard.Values)
             {
@@ -199,7 +199,7 @@ public partial class PurchaseOrderDetailsWindow : Window
             _calculationService,
             initialValues,
             isViewOnly: true) { Owner = this };
-        wizard.ShowDialog();
+        ModelessDialogRunner.Show(wizard);
     }
 
     private void BackButton_OnClick(object sender, RoutedEventArgs e) => Close();

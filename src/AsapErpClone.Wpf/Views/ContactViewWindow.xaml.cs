@@ -77,7 +77,7 @@ public partial class ContactViewWindow : Window
         {
             var ledger = _ledgerService.Build(_contactValues);
             var window = new ContactAccountLedgerWindow(ledger) { Owner = this };
-            window.ShowDialog();
+            ModelessDialogRunner.Show(window);
         }
         catch (Exception ex)
         {
@@ -88,7 +88,7 @@ public partial class ContactViewWindow : Window
     private void EditContactButton_OnClick(object sender, RoutedEventArgs e)
     {
         var wizard = new ContactWizardWindow(isEditMode: true, _contactValues) { Owner = this };
-        if (wizard.ShowDialog() != true)
+        if (ModelessDialogRunner.Show(wizard) != true)
         {
             return;
         }
@@ -108,8 +108,7 @@ public partial class ContactViewWindow : Window
 
     private void CloseButton_OnClick(object sender, RoutedEventArgs e)
     {
-        DialogResult = true;
-        Close();
+        this.CloseWithResult(true);
     }
 
     private string ReadValue(string key, string fallback = "") =>

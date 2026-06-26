@@ -112,8 +112,7 @@ public partial class PurchaseWizardWindow : Window
         SaveButton.Click -= SaveButton_OnClick;
         SaveButton.Click += (_, _) =>
         {
-            DialogResult = false;
-            Close();
+            this.CloseWithResult(false);
         };
 
         foreach (var child in EnumerateInputControls(this))
@@ -282,42 +281,23 @@ public partial class PurchaseWizardWindow : Window
     {
         try
         {
-            var schema = new ModuleSchema
-            {
-                Id = "products-list",
-                Title = "Products",
-                StorageFile = "products.json",
-                Fields =
-                [
-                    new FieldSchema { Key = "name", Label = "Name" },
-                    new FieldSchema { Key = "sku", Label = "SKU" },
-                    new FieldSchema { Key = "hscCode", Label = "HS Code" },
-                    new FieldSchema { Key = "unit", Label = "Unit" },
-                    new FieldSchema { Key = "costPrice", Label = "Cost Price" }
-                ]
-            };
-
-            var products = _recordStore.Load(schema);
+            var catalogResolver = new ProductCatalogResolver(_recordStore, _schemaCatalog);
             _productLookup.Clear();
-            _productOptions = products.Rows
-                .Cast<DataRow>()
-                .Select(row => new ProductCatalogItem
-                {
-                    Name = row.Table.Columns.Contains("name") ? row["name"]?.ToString()?.Trim() ?? string.Empty : string.Empty,
-                    Sku = row.Table.Columns.Contains("sku") ? row["sku"]?.ToString()?.Trim() ?? string.Empty : string.Empty,
-                    HsCode = row.Table.Columns.Contains("hscCode") ? row["hscCode"]?.ToString()?.Trim() ?? string.Empty : string.Empty,
-                    Unit = row.Table.Columns.Contains("unit") ? row["unit"]?.ToString()?.Trim() ?? string.Empty : string.Empty,
-                    CostPrice = row.Table.Columns.Contains("costPrice") ? ParseDecimal(row["costPrice"]?.ToString()) : 0m
-                })
-                .Where(item => !string.IsNullOrWhiteSpace(item.Name))
-                .GroupBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
-                .Select(group => group.First())
-                .OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+            _productOptions = catalogResolver.LoadActiveSellableProducts()
                 .Select(item =>
                 {
-                    _productLookup[item.Name] = item;
-                    return item.Name;
+                    var catalogItem = new ProductCatalogItem
+                    {
+                        Name = item.DisplayName,
+                        Sku = item.Sku,
+                        HsCode = item.HsCode,
+                        Unit = item.Unit,
+                        CostPrice = item.CostPrice
+                    };
+                    _productLookup[item.DisplayName] = catalogItem;
+                    return item.DisplayName;
                 })
+                .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
         }
         catch
@@ -562,24 +542,7 @@ public partial class PurchaseWizardWindow : Window
         return contactType.Contains("supplier", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string ResolveContactName(DataRow row)
-    {
-        var contactName = row.Table.Columns.Contains("contactName")
-            ? row["contactName"]?.ToString()?.Trim() ?? string.Empty
-            : string.Empty;
-        if (!string.IsNullOrWhiteSpace(contactName))
-        {
-            return contactName;
-        }
-
-        var firstName = row.Table.Columns.Contains("firstName")
-            ? row["firstName"]?.ToString()?.Trim() ?? string.Empty
-            : string.Empty;
-        var lastName = row.Table.Columns.Contains("lastName")
-            ? row["lastName"]?.ToString()?.Trim() ?? string.Empty
-            : string.Empty;
-        return $"{firstName} {lastName}".Trim();
-    }
+    private static string ResolveContactName(DataRow row) => ContactPartyMatcher.ResolveDisplayName(row);
 
     private static string GetValue(IDictionary<string, string> values, string key, string fallback = "")
         => values.TryGetValue(key, out var value) ? value ?? fallback : fallback;
@@ -1113,15 +1076,9 @@ public partial class PurchaseWizardWindow : Window
             : string.IsNullOrWhiteSpace(_linkedPoNo)
                 ? $"Purchase {purchaseNo} created successfully. It is now available in All Purchases list."
                 : $"Purchase {purchaseNo} created successfully from PO {_linkedPoNo}. It is now available in All Purchases list.";
-        MessageBox.Show(
-            this,
-            successMessage,
-            "Purchase Saved",
-            MessageBoxButton.OK,
-            MessageBoxImage.Information);
+        WizardUiTestContext.ShowInformationIfAllowed(this, successMessage, "Purchase Saved");
 
-        DialogResult = true;
-        Close();
+        this.CloseWithResult(true);
     }
 
     private sealed class ProductCatalogItem
@@ -1135,8 +1092,7 @@ public partial class PurchaseWizardWindow : Window
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
-        Close();
+        this.CloseWithResult(false);
     }
 
     private void PrintDocumentButton_OnClick(object sender, RoutedEventArgs e) =>

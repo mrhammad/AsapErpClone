@@ -168,37 +168,27 @@ public partial class SalesOrderWizardWindow : Window
     {
         try
         {
-            var schema = _schemaCatalog.GetSchemaOrDefault("products-list", "Products");
-            var products = _recordStore.Load(schema);
+            var catalogResolver = new ProductCatalogResolver(_recordStore, _schemaCatalog);
             _productLookup.Clear();
             _productRowsByName.Clear();
-            _productOptions = products.Rows
-                .Cast<DataRow>()
-                .Select(row => new ProductCatalogItem
-                {
-                    Name = row.Table.Columns.Contains("name") ? row["name"]?.ToString()?.Trim() ?? string.Empty : string.Empty,
-                    Sku = row.Table.Columns.Contains("sku") ? row["sku"]?.ToString()?.Trim() ?? string.Empty : string.Empty,
-                    HsCode = row.Table.Columns.Contains("hscCode") ? row["hscCode"]?.ToString()?.Trim() ?? string.Empty : string.Empty,
-                    Unit = row.Table.Columns.Contains("unit") ? row["unit"]?.ToString()?.Trim() ?? string.Empty : string.Empty,
-                    CostPrice = row.Table.Columns.Contains("costPrice") ? ParseDecimal(row["costPrice"]?.ToString()) : 0m,
-                    SalePrice = row.Table.Columns.Contains("salePrice") ? ParseDecimal(row["salePrice"]?.ToString()) : 0m,
-                    TaxSchedule = row.Table.Columns.Contains("taxSchedule") ? row["taxSchedule"]?.ToString()?.Trim() ?? string.Empty : string.Empty
-                })
-                .Where(item => !string.IsNullOrWhiteSpace(item.Name))
-                .GroupBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
-                .Select(group => group.First())
-                .OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+            _productOptions = catalogResolver.LoadActiveSellableProducts()
                 .Select(item =>
                 {
-                    _productLookup[item.Name] = item;
-                    if (products.Rows.Cast<DataRow>().FirstOrDefault(row =>
-                            string.Equals(row["name"]?.ToString()?.Trim(), item.Name, StringComparison.OrdinalIgnoreCase)) is DataRow productRow)
+                    var catalogItem = new ProductCatalogItem
                     {
-                        _productRowsByName[item.Name] = productRow;
-                    }
-
-                    return item.Name;
+                        Name = item.DisplayName,
+                        Sku = item.Sku,
+                        HsCode = item.HsCode,
+                        Unit = item.Unit,
+                        CostPrice = item.CostPrice,
+                        SalePrice = item.SalePrice,
+                        TaxSchedule = item.TaxSchedule
+                    };
+                    _productLookup[item.DisplayName] = catalogItem;
+                    _productRowsByName[item.DisplayName] = item.ParentRow;
+                    return item.DisplayName;
                 })
+                .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
         }
         catch
@@ -313,24 +303,7 @@ public partial class SalesOrderWizardWindow : Window
         return contactType.Contains("customer", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string ResolveContactName(DataRow row)
-    {
-        var contactName = row.Table.Columns.Contains("contactName")
-            ? row["contactName"]?.ToString()?.Trim() ?? string.Empty
-            : string.Empty;
-        if (!string.IsNullOrWhiteSpace(contactName))
-        {
-            return contactName;
-        }
-
-        var firstName = row.Table.Columns.Contains("firstName")
-            ? row["firstName"]?.ToString()?.Trim() ?? string.Empty
-            : string.Empty;
-        var lastName = row.Table.Columns.Contains("lastName")
-            ? row["lastName"]?.ToString()?.Trim() ?? string.Empty
-            : string.Empty;
-        return $"{firstName} {lastName}".Trim();
-    }
+    private static string ResolveContactName(DataRow row) => ContactPartyMatcher.ResolveDisplayName(row);
 
     private static string GetValue(IDictionary<string, string> values, string key, string fallback = "")
         => values.TryGetValue(key, out var value) ? value ?? fallback : fallback;
@@ -628,8 +601,7 @@ public partial class SalesOrderWizardWindow : Window
         }
 
         _lineStore.Save("sales-orders-lines.json", orderNo, _lines.ToList());
-        DialogResult = true;
-        Close();
+        this.CloseWithResult(true);
     }
 
     private sealed class ProductCatalogItem
@@ -651,8 +623,7 @@ public partial class SalesOrderWizardWindow : Window
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
-        Close();
+        this.CloseWithResult(false);
     }
 
     private void PrintDocumentButton_OnClick(object sender, RoutedEventArgs e) =>

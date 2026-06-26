@@ -60,8 +60,7 @@ public partial class PosHeldSalesWindow : Window
         }
 
         SelectedHold = selected.Hold;
-        DialogResult = true;
-        Close();
+        this.CloseWithResult(true);
     }
 
     private void DeleteButton_OnClick(object sender, RoutedEventArgs e)
@@ -83,8 +82,7 @@ public partial class PosHeldSalesWindow : Window
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
-        Close();
+        this.CloseWithResult(false);
     }
 
     private sealed class HeldSaleListItem

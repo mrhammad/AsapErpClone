@@ -102,24 +102,21 @@ public partial class StockTransferWizardWindow : Window
     {
         try
         {
-            var productsTable = _recordStore.Load(BuildProductsSchema());
+            var schemaCatalog = new ConfigurationService(AppContext.BaseDirectory).LoadSchemaCatalog();
+            var catalogResolver = new ProductCatalogResolver(_recordStore, schemaCatalog);
             _productLookup.Clear();
-            _productOptions = productsTable.Rows
-                .Cast<DataRow>()
-                .Select(row => new ProductCatalogItem
-                {
-                    Name = row.Table.Columns.Contains("name") ? row["name"]?.ToString()?.Trim() ?? string.Empty : string.Empty,
-                    Sku = row.Table.Columns.Contains("sku") ? row["sku"]?.ToString()?.Trim() ?? string.Empty : string.Empty
-                })
-                .Where(item => !string.IsNullOrWhiteSpace(item.Name))
-                .GroupBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
-                .Select(group => group.First())
-                .OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+            _productOptions = catalogResolver.LoadActiveSellableProducts()
                 .Select(item =>
                 {
-                    _productLookup[item.Name] = item;
-                    return item.Name;
+                    var catalogItem = new ProductCatalogItem
+                    {
+                        Name = item.DisplayName,
+                        Sku = item.Sku
+                    };
+                    _productLookup[item.DisplayName] = catalogItem;
+                    return item.DisplayName;
                 })
+                .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
                 .ToList();
         }
         catch
@@ -404,8 +401,7 @@ public partial class StockTransferWizardWindow : Window
         Values["status"] = "Completed";
         Values["notes"] = NotesTextBox.Text.Trim();
 
-        DialogResult = true;
-        Close();
+        this.CloseWithResult(true);
     }
 
     private static ModuleSchema BuildProductsSchema() => new()
@@ -453,8 +449,7 @@ public partial class StockTransferWizardWindow : Window
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
-        Close();
+        this.CloseWithResult(false);
     }
 
     private sealed class ProductCatalogItem

@@ -517,7 +517,7 @@ public partial class LoadFormWizardWindow : Window
         _isEditMode = true;
         HeaderTitleText.Text = "Edit Load Form";
         RefreshExistingLoadFormOptions();
-        MessageBox.Show(this, "Load form saved.", "Load Form", MessageBoxButton.OK, MessageBoxImage.Information);
+        WizardUiTestContext.ShowInformationIfAllowed(this, "Load form saved.", "Load Form");
     }
 
     private bool TryBuildValues(out string message)
@@ -595,8 +595,7 @@ public partial class LoadFormWizardWindow : Window
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
-        Close();
+        this.CloseWithResult(false);
     }
 
     private void ApplyViewOnlyMode()

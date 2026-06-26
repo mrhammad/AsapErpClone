@@ -1,6 +1,5 @@
 using System.Data;
 using System.Globalization;
-using System.Text.Json;
 using AsapErpClone.Wpf.Models;
 
 namespace AsapErpClone.Wpf.Services;
@@ -11,17 +10,12 @@ namespace AsapErpClone.Wpf.Services;
 /// </summary>
 public sealed class PurchaseStockReceiptRepairService
 {
-    private static readonly JsonSerializerOptions SerializerOptions = new()
-    {
-        PropertyNameCaseInsensitive = true,
-        WriteIndented = true
-    };
-
     private readonly JsonRecordStore _recordStore;
     private readonly ModuleSchemaCatalog _schemaCatalog;
     private readonly DocumentLineStore _documentLineStore;
     private readonly ErpWorkflowService _workflowService;
     private readonly ProductMasterLookupService _productMasterLookup;
+    private readonly DataPersistenceOptions _options = DataPersistenceRuntime.Options;
 
     public PurchaseStockReceiptRepairService(
         JsonRecordStore recordStore,
@@ -163,37 +157,89 @@ public sealed class PurchaseStockReceiptRepairService
 
     private HashSet<string> LoadLedger()
     {
-        var path = ResolveLedgerPath();
-        if (!File.Exists(path))
-        {
-            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        }
-
-        try
-        {
-            var json = File.ReadAllText(path);
-            var entries = JsonSerializer.Deserialize<List<string>>(json, SerializerOptions) ?? [];
-            return entries.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        }
-        catch
-        {
-            return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        }
+        EnsureSqlAvailable();
+        return LoadLedgerFromSql();
     }
 
     private void SaveLedger(IEnumerable<string> entries)
     {
-        var path = ResolveLedgerPath();
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var json = JsonSerializer.Serialize(entries.OrderBy(item => item, StringComparer.OrdinalIgnoreCase).ToList(), SerializerOptions);
-        File.WriteAllText(path, json);
+        var ordered = entries.OrderBy(item => item, StringComparer.OrdinalIgnoreCase).ToList();
+        SaveLedgerToSql(ordered);
     }
 
-    private string ResolveLedgerPath()
+    private void EnsureSqlAvailable()
     {
-        var sampleSchema = _schemaCatalog.GetSchemaOrDefault("purchases-list", "Purchases");
-        var dataDirectory = Path.GetDirectoryName(_recordStore.ResolveDataPath(sampleSchema))!;
-        return Path.Combine(dataDirectory, "purchase-stock-receipt-repairs.json");
+        if (!SqlPersistenceHelpers.CanUseSql(_options))
+        {
+            throw new InvalidOperationException(
+                "SQL Server is required for purchase stock receipt repair. Configure a valid sqlConnectionString.");
+        }
+    }
+
+    private HashSet<string> LoadLedgerFromSql()
+    {
+        EnsureLedgerTable();
+        var results = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using var connection = SqlPersistenceHelpers.CreateConnection(_options);
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT [LedgerKey] FROM [dbo].[PurchaseStockReceiptLedger]";
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            if (!reader.IsDBNull(0))
+            {
+                results.Add(reader.GetString(0));
+            }
+        }
+
+        return results;
+    }
+
+    private void SaveLedgerToSql(IReadOnlyList<string> entries)
+    {
+        EnsureLedgerTable();
+        using var connection = SqlPersistenceHelpers.CreateConnection(_options);
+        connection.Open();
+        using var transaction = connection.BeginTransaction();
+
+        using (var deleteCommand = connection.CreateCommand())
+        {
+            deleteCommand.Transaction = transaction;
+            deleteCommand.CommandText = "DELETE FROM [dbo].[PurchaseStockReceiptLedger]";
+            deleteCommand.ExecuteNonQuery();
+        }
+
+        if (entries.Count > 0)
+        {
+            using var insertCommand = connection.CreateCommand();
+            insertCommand.Transaction = transaction;
+            insertCommand.CommandText = @"
+INSERT INTO [dbo].[PurchaseStockReceiptLedger] ([LedgerKey])
+VALUES (@ledgerKey)";
+            insertCommand.Parameters.Add(new Microsoft.Data.SqlClient.SqlParameter("@ledgerKey", System.Data.SqlDbType.NVarChar, 200));
+
+            foreach (var entry in entries)
+            {
+                insertCommand.Parameters["@ledgerKey"].Value = entry;
+                insertCommand.ExecuteNonQuery();
+            }
+        }
+
+        transaction.Commit();
+    }
+
+    private void EnsureLedgerTable()
+    {
+        using var connection = SqlPersistenceHelpers.CreateConnection(_options);
+        connection.Open();
+        SqlPersistenceHelpers.EnsureCustomTable(connection, "PurchaseStockReceiptLedger", @"
+IF OBJECT_ID(N'[dbo].[PurchaseStockReceiptLedger]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[PurchaseStockReceiptLedger](
+        [LedgerKey] NVARCHAR(200) NOT NULL PRIMARY KEY
+    );
+END");
     }
 
     private static string ReadText(DataRow row, string column)

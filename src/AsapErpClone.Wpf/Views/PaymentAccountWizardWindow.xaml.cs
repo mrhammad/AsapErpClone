@@ -104,8 +104,7 @@ public partial class PaymentAccountWizardWindow : Window
         Values["notes"] = NotesTextBox.Text.Trim();
         Values["balance"] = ResolveCurrentBalance().ToString("0.00", CultureInfo.InvariantCulture);
 
-        DialogResult = true;
-        Close();
+        this.CloseWithResult(true);
     }
 
     private decimal ResolveCurrentBalance()
@@ -119,8 +118,7 @@ public partial class PaymentAccountWizardWindow : Window
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)
     {
-        DialogResult = false;
-        Close();
+        this.CloseWithResult(false);
     }
 
     private void SetReadOnly(bool readOnly)
@@ -175,8 +173,11 @@ public partial class PaymentAccountWizardWindow : Window
             }
         }
 
-        comboBox.Items.Add(value);
-        comboBox.SelectedItem = value;
+        if (comboBox.ItemsSource is null)
+        {
+            comboBox.Items.Add(value);
+            comboBox.SelectedItem = value;
+        }
     }
 
     private static string NormalizeStatusValue(string? value)

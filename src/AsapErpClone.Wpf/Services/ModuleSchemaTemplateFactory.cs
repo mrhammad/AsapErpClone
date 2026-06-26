@@ -497,7 +497,7 @@ public static class ModuleSchemaTemplateFactory
         Id = moduleId,
         Title = title,
         Description = "Operational report criteria and saved outputs.",
-        StorageFile = "reports.json",
+        StorageFile = $"{moduleId}.json",
         Fields =
         [
             new FieldSchema { Key = "reportName", Label = "Report Name", Required = true },
