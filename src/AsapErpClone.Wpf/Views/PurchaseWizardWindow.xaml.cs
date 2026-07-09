@@ -9,6 +9,7 @@ namespace AsapErpClone.Wpf.Views;
 
 public partial class PurchaseWizardWindow : Window
 {
+    private const string DefaultCreateStatus = "Received";
     private readonly bool _isEditMode;
     private readonly bool _isViewOnly;
     private readonly DocumentLineStore _lineStore;
@@ -171,7 +172,7 @@ public partial class PurchaseWizardWindow : Window
     private void ApplyDefaults()
     {
         PurchaseDatePicker.SelectedDate = DateTime.Today;
-        StatusCombo.SelectedIndex = 0;
+        SelectComboByText(StatusCombo, DefaultCreateStatus);
         LocationComboBox.Text = _locationLookup.ResolveDefaultLocation();
         TermDaysTextBox.Text = "0";
         _isPaymentInitializing = true;
@@ -201,9 +202,9 @@ public partial class PurchaseWizardWindow : Window
         ReferenceInvoiceTextBox.Text = GetValue(values, "referenceInvoiceNo");
         PurchaseDatePicker.SelectedDate = ParseDate(GetValue(values, "purchaseDate")) ?? DateTime.Today;
         TermDaysTextBox.Text = GetValue(values, "termDays", "0");
-        LocationComboBox.Text = _locationLookup.ResolveDefaultLocation(GetValue(values, "warehouse"));
+        LocationComboBox.Text = ResolveStoredLocationText(GetValue(values, "warehouse"));
         _linkedPoNo = GetValue(values, "purchaseOrderNo");
-        SelectComboByText(StatusCombo, GetValue(values, "status", "Draft"));
+        SelectComboByText(StatusCombo, GetValue(values, "status", DefaultCreateStatus));
 
         _isPaymentInitializing = true;
         var addPayment = GetValue(values, "addPayment", "false").Equals("true", StringComparison.OrdinalIgnoreCase);
@@ -764,6 +765,31 @@ public partial class PurchaseWizardWindow : Window
         ApplySelectedProduct(sender);
     }
 
+    private void ExpiryDatePicker_OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.DatePicker picker ||
+            picker.DataContext is not DocumentLine line)
+        {
+            return;
+        }
+
+        picker.SelectedDate = ParseDate(line.ExpiryDate ?? string.Empty);
+    }
+
+    private void ExpiryDatePicker_OnSelectedDateChanged(object? sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.DatePicker picker ||
+            picker.DataContext is not DocumentLine line)
+        {
+            return;
+        }
+
+        line.ExpiryDate = picker.SelectedDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? string.Empty;
+        UpdateLineSummary();
+        RecalculateTotals();
+        SchedulePurchaseItemsGridRefresh();
+    }
+
     private void ApplySelectedProduct(object sender)
     {
         if (sender is not System.Windows.Controls.ComboBox combo || combo.DataContext is not DocumentLine line)
@@ -843,6 +869,17 @@ public partial class PurchaseWizardWindow : Window
                 line.Warehouse = defaultWarehouse;
             }
         }
+    }
+
+    private string ResolveStoredLocationText(string? preferred)
+    {
+        var explicitLocation = preferred?.Trim() ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(explicitLocation))
+        {
+            return explicitLocation;
+        }
+
+        return _locationLookup.ResolveDefaultLocation();
     }
 
     private void NormalizeLineNumbers()
@@ -984,7 +1021,7 @@ public partial class PurchaseWizardWindow : Window
         Values["termDays"] = TermDaysTextBox.Text.Trim();
         Values["warehouse"] = location;
         Values["purchaseOrderNo"] = _linkedPoNo.Trim();
-        Values["status"] = (StatusCombo.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Content?.ToString() ?? "Draft";
+        Values["status"] = (StatusCombo.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Content?.ToString() ?? DefaultCreateStatus;
 
         Values["discount"] = discount.ToString("0.00", CultureInfo.InvariantCulture);
         Values["shippingCharges"] = shipping.ToString("0.00", CultureInfo.InvariantCulture);

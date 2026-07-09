@@ -259,15 +259,25 @@
                                 </DataGridTemplateColumn>
                                 <DataGridTextColumn Header="GST %" Binding="{Binding GstRate, UpdateSourceTrigger=PropertyChanged}" Width="80" />
                                 <DataGridTextColumn Header="Batch" Binding="{Binding BatchNumber, UpdateSourceTrigger=PropertyChanged}" Width="100" />
-                                <DataGridTextColumn Header="Expiry" Binding="{Binding ExpiryDate, UpdateSourceTrigger=PropertyChanged}" Width="110" />
+                                <DataGridTemplateColumn Header="Expiry" Width="130">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding ExpiryDate}" />
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                    <DataGridTemplateColumn.CellEditingTemplate>
+                                        <DataTemplate>
+                                            <DatePicker Loaded="ExpiryDatePicker_OnLoaded"
+                                                        SelectedDateChanged="ExpiryDatePicker_OnSelectedDateChanged" />
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellEditingTemplate>
+                                </DataGridTemplateColumn>
                                 <DataGridTemplateColumn Header="Action" Width="80">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
-                                            <Button Content="Del"
+                                            <Button Style="{StaticResource GridRowDeleteIconButtonStyle}"
                                                     Tag="{Binding LineNo}"
-                                                    Click="RemovePurchaseItemButton_OnClick"
-                                                    Width="56"
-                                                    Height="24" />
+                                                    Click="RemovePurchaseItemButton_OnClick" />
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>

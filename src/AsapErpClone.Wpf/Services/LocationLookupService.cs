@@ -1,4 +1,5 @@
 using System.Data;
+using System.Globalization;
 using AsapErpClone.Wpf.Models;
 
 namespace AsapErpClone.Wpf.Services;
@@ -102,6 +103,19 @@ public sealed class LocationLookupService
         return LoadFilterOptions(tableValues, includeAllOption, allOptionLabel);
     }
 
+    public string CanonicalizeLocation(string? location)
+    {
+        if (string.IsNullOrWhiteSpace(location))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = location.Trim();
+        var match = LoadActiveLocationNames()
+            .FirstOrDefault(name => name.Equals(trimmed, StringComparison.OrdinalIgnoreCase));
+        return match ?? trimmed;
+    }
+
     public string ResolveDefaultLocation(string? preferred = null)
     {
         var locations = LoadActiveLocationNames();
@@ -145,6 +159,40 @@ public sealed class LocationLookupService
         {
             comboBox.Text = string.Empty;
         }
+    }
+
+    public string GenerateNextLocationCode()
+    {
+        var table = _recordStore.Load(ResolveLocationsSchema());
+        return GenerateNextLocationCode(table);
+    }
+
+    public static string GenerateNextLocationCode(DataTable table)
+    {
+        const string column = "locationCode";
+        if (!table.Columns.Contains(column))
+        {
+            return "0001";
+        }
+
+        var max = 0;
+        foreach (DataRow row in table.Rows)
+        {
+            var raw = row[column]?.ToString()?.Trim() ?? string.Empty;
+            if (int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var value))
+            {
+                max = Math.Max(max, value);
+                continue;
+            }
+
+            var digits = new string(raw.Reverse().TakeWhile(char.IsDigit).Reverse().ToArray());
+            if (int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out value))
+            {
+                max = Math.Max(max, value);
+            }
+        }
+
+        return (max + 1).ToString("0000", CultureInfo.InvariantCulture);
     }
 
     private ModuleSchema ResolveLocationsSchema()

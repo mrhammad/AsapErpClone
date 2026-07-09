@@ -223,6 +223,7 @@
                                                       ItemsSource="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=ProductOptions}"
                                                       Text="{Binding ProductName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                                       DropDownClosed="ProductComboBox_OnDropDownClosed"
+                                                      SelectionChanged="ProductComboBox_OnSelectionChanged"
                                                       LostFocus="ProductComboBox_OnLostFocus" />
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellEditingTemplate>
@@ -283,10 +284,8 @@
                                 <DataGridTemplateColumn Header="Action" Width="80">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
-                                            <Button Content="Del"
-                                                    Click="RemoveInvoiceItemButton_OnClick"
-                                                    Width="56"
-                                                    Height="24" />
+                                            <Button Style="{StaticResource GridRowDeleteIconButtonStyle}"
+                                                    Click="RemoveInvoiceItemButton_OnClick" />
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>

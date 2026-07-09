@@ -1,6 +1,7 @@
 using System.Data;
 using System.Globalization;
 using System.Windows;
+using System.Windows.Controls;
 using AsapErpClone.Wpf.Models;
 using AsapErpClone.Wpf.Services;
 
@@ -9,6 +10,7 @@ namespace AsapErpClone.Wpf.Views;
 public partial class StockAdjustmentWizardWindow : Window
 {
     private readonly bool _isEditMode;
+    private readonly bool _isViewOnly;
     private readonly StockMovementLineStore _lineStore;
     private readonly ErpWorkflowService _workflowService;
     private readonly JsonRecordStore _recordStore;
@@ -17,21 +19,32 @@ public partial class StockAdjustmentWizardWindow : Window
     private List<string> _productOptions = [];
     private List<StockAdjustmentLine> _lines = [];
     private string _postingStatus = "Draft";
+    private string _status = "Completed";
 
     public StockAdjustmentWizardWindow(
         bool isEditMode,
         StockMovementLineStore lineStore,
         ErpWorkflowService workflowService,
-        IDictionary<string, string>? initialValues = null)
+        IDictionary<string, string>? initialValues = null,
+        bool isViewOnly = false)
     {
         InitializeComponent();
         _isEditMode = isEditMode;
+        _isViewOnly = isViewOnly;
         _lineStore = lineStore;
         _workflowService = workflowService;
         _recordStore = new JsonRecordStore("AsapErpClone");
 
-        HeaderTitleText.Text = isEditMode ? "Edit Stock Adjustment" : "Create Stock Adjustment";
-        SaveButton.Content = isEditMode ? "Update Adjustment" : "Save Adjustment";
+        HeaderTitleText.Text = isViewOnly
+            ? "View Stock Adjustment"
+            : isEditMode
+                ? "Edit Stock Adjustment"
+                : "Create Stock Adjustment";
+        SaveButton.Content = isViewOnly
+            ? "Close"
+            : isEditMode
+                ? "Update Adjustment"
+                : "Save Adjustment";
 
         LoadLocationOptions();
         LoadProductOptions();
@@ -41,13 +54,18 @@ public partial class StockAdjustmentWizardWindow : Window
             LoadValues(initialValues);
         }
 
-        if (_isEditMode)
+        if (_isEditMode || _isViewOnly)
         {
             LoadLinesForCurrentDocument();
         }
 
         RefreshGrid();
         UpdateLineSummary();
+
+        if (_isViewOnly)
+        {
+            ApplyViewOnlyMode();
+        }
     }
 
     public Dictionary<string, string?> Values { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -85,6 +103,12 @@ public partial class StockAdjustmentWizardWindow : Window
         ReferenceNoTextBox.Text = GetValue(values, "referenceNo");
         ReasonTextBox.Text = GetValue(values, "reason");
         _postingStatus = GetValue(values, "postingStatus", "Draft");
+        _status = GetValue(values, "status", "Completed");
+
+        foreach (var pair in values)
+        {
+            Values[pair.Key] = pair.Value;
+        }
     }
 
     private void LoadLinesForCurrentDocument()
@@ -336,8 +360,92 @@ public partial class StockAdjustmentWizardWindow : Window
             $"{_lines.Count} item(s), Current {totalCurrent:0.##}, Adjusted {totalAdjusted:0.##}, Difference {totalDifference:+0.##;-0.##;0}";
     }
 
+    private void ApplyViewOnlyMode()
+    {
+        SaveButton.Click -= SaveButton_OnClick;
+        SaveButton.Click += (_, _) => this.CloseWithResult(false);
+        CancelButton.Visibility = Visibility.Collapsed;
+
+        foreach (var child in EnumerateInputControls(this))
+        {
+            if (ReferenceEquals(child, SaveButton) ||
+                ReferenceEquals(child, PrintDocumentButton) ||
+                ReferenceEquals(child, SavePdfButton) ||
+                ReferenceEquals(child, ExportExcelButton))
+            {
+                continue;
+            }
+
+            child.IsEnabled = false;
+        }
+    }
+
+    private static IEnumerable<Control> EnumerateInputControls(DependencyObject parent)
+    {
+        var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent);
+        for (var i = 0; i < count; i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(parent, i);
+            if (child is Control control)
+            {
+                yield return control;
+            }
+
+            foreach (var nested in EnumerateInputControls(child))
+            {
+                yield return nested;
+            }
+        }
+    }
+
+    private ReportTableResult BuildPrintTable() =>
+        StockAdjustmentPrintService.BuildDetailTable(Values, _lines);
+
+    private void PopulateValuesForExport()
+    {
+        var adjustmentNo = AdjustmentNoTextBox.Text.Trim();
+        var adjustmentType = (AdjustmentTypeComboBox.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? string.Empty;
+        var totalDifference = _lines.Sum(line => line.Difference);
+
+        Values["adjustmentNo"] = adjustmentNo;
+        Values["adjustmentDate"] = (AdjustmentDatePicker.SelectedDate ?? DateTime.Today).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        Values["location"] = LocationComboBox.Text.Trim();
+        Values["adjustmentType"] = adjustmentType;
+        Values["referenceNo"] = ReferenceNoTextBox.Text.Trim();
+        Values["reason"] = ReasonTextBox.Text.Trim();
+        Values["status"] = _status;
+        Values["postingStatus"] = _postingStatus;
+        Values["differenceQty"] = totalDifference.ToString("0.##", CultureInfo.InvariantCulture);
+        Values["lineItemsCount"] = _lines.Count.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private void PrintDocumentButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        PopulateValuesForExport();
+        StockAdjustmentPrintService.Print(this, BuildPrintTable());
+    }
+
+    private void SavePdfButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        PopulateValuesForExport();
+        var fileName = $"{AdjustmentNoTextBox.Text.Trim()}.pdf";
+        StockAdjustmentPrintService.ExportPdf(this, BuildPrintTable(), fileName);
+    }
+
+    private void ExportExcelButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        PopulateValuesForExport();
+        var fileName = $"{AdjustmentNoTextBox.Text.Trim()}.csv";
+        StockAdjustmentPrintService.ExportExcel(this, BuildPrintTable(), fileName);
+    }
+
     private void SaveButton_OnClick(object sender, RoutedEventArgs e)
     {
+        if (_isViewOnly)
+        {
+            this.CloseWithResult(false);
+            return;
+        }
         var adjustmentNo = AdjustmentNoTextBox.Text.Trim();
         var location = LocationComboBox.Text.Trim();
         var adjustmentType = (AdjustmentTypeComboBox.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Content?.ToString() ?? string.Empty;

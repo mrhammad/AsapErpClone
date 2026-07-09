@@ -202,6 +202,9 @@
         <Setter Property="VerticalGridLinesBrush" Value="#E6EEF8" />
         <Setter Property="HeadersVisibility" Value="Column" />
         <Setter Property="RowHeaderWidth" Value="0" />
+        <Setter Property="HorizontalScrollBarVisibility" Value="Auto" />
+        <Setter Property="ColumnWidth" Value="Auto" />
+        <Setter Property="CanUserResizeColumns" Value="True" />
     </Style>
 
     <Style TargetType="DataGridCell">
@@ -236,5 +239,68 @@
         <Setter Property="BorderBrush" Value="#1E3A5F" />
         <Setter Property="BorderThickness" Value="0,0,0,1" />
         <Setter Property="HorizontalContentAlignment" Value="Left" />
+        <Setter Property="TextBlock.TextTrimming" Value="None" />
+    </Style>
+
+    <Style x:Key="GridRowViewIconButtonStyle" TargetType="Button">
+        <Setter Property="Content" Value="&#xE890;" />
+        <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Width" Value="28" />
+        <Setter Property="Height" Value="24" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Foreground" Value="White" />
+        <Setter Property="Background" Value="#3B82F6" />
+        <Setter Property="BorderBrush" Value="#2563EB" />
+        <Setter Property="ToolTip" Value="View" />
+    </Style>
+
+    <Style x:Key="GridRowDeleteIconButtonStyle" TargetType="Button">
+        <Setter Property="Content" Value="&#xE74D;" />
+        <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Width" Value="28" />
+        <Setter Property="Height" Value="24" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Foreground" Value="White" />
+        <Setter Property="Background" Value="#EF4444" />
+        <Setter Property="BorderBrush" Value="#DC2626" />
+        <Setter Property="ToolTip" Value="Delete" />
+    </Style>
+
+    <Style x:Key="GridRowEditIconButtonStyle" TargetType="Button">
+        <Setter Property="Content" Value="&#xE70F;" />
+        <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Width" Value="28" />
+        <Setter Property="Height" Value="24" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Foreground" Value="White" />
+        <Setter Property="Background" Value="#F59E0B" />
+        <Setter Property="BorderBrush" Value="#D97706" />
+        <Setter Property="ToolTip" Value="Edit" />
+    </Style>
+
+    <Style x:Key="ToolbarIconButtonStyle" TargetType="Button">
+        <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+        <Setter Property="FontSize" Value="14" />
+        <Setter Property="Width" Value="32" />
+        <Setter Property="Height" Value="28" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Foreground" Value="White" />
+    </Style>
+
+    <Style x:Key="ToolbarEditIconButtonStyle" TargetType="Button" BasedOn="{StaticResource ToolbarIconButtonStyle}">
+        <Setter Property="Content" Value="&#xE70F;" />
+        <Setter Property="Background" Value="#F59E0B" />
+        <Setter Property="BorderBrush" Value="#D97706" />
+        <Setter Property="ToolTip" Value="Edit" />
+    </Style>
+
+    <Style x:Key="ToolbarDeleteIconButtonStyle" TargetType="Button" BasedOn="{StaticResource ToolbarIconButtonStyle}">
+        <Setter Property="Content" Value="&#xE74D;" />
+        <Setter Property="Background" Value="#EF4444" />
+        <Setter Property="BorderBrush" Value="#DC2626" />
+        <Setter Property="ToolTip" Value="Delete" />
     </Style>
 </ResourceDictionary>

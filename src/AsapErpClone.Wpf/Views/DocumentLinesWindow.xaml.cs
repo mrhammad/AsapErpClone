@@ -91,6 +91,8 @@ public partial class DocumentLinesWindow : Window
         LinesGrid.Columns.Add(new DataGridTextColumn { Header = "Unit", Binding = new Binding("[unitName]") { UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged }, Width = 80 });
         LinesGrid.Columns.Add(new DataGridTextColumn { Header = "Warehouse", Binding = new Binding("[warehouse]") { UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged }, Width = 150 });
         LinesGrid.Columns.Add(new DataGridTextColumn { Header = "Expiry", Binding = new Binding("[expiryDate]") { UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged }, Width = 100 });
+
+        DataGridAutoSizeHelper.ScheduleApply(LinesGrid);
     }
 
     private void LoadProductCatalog()

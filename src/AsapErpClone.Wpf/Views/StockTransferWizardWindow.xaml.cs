@@ -63,16 +63,14 @@ public partial class StockTransferWizardWindow : Window
 
         TransferDatePicker.SelectedDate ??= DateTime.Today;
         ShippingChargesTextBox.Text = string.IsNullOrWhiteSpace(ShippingChargesTextBox.Text) ? "0" : ShippingChargesTextBox.Text;
-        FromLocationComboBox.Text = new LocationLookupService(_recordStore)
-            .ResolveDefaultLocation(FromLocationComboBox.Text);
+        FromLocationComboBox.Text = ResolveStoredLocationText(FromLocationComboBox.Text);
     }
 
     private void LoadValues(IDictionary<string, string> values)
     {
         TransferNoTextBox.Text = GetValue(values, "transferNo");
-        FromLocationComboBox.Text = new LocationLookupService(_recordStore)
-            .ResolveDefaultLocation(GetValue(values, "fromLocation"));
-        ToLocationComboBox.Text = GetValue(values, "toLocation");
+        FromLocationComboBox.Text = ResolveStoredLocationText(GetValue(values, "fromLocation"));
+        ToLocationComboBox.Text = ResolveStoredLocationText(GetValue(values, "toLocation"));
         TransferDatePicker.SelectedDate = ParseDate(GetValue(values, "transferDate")) ?? DateTime.Today;
         ExpectedDatePicker.SelectedDate = ParseDate(GetValue(values, "expectedDate"));
         ShippingChargesTextBox.Text = GetValue(values, "shippingCharges", "0");
@@ -445,6 +443,17 @@ public partial class StockTransferWizardWindow : Window
         return decimal.TryParse(text, NumberStyles.Any, CultureInfo.InvariantCulture, out var value)
             ? value
             : 0m;
+    }
+
+    private string ResolveStoredLocationText(string? preferred)
+    {
+        var explicitLocation = preferred?.Trim() ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(explicitLocation))
+        {
+            return explicitLocation;
+        }
+
+        return new LocationLookupService(_recordStore).ResolveDefaultLocation();
     }
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)

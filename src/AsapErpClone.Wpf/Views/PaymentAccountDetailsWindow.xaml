@@ -39,10 +39,8 @@
             </StackPanel>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                 <Button x:Name="EditButton"
-                        Content="Edit"
-                        Width="90"
+                        Style="{StaticResource ToolbarEditIconButtonStyle}"
                         Margin="0,0,8,0"
-                        Style="{StaticResource PrimaryActionButtonStyle}"
                         Click="EditButton_OnClick" />
                 <Button Content="Back"
                         Width="90"

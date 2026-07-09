@@ -21,6 +21,7 @@ public static class DataGridRefreshHelper
         if (!ReferenceEquals(grid.ItemsSource, itemsSource))
         {
             grid.ItemsSource = (IEnumerable)itemsSource;
+            DataGridAutoSizeHelper.ScheduleApply(grid);
             return;
         }
 
@@ -37,6 +38,7 @@ public static class DataGridRefreshHelper
         if (!ReferenceEquals(grid.ItemsSource, itemsSource))
         {
             grid.ItemsSource = (IEnumerable)itemsSource;
+            DataGridAutoSizeHelper.ScheduleApply(grid);
             return;
         }
 

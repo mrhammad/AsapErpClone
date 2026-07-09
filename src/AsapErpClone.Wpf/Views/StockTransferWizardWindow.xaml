@@ -145,9 +145,7 @@
                                 <DataGridTemplateColumn Header="Action" Width="80">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
-                                            <Button Content="Del"
-                                                    Width="56"
-                                                    Height="24"
+                                            <Button Style="{StaticResource GridRowDeleteIconButtonStyle}"
                                                     Click="RemoveLineButton_OnClick" />
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>

@@ -33,8 +33,7 @@ public sealed class ProductStockMovementLedgerService
 
         var rawEntries = CollectEntries(sku, locationFilter).ToList();
         var currentStock = GetCurrentStockQuantity(sku, locationFilter);
-        var untrackedBaseline = currentStock - ComputeNetQuantity(rawEntries);
-        var openingBalance = untrackedBaseline + ComputeBalanceBefore(rawEntries, fromDate);
+        var openingBalance = ComputeBalanceBefore(rawEntries, fromDate);
         var rangeEntries = rawEntries
             .Where(entry => entry.OccurredAt >= fromDate && entry.OccurredAt <= toDate)
             .OrderBy(entry => entry.OccurredAt)
@@ -77,12 +76,13 @@ public sealed class ProductStockMovementLedgerService
             Type = "CLOSING BALANCE",
             Reference = "Closing balance",
             PartyNotes = string.Empty,
-            Balance = currentStock,
+            Balance = running,
             CreatedByDisplay = "System",
             IsClosingRow = true
         });
 
         var typeSummaries = BuildTypeSummaries(rangeEntries);
+        var reconciliationDifference = currentStock - running;
 
         return new StockMovementLedgerResult
         {
@@ -90,6 +90,8 @@ public sealed class ProductStockMovementLedgerService
             ProductName = productName,
             LocationLabel = string.IsNullOrWhiteSpace(locationFilter) ? "All Locations" : locationFilter,
             CurrentStock = currentStock,
+            TransactionClosingStock = running,
+            ReconciliationDifference = reconciliationDifference,
             FromDate = fromDate,
             ToDate = request.ToDate.Date,
             Lines = lines,
@@ -633,6 +635,12 @@ public sealed class ProductStockMovementLedgerService
         }
 
         return net;
+    }
+
+    public decimal ComputeLedgerClosingQuantity(string sku, string? locationFilter = null)
+    {
+        var entries = CollectEntries(sku.Trim(), NormalizeLocationFilter(locationFilter)).ToList();
+        return ComputeNetQuantity(entries);
     }
 
     private static string BuildPurchasePartyNote(DataRow row)

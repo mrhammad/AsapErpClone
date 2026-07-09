@@ -16,6 +16,7 @@ public partial class PurchaseOrderWizardWindow : Window
     private readonly LocationLookupService _locationLookup;
     private readonly PurchaseOrderFulfillmentService _purchaseOrderFulfillment;
     private readonly PurchaseRecordService _purchaseRecordService;
+    private readonly PurchaseAutoPostService _purchaseAutoPostService;
     private List<DocumentLine> _lines = [];
     private readonly Dictionary<string, ProductCatalogItem> _productLookup = new(StringComparer.OrdinalIgnoreCase);
     private List<string> _productOptions = [];
@@ -39,6 +40,8 @@ public partial class PurchaseOrderWizardWindow : Window
         var schemaCatalog = new ConfigurationService(AppContext.BaseDirectory).LoadSchemaCatalog();
         _purchaseOrderFulfillment = new PurchaseOrderFulfillmentService(_recordStore, _lineStore, schemaCatalog);
         _purchaseRecordService = new PurchaseRecordService(_recordStore, _lineStore, schemaCatalog);
+        var workflowService = new ErpWorkflowService(_recordStore, schemaCatalog, _lineStore, _calculationService);
+        _purchaseAutoPostService = new PurchaseAutoPostService(_recordStore, schemaCatalog, workflowService);
 
         HeaderTitleText.Text = _isReadOnly
             ? "View Purchase Order"
@@ -116,7 +119,7 @@ public partial class PurchaseOrderWizardWindow : Window
         PoDatePicker.SelectedDate = ParseDate(GetValue(values, "poDate")) ?? DateTime.Today;
         ExpectedDeliveryPicker.SelectedDate = ParseDate(GetValue(values, "expectedDate"));
         TermsDaysTextBox.Text = GetValue(values, "termsDays", "0");
-        LocationComboBox.Text = _locationLookup.ResolveDefaultLocation(GetValue(values, "location"));
+        LocationComboBox.Text = ResolveStoredLocationText(GetValue(values, "location"));
         NotesTextBox.Text = GetValue(values, "notes");
         ShippingChargesTextBox.Text = GetValue(values, "shipping", "0");
         DiscountTextBox.Text = GetValue(values, "discount", "0");
@@ -254,6 +257,17 @@ public partial class PurchaseOrderWizardWindow : Window
         return decimal.TryParse(text, NumberStyles.Any, CultureInfo.InvariantCulture, out var value)
             ? value
             : 0m;
+    }
+
+    private string ResolveStoredLocationText(string? preferred)
+    {
+        var explicitLocation = preferred?.Trim() ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(explicitLocation))
+        {
+            return explicitLocation;
+        }
+
+        return _locationLookup.ResolveDefaultLocation();
     }
 
     private static ModuleSchema BuildPurchaseSchema()
@@ -611,7 +625,8 @@ public partial class PurchaseOrderWizardWindow : Window
                 _calculationService,
                 _purchaseOrderFulfillment,
                 _purchaseRecordService,
-                out _))
+                out _,
+                _purchaseAutoPostService))
         {
             UpdateConvertButtonVisibility();
             RefreshFulfillmentState();

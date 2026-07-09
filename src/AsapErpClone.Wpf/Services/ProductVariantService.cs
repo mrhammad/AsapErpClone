@@ -190,6 +190,34 @@ public sealed class ProductVariantService
         UpdateParentStockAggregate(parentSku, variants);
     }
 
+    public void RefreshParentStockAggregate(string parentSku)
+    {
+        if (string.IsNullOrWhiteSpace(parentSku))
+        {
+            return;
+        }
+
+        UpdateParentStockAggregate(parentSku, LoadVariants(parentSku));
+    }
+
+    public void RefreshAllParentStockAggregates()
+    {
+        var schema = _schemaCatalog.GetSchemaOrDefault("products-list", "Products");
+        foreach (DataRow row in _recordStore.Load(schema).Rows)
+        {
+            if (!IsVariantProductType(ReadText(row, "productType")))
+            {
+                continue;
+            }
+
+            var parentSku = ReadText(row, "sku");
+            if (!string.IsNullOrWhiteSpace(parentSku))
+            {
+                RefreshParentStockAggregate(parentSku);
+            }
+        }
+    }
+
     public void DeleteVariantsForParent(string parentSku) => _variantStore.DeleteForParent(parentSku);
 
     public void ClearVariantsIfNotVariantProduct(IDictionary<string, string?> values)
@@ -251,6 +279,11 @@ public sealed class ProductVariantService
         if (locationEntries.Count == 0)
         {
             var location = parentValues.TryGetValue("location", out var loc) ? loc : null;
+            if (string.IsNullOrWhiteSpace(location))
+            {
+                location = new LocationLookupService(_recordStore).ResolveDefaultLocation();
+            }
+
             if (!string.IsNullOrWhiteSpace(location))
             {
                 locationEntries =

@@ -4,20 +4,50 @@ namespace AsapErpClone.Wpf.Services;
 
 internal static class ContactPartyMatcher
 {
-    public static string ResolveDisplayName(DataRow row)
+    public static string ResolveDisplayName(DataRow row) => ResolveGridName(row);
+
+    /// <summary>
+    /// Primary label for the contacts grid NAME column.
+    /// </summary>
+    public static string ResolveGridName(DataRow row)
     {
+        var personName = ResolvePersonName(row);
+        if (!string.IsNullOrWhiteSpace(personName))
+        {
+            return personName;
+        }
+
         var contactName = ReadText(row, "contactName");
         if (!string.IsNullOrWhiteSpace(contactName))
         {
             return contactName;
         }
 
+        return ReadText(row, "businessName");
+    }
+
+    /// <summary>
+    /// BUSINESS column — only when it differs from the grid name.
+    /// </summary>
+    public static string ResolveGridBusinessName(DataRow row)
+    {
         var businessName = ReadText(row, "businessName");
-        if (!string.IsNullOrWhiteSpace(businessName))
+        if (string.IsNullOrWhiteSpace(businessName))
         {
-            return businessName;
+            return string.Empty;
         }
 
+        var gridName = ResolveGridName(row);
+        return gridName.Equals(businessName, StringComparison.OrdinalIgnoreCase)
+            ? string.Empty
+            : businessName;
+    }
+
+    /// <summary>
+    /// First + last name only (no company fallback).
+    /// </summary>
+    public static string ResolvePersonName(DataRow row)
+    {
         var firstName = ReadText(row, "firstName");
         var lastName = ReadText(row, "lastName");
         return $"{firstName} {lastName}".Trim();

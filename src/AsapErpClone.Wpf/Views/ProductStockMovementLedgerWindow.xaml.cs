@@ -67,6 +67,7 @@ public partial class ProductStockMovementLedgerWindow : Window
         ProductTitleText.Text = ledger.ProductName;
         LocationBadgeText.Text = ledger.LocationLabel.ToUpperInvariant();
         StockBadgeText.Text = $"STOCK: {ledger.CurrentStock:0.##}";
+        UpdateReconciliationBadge(ledger);
         LedgerSubtitleText.Text =
             $"{ledger.Sku} · {ledger.FromDate:dd MMM, yyyy} – {ledger.ToDate:dd MMM, yyyy}";
         LedgerTableTitleText.Text =
@@ -75,6 +76,27 @@ public partial class ProductStockMovementLedgerWindow : Window
         SummaryItemsControl.ItemsSource = ledger.TypeSummaries
             .Where(summary => summary.TransactionCount > 0)
             .ToList();
+    }
+
+    private void UpdateReconciliationBadge(StockMovementLedgerResult ledger)
+    {
+        if (ledger.IsReconciled)
+        {
+            ReconciliationBadge.Background = new SolidColorBrush(Color.FromRgb(220, 252, 231));
+            ReconciliationBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(21, 128, 61));
+            ReconciliationBadgeText.Text = "BALANCED";
+        }
+        else
+        {
+            ReconciliationBadge.Background = new SolidColorBrush(Color.FromRgb(254, 243, 199));
+            ReconciliationBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(180, 83, 9));
+            ReconciliationBadgeText.Text = $"DIFF: {ledger.ReconciliationDifferenceDisplay}";
+        }
+
+        ReconciliationBadge.ToolTip =
+            $"Snapshot stock: {ledger.CurrentStock:0.##}\n" +
+            $"Ledger closing: {ledger.TransactionClosingStock:0.##}\n" +
+            $"Difference: {ledger.ReconciliationDifferenceDisplay}";
     }
 
     private void ApplyFiltersButton_OnClick(object sender, RoutedEventArgs e)

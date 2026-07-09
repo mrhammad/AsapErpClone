@@ -9,7 +9,7 @@ public sealed class SalesStockAvailabilityService
 {
     private readonly JsonRecordStore _recordStore;
     private readonly ModuleSchemaCatalog _schemaCatalog;
-    private Dictionary<string, bool>? _stockTrackingBySku;
+    private ProductVariantStore? _variantStore;
 
     public SalesStockAvailabilityService(JsonRecordStore recordStore, ModuleSchemaCatalog schemaCatalog)
     {
@@ -44,9 +44,9 @@ public sealed class SalesStockAvailabilityService
                 continue;
             }
 
-            if (string.IsNullOrWhiteSpace(requirement.Sku))
+            if (string.IsNullOrWhiteSpace(requirement.Sku) && string.IsNullOrWhiteSpace(requirement.ProductName))
             {
-                errors.Add($"{requirement.ProductName}: SKU is required to check stock.");
+                errors.Add("A line item is missing both SKU and product name, so stock cannot be verified.");
                 continue;
             }
 
@@ -56,7 +56,7 @@ public sealed class SalesStockAvailabilityService
                 continue;
             }
 
-            var available = GetAvailableQuantity(requirement.Sku, requirement.Location);
+            var available = GetAvailableQuantity(requirement.Sku, requirement.Location, requirement.ProductName);
             if (restored.TryGetValue(key, out var previouslyPosted))
             {
                 available += previouslyPosted.Quantity;
@@ -101,9 +101,9 @@ public sealed class SalesStockAvailabilityService
             return null;
         }
 
-        if (string.IsNullOrWhiteSpace(sku))
+        if (string.IsNullOrWhiteSpace(sku) && string.IsNullOrWhiteSpace(productName))
         {
-            return $"{productName} has no SKU; stock cannot be verified.";
+            return "The product has no SKU or name; stock cannot be verified.";
         }
 
         var location = string.IsNullOrWhiteSpace(warehouse)
@@ -111,11 +111,11 @@ public sealed class SalesStockAvailabilityService
             : warehouse.Trim();
 
         var existingQty = currentCartLines
-            .Where(line => line.Sku.Equals(sku, StringComparison.OrdinalIgnoreCase))
+            .Where(line => LinesReferToSameStock(line.Sku, sku, line.ProductName, productName))
             .Sum(DocumentLineQuantityHelper.GetBaseQuantity);
 
         var requested = existingQty + additionalQuantity;
-        var available = GetAvailableQuantity(sku, location);
+        var available = GetAvailableQuantity(sku, location, productName);
         if (requested > available)
         {
             return available <= 0
@@ -126,32 +126,169 @@ public sealed class SalesStockAvailabilityService
         return null;
     }
 
-    public decimal GetAvailableQuantity(string sku, string location)
+    public decimal GetAvailableQuantity(string sku, string location, string? productName = null) =>
+        GetNetAvailableQuantity(sku, location, productName, [], null);
+
+    public string ResolveStockSku(string sku, string? productName = null) =>
+        ResolveCanonicalSku(sku.Trim(), productName?.Trim() ?? string.Empty);
+
+    public decimal GetNetAvailableQuantity(
+        string sku,
+        string location,
+        string? productName,
+        IEnumerable<DocumentLine> documentLines,
+        DocumentLine? excludingLine = null)
     {
-        if (string.IsNullOrWhiteSpace(sku) || string.IsNullOrWhiteSpace(location))
+        if (string.IsNullOrWhiteSpace(location))
         {
             return 0;
         }
 
+        var normalizedLocation = location.Trim();
+        var normalizedSku = sku.Trim();
+        var normalizedName = productName?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(normalizedSku) && string.IsNullOrWhiteSpace(normalizedName))
+        {
+            return 0;
+        }
+
+        var onHand = ReadOnHandQuantity(normalizedSku, normalizedLocation, normalizedName);
+        var reserved = documentLines
+            .Where(line => !ReferenceEquals(line, excludingLine) && line.Quantity > 0)
+            .Where(line =>
+            {
+                var lineLocation = string.IsNullOrWhiteSpace(line.Warehouse)
+                    ? normalizedLocation
+                    : line.Warehouse.Trim();
+                return lineLocation.Equals(normalizedLocation, StringComparison.OrdinalIgnoreCase) &&
+                       LinesReferToSameStock(line.Sku, normalizedSku, line.ProductName, normalizedName);
+            })
+            .Sum(DocumentLineQuantityHelper.GetBaseQuantity);
+
+        return Math.Max(0, onHand - reserved);
+    }
+
+    private decimal ReadOnHandQuantity(string sku, string location, string productName)
+    {
         var stockSchema = _schemaCatalog.GetSchemaOrDefault("stock-levels", "Stock Levels");
         var table = _recordStore.Load(stockSchema);
+        var canonicalSku = ResolveCanonicalSku(sku, productName);
+
+        if (!string.IsNullOrWhiteSpace(canonicalSku))
+        {
+            foreach (DataRow row in table.Rows)
+            {
+                if (!LocationMatches(row, location))
+                {
+                    continue;
+                }
+
+                if (ReadText(row, "sku").Equals(canonicalSku, StringComparison.OrdinalIgnoreCase))
+                {
+                    return ReadDecimal(ReadText(row, "quantity"));
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(sku))
+        {
+            foreach (DataRow row in table.Rows)
+            {
+                if (!LocationMatches(row, location))
+                {
+                    continue;
+                }
+
+                if (ReadText(row, "sku").Equals(sku, StringComparison.OrdinalIgnoreCase))
+                {
+                    return ReadDecimal(ReadText(row, "quantity"));
+                }
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(productName))
+        {
+            return 0;
+        }
+
         foreach (DataRow row in table.Rows)
         {
-            if (!ReadText(row, "sku").Equals(sku.Trim(), StringComparison.OrdinalIgnoreCase))
+            if (!LocationMatches(row, location))
             {
                 continue;
             }
 
-            if (!ReadText(row, "location").Equals(location.Trim(), StringComparison.OrdinalIgnoreCase))
+            if (ReadText(row, "productName").Equals(productName, StringComparison.OrdinalIgnoreCase))
             {
-                continue;
+                return ReadDecimal(ReadText(row, "quantity"));
             }
-
-            return ReadDecimal(ReadText(row, "quantity"));
         }
 
         return 0;
     }
+
+    private string ResolveCanonicalSku(string sku, string productName)
+    {
+        if (!string.IsNullOrWhiteSpace(sku))
+        {
+            var trimmed = sku.Trim();
+            if (VariantSkuExists(trimmed))
+            {
+                return trimmed;
+            }
+
+            return trimmed;
+        }
+
+        if (string.IsNullOrWhiteSpace(productName))
+        {
+            return string.Empty;
+        }
+
+        foreach (var variant in ResolveVariantStore().LoadAll())
+        {
+            var displayName = ProductVariantService.BuildDisplayName(
+                ResolveParentProductName(variant.ParentSku),
+                variant);
+            if (displayName.Equals(productName.Trim(), StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(variant.Sku))
+            {
+                return variant.Sku.Trim();
+            }
+        }
+
+        return new ProductMasterLookupService(_recordStore, _schemaCatalog)
+            .ResolveSku(string.Empty, productName);
+    }
+
+    private bool VariantSkuExists(string sku)
+    {
+        if (!ProductVariantService.TryParseAutoVariantSku(sku, out _, out _))
+        {
+            return false;
+        }
+
+        return ResolveVariantStore()
+            .LoadAll()
+            .Any(variant => variant.Sku.Equals(sku, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private string ResolveParentProductName(string parentSku)
+    {
+        var productsSchema = _schemaCatalog.GetSchemaOrDefault("products-list", "Products");
+        foreach (DataRow row in _recordStore.Load(productsSchema).Rows)
+        {
+            if (ReadText(row, "sku").Equals(parentSku, StringComparison.OrdinalIgnoreCase))
+            {
+                return ReadText(row, "name");
+            }
+        }
+
+        return parentSku;
+    }
+
+    private ProductVariantStore ResolveVariantStore() =>
+        _variantStore ??= new ProductVariantStore(DataPersistenceRuntime.Options.AppName);
 
     private bool ShouldTrackStock(string sku)
     {
@@ -160,8 +297,20 @@ public sealed class SalesStockAvailabilityService
             return true;
         }
 
-        _stockTrackingBySku ??= LoadStockTrackingLookup();
-        return !_stockTrackingBySku.TryGetValue(sku.Trim(), out var tracksStock) || tracksStock;
+        var lookup = LoadStockTrackingLookup();
+        if (lookup.TryGetValue(sku.Trim(), out var tracksStock))
+        {
+            return tracksStock;
+        }
+
+        if (ProductVariantService.TryParseAutoVariantSku(sku, out var parentSku, out _) &&
+            VariantSkuExists(sku.Trim()) &&
+            lookup.TryGetValue(parentSku, out tracksStock))
+        {
+            return tracksStock;
+        }
+
+        return true;
     }
 
     private Dictionary<string, bool> LoadStockTrackingLookup()
@@ -171,8 +320,8 @@ public sealed class SalesStockAvailabilityService
         var table = _recordStore.Load(productsSchema);
         foreach (DataRow row in table.Rows)
         {
-            var sku = ReadText(row, "sku");
-            if (string.IsNullOrWhiteSpace(sku))
+            var productSku = ReadText(row, "sku");
+            if (string.IsNullOrWhiteSpace(productSku))
             {
                 continue;
             }
@@ -181,11 +330,32 @@ public sealed class SalesStockAvailabilityService
             var productType = ReadText(row, "productType");
             var tracksStock = !stockType.Equals("Non Stock", StringComparison.OrdinalIgnoreCase) &&
                               !productType.Equals("Service", StringComparison.OrdinalIgnoreCase);
-            lookup[sku] = tracksStock;
+            lookup[productSku] = tracksStock;
         }
 
         return lookup;
     }
+
+    private static bool LinesReferToSameStock(
+        string leftSku,
+        string rightSku,
+        string leftProductName,
+        string rightProductName)
+    {
+        if (!string.IsNullOrWhiteSpace(leftSku) &&
+            !string.IsNullOrWhiteSpace(rightSku) &&
+            leftSku.Trim().Equals(rightSku.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return !string.IsNullOrWhiteSpace(leftProductName) &&
+               !string.IsNullOrWhiteSpace(rightProductName) &&
+               leftProductName.Trim().Equals(rightProductName.Trim(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool LocationMatches(DataRow row, string location) =>
+        ReadText(row, "location").Equals(location, StringComparison.OrdinalIgnoreCase);
 
     private static Dictionary<string, Requirement> AggregateQuantities(
         IEnumerable<DocumentLine> lines,
@@ -201,7 +371,7 @@ public sealed class SalesStockAvailabilityService
 
             var sku = line.Sku.Trim();
             var location = string.IsNullOrWhiteSpace(line.Warehouse) ? defaultWarehouse.Trim() : line.Warehouse.Trim();
-            var key = BuildKey(sku, location);
+            var key = BuildKey(sku, location, line.ProductName);
             if (!totals.TryGetValue(key, out var requirement))
             {
                 requirement = new Requirement(sku, line.ProductName, location, 0);
@@ -218,7 +388,8 @@ public sealed class SalesStockAvailabilityService
         return totals;
     }
 
-    private static string BuildKey(string sku, string location) => $"{sku}|{location}";
+    private static string BuildKey(string sku, string location, string productName) =>
+        $"{sku}|{location}|{productName.Trim()}";
 
     private static string ReadText(DataRow row, string column)
     {
@@ -230,9 +401,8 @@ public sealed class SalesStockAvailabilityService
         return row[column]?.ToString()?.Trim() ?? string.Empty;
     }
 
-    private static decimal ReadDecimal(object? value)
+    private static decimal ReadDecimal(string? text)
     {
-        var text = value?.ToString();
         if (string.IsNullOrWhiteSpace(text))
         {
             return 0;

@@ -38,7 +38,8 @@ public partial class RecordPaymentWindow : Window
 
         _invoiceTotal = ReadDecimal(invoiceRow, totalColumn, 0);
         _alreadyPaid = approvedPaidOverride ?? ReadDecimal(invoiceRow, "paymentAmount", 0);
-        _outstanding = Math.Max(_invoiceTotal - _alreadyPaid, 0);
+        var returnedAmount = ReadDecimal(invoiceRow, InvoiceReturnBalanceService.ReturnedAmountColumn, 0);
+        _outstanding = InvoiceReturnBalanceService.ResolveOutstanding(_invoiceTotal, _alreadyPaid, returnedAmount);
 
         DocumentSectionTitleText.Text = sectionTitle;
         DocumentNoLabelText.Text = documentNoLabel;

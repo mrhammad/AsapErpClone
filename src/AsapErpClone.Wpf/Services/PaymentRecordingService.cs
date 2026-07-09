@@ -217,11 +217,13 @@ public sealed class PaymentRecordingService
 
         if (documentRow.Table.Columns.Contains("paymentStatus"))
         {
-            documentRow["paymentStatus"] = documentTotal > 0 && approvedTotal >= documentTotal
-                ? "Paid"
-                : approvedTotal > 0
-                    ? "Partial"
-                    : "Unpaid";
+            var returnedAmount = documentRow.Table.Columns.Contains(InvoiceReturnBalanceService.ReturnedAmountColumn)
+                ? ReadDecimal(documentRow, InvoiceReturnBalanceService.ReturnedAmountColumn, 0)
+                : 0m;
+            documentRow["paymentStatus"] = InvoiceReturnBalanceService.ResolvePaymentStatus(
+                documentTotal,
+                approvedTotal,
+                returnedAmount);
         }
 
         var latestApproved = documentPayments

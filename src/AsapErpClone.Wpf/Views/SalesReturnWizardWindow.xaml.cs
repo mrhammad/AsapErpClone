@@ -21,6 +21,7 @@ public partial class SalesReturnWizardWindow : Window
     private readonly SalesReturnQuantityService _returnQuantityService;
     private readonly PaymentAccountLookupService _paymentAccountLookup;
     private readonly ModuleSchema _salesSchema;
+    private readonly ModuleSchemaCatalog _schemaCatalog;
     private readonly List<InvoiceOption> _invoiceOptions = [];
     private readonly ObservableCollection<ReturnLineItem> _returnLines = [];
     private bool _isInitializing;
@@ -44,6 +45,7 @@ public partial class SalesReturnWizardWindow : Window
         _workflowService = workflowService;
         _recordStore = new JsonRecordStore("AsapErpClone");
         var schemaCatalog = new ConfigurationService(AppContext.BaseDirectory).LoadSchemaCatalog();
+        _schemaCatalog = schemaCatalog;
         _salesSchema = schemaCatalog.GetSchemaOrDefault("sales-list", "Sales Invoices");
         _returnPostingService = new ReturnPostingService(_recordStore, schemaCatalog);
         _returnQuantityService = new SalesReturnQuantityService(_recordStore, _lineStore);
@@ -69,6 +71,7 @@ public partial class SalesReturnWizardWindow : Window
         }
 
         UpdateSummary();
+        UpdateRefundUiState();
 
         if (_isViewOnly)
         {
@@ -133,8 +136,12 @@ public partial class SalesReturnWizardWindow : Window
         _isReturnNoReadOnly = _isEditMode && !string.IsNullOrWhiteSpace(ReturnNoTextBox.Text);
         ReturnNoTextBox.IsReadOnly = _isReturnNoReadOnly;
         _previousReturnAmount = ReadDecimal(GetValue(values, "returnAmount"));
-        _previousRefundAmount = ReadDecimal(GetValue(values, "refundAmount", GetValue(values, "returnAmount")));
+        _previousRefundAmount = ReadDecimal(GetValue(values, "refundAmount"));
         _refundAmountIsManual = false;
+
+        var refundStatus = GetValue(values, "refundProcessed");
+        ProcessRefundCheckBox.IsChecked = _previousRefundAmount > 0 ||
+                                            SalesReturnRefundStatus.IsCashRefundProcessed(refundStatus);
 
         SelectComboByText(RefundMethodComboBox, GetValue(values, "refundMethod", "Cash Refund"));
         _paymentAccountLookup.BindPaymentAccountComboBox(
@@ -163,7 +170,7 @@ public partial class SalesReturnWizardWindow : Window
         _isInitializing = false;
         UpdateSummary();
 
-        if (!_isViewOnly && _isEditMode && IsTruthy(GetValue(values, "refundProcessed")))
+        if (!_isViewOnly && _isEditMode && SalesReturnRefundStatus.IsFinalized(GetValue(values, "refundProcessed")))
         {
             ApplyViewOnlyMode();
         }
@@ -205,11 +212,6 @@ public partial class SalesReturnWizardWindow : Window
         }
     }
 
-    private static bool IsTruthy(string? value) =>
-        !string.IsNullOrWhiteSpace(value) &&
-        (value.Equals("true", StringComparison.OrdinalIgnoreCase) ||
-         value.Equals("yes", StringComparison.OrdinalIgnoreCase) ||
-         value == "1");
 
     private void InvoiceComboBox_OnSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
@@ -222,6 +224,100 @@ public partial class SalesReturnWizardWindow : Window
         _refundAmountIsManual = false;
         LoadInvoiceLines(selectedInvoice);
         UpdateSummary();
+    }
+
+    private void ProcessRefundCheckBox_OnChanged(object sender, RoutedEventArgs e)
+    {
+        if (_isInitializing)
+        {
+            return;
+        }
+
+        _refundAmountIsManual = false;
+        UpdateRefundUiState();
+    }
+
+    private void UpdateRefundUiState()
+    {
+        var selectedInvoice = InvoiceComboBox.SelectedItem as InvoiceOption;
+        var returnAmount = _returnLines.Where(line => line.ReturnQty > 0).Sum(line => line.ReturnQty * line.Rate);
+        var invoicePaid = GetInvoicePaidAmount(selectedInvoice);
+
+        if (!_isInitializing && !_isEditMode && selectedInvoice is not null)
+        {
+            if (invoicePaid <= 0)
+            {
+                ProcessRefundCheckBox.IsChecked = false;
+            }
+            else if (selectedInvoice.InvoiceTotal > 0 && invoicePaid >= selectedInvoice.InvoiceTotal)
+            {
+                ProcessRefundCheckBox.IsChecked = true;
+            }
+        }
+
+        if (selectedInvoice is not null && invoicePaid <= 0 && !_isInitializing)
+        {
+            ProcessRefundCheckBox.IsChecked = false;
+        }
+
+        var processRefund = ProcessRefundCheckBox.IsChecked == true;
+        RefundPanel.IsEnabled = processRefund;
+        ProcessRefundCheckBox.IsEnabled = !_isViewOnly && (selectedInvoice is null || invoicePaid > 0);
+
+        if (selectedInvoice is null)
+        {
+            RefundHintText.Text = "Select an invoice to configure refund options.";
+        }
+        else if (invoicePaid <= 0)
+        {
+            RefundHintText.Text =
+                $"Invoice {selectedInvoice.InvoiceNo} is unpaid. Stock and customer receivable will be adjusted — no cash refund.";
+        }
+        else if (invoicePaid < selectedInvoice.InvoiceTotal)
+        {
+            RefundHintText.Text =
+                $"Invoice partially paid ({invoicePaid:0.00} of {selectedInvoice.InvoiceTotal:0.00}). " +
+                $"Cash refund is optional and capped at {invoicePaid:0.00}.";
+        }
+        else
+        {
+            RefundHintText.Text =
+                "Invoice fully paid. Enable to record cash/bank refund (up to amount paid on invoice).";
+        }
+
+        if (processRefund)
+        {
+            if (!_refundAmountIsManual)
+            {
+                var suggestedRefund = returnAmount > 0
+                    ? Math.Min(returnAmount, invoicePaid > 0 ? invoicePaid : returnAmount)
+                    : invoicePaid;
+                _isUpdatingRefundAmount = true;
+                RefundAmountTextBox.Text = suggestedRefund.ToString("0.00", CultureInfo.InvariantCulture);
+                _isUpdatingRefundAmount = false;
+            }
+        }
+        else if (!_refundAmountIsManual)
+        {
+            _isUpdatingRefundAmount = true;
+            RefundAmountTextBox.Text = "0.00";
+            _isUpdatingRefundAmount = false;
+        }
+
+        SaveButton.Content = processRefund
+            ? "Save Return & Process Refund"
+            : _isEditMode ? "Update Sale Return" : "Save Return";
+    }
+
+    private decimal GetInvoicePaidAmount(InvoiceOption? selectedInvoice)
+    {
+        if (selectedInvoice is null)
+        {
+            return 0m;
+        }
+
+        var invoiceRow = FindInvoiceRow(selectedInvoice.InvoiceNo);
+        return invoiceRow is null ? 0m : ReadDecimal(invoiceRow, "paymentAmount");
     }
 
     private void LoadInvoiceLines(InvoiceOption? selectedInvoice)
@@ -386,13 +482,7 @@ public partial class SalesReturnWizardWindow : Window
     {
         var amount = _returnLines.Sum(line => line.ReturnQty * line.Rate);
         ReturnTotalText.Text = $"Return Total: {amount:0.00}";
-
-        if (!_refundAmountIsManual)
-        {
-            _isUpdatingRefundAmount = true;
-            RefundAmountTextBox.Text = amount.ToString("0.00", CultureInfo.InvariantCulture);
-            _isUpdatingRefundAmount = false;
-        }
+        UpdateRefundUiState();
     }
 
     private void RefundAmountTextBox_OnTextChanged(object sender, TextChangedEventArgs e)
@@ -445,7 +535,9 @@ public partial class SalesReturnWizardWindow : Window
         Values["refundAmount"] = context.RefundAmount.ToString("0.00", CultureInfo.InvariantCulture);
         Values["paymentAccount"] = context.PaymentAccount;
         Values["refundReference"] = context.RefundReference;
-        Values["refundProcessed"] = "true";
+        Values["refundProcessed"] = context.RefundAmount > 0
+            ? SalesReturnRefundStatus.Processed
+            : SalesReturnRefundStatus.Adjusted;
         Values["reason"] = NotesTextBox.Text.Trim();
 
         _lineStore.Save("sales-return-lines.json", context.ReturnNo, context.ReturnLines);
@@ -491,21 +583,50 @@ public partial class SalesReturnWizardWindow : Window
             }
         }
 
-        ProcessInvoiceRefund(
-            context.SelectedInvoice.InvoiceNo,
-            context.ReturnNo,
-            context.RefundAmount,
-            _previousRefundAmount,
-            context.RefundMethod,
-            context.PaymentAccount,
-            context.RefundReference);
+        try
+        {
+            if (returnBalanceDelta != 0m)
+            {
+                new InvoiceReturnBalanceService(_recordStore, _schemaCatalog).ApplyReturnDelta(
+                    context.SelectedInvoice.InvoiceNo,
+                    context.ReturnNo,
+                    returnBalanceDelta);
+            }
+
+            if (context.RefundAmount > 0)
+            {
+                ProcessInvoiceRefund(
+                    context.SelectedInvoice.InvoiceNo,
+                    context.ReturnNo,
+                    context.RefundAmount,
+                    _previousRefundAmount,
+                    context.RefundMethod,
+                    context.PaymentAccount,
+                    context.RefundReference);
+            }
+
+            ReconcileInvoicePaymentStatus(context.SelectedInvoice.InvoiceNo);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                this,
+                $"Return saved, but invoice payment status could not be updated: {ex.Message}",
+                "Invoice Adjustment",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
 
         _previousRefundAmount = context.RefundAmount;
         _previousReturnAmount = context.ReturnAmount;
 
-        var message = _isEditMode
-            ? $"Sale return {context.ReturnNo} updated and refund of {context.RefundAmount:0.00} processed."
-            : $"Sale return {context.ReturnNo} saved and refund of {context.RefundAmount:0.00} processed.";
+        var message = context.RefundAmount > 0
+            ? _isEditMode
+                ? $"Sale return {context.ReturnNo} updated and refund of {context.RefundAmount:0.00} processed."
+                : $"Sale return {context.ReturnNo} saved and refund of {context.RefundAmount:0.00} processed."
+            : _isEditMode
+                ? $"Sale return {context.ReturnNo} updated. Stock restored and customer receivable adjusted."
+                : $"Sale return {context.ReturnNo} saved. Stock restored and customer receivable adjusted.";
         WizardUiTestContext.ShowInformationIfAllowed(this, message, "Sale Return");
         this.CloseWithResult(true);
     }
@@ -557,39 +678,58 @@ public partial class SalesReturnWizardWindow : Window
             return false;
         }
 
-        var refundAmount = ReadDecimal(RefundAmountTextBox.Text, returnAmount);
-        if (refundAmount <= 0)
-        {
-            MessageBox.Show(this, "Refund amount must be greater than zero.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return false;
-        }
-
-        if (refundAmount > returnAmount)
-        {
-            MessageBox.Show(this, $"Refund amount cannot exceed the return total ({returnAmount:0.00}).", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return false;
-        }
-
+        var processRefund = ProcessRefundCheckBox.IsChecked == true;
         var invoiceRow = FindInvoiceRow(selectedInvoice.InvoiceNo);
         var invoicePaid = invoiceRow is null ? 0 : ReadDecimal(invoiceRow, "paymentAmount");
-        if (invoicePaid > 0 && refundAmount > invoicePaid)
-        {
-            MessageBox.Show(this, $"Refund amount cannot exceed the invoice paid amount ({invoicePaid:0.00}).", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return false;
-        }
 
-        var paymentAccount = GetComboValue(RefundPaymentAccountComboBox);
-        if (PaymentAccountLookupService.IsPlaceholderAccount(paymentAccount))
-        {
-            MessageBox.Show(this, "Select a payment account for the refund.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return false;
-        }
+        decimal refundAmount;
+        string refundMethod;
+        string paymentAccount;
+        string refundReference;
 
-        var refundMethod = GetComboValue(RefundMethodComboBox);
-        if (string.IsNullOrWhiteSpace(refundMethod))
+        if (processRefund)
         {
-            MessageBox.Show(this, "Refund method is required.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
-            return false;
+            refundAmount = ReadDecimal(RefundAmountTextBox.Text, returnAmount);
+            if (refundAmount <= 0)
+            {
+                MessageBox.Show(this, "Refund amount must be greater than zero.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+
+            if (refundAmount > returnAmount)
+            {
+                MessageBox.Show(this, $"Refund amount cannot exceed the return total ({returnAmount:0.00}).", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+
+            if (invoicePaid > 0 && refundAmount > invoicePaid)
+            {
+                MessageBox.Show(this, $"Refund amount cannot exceed the invoice paid amount ({invoicePaid:0.00}).", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+
+            paymentAccount = GetComboValue(RefundPaymentAccountComboBox);
+            if (PaymentAccountLookupService.IsPlaceholderAccount(paymentAccount))
+            {
+                MessageBox.Show(this, "Select a payment account for the refund.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+
+            refundMethod = GetComboValue(RefundMethodComboBox);
+            if (string.IsNullOrWhiteSpace(refundMethod))
+            {
+                MessageBox.Show(this, "Refund method is required.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+
+            refundReference = RefundReferenceTextBox.Text.Trim();
+        }
+        else
+        {
+            refundAmount = 0m;
+            refundMethod = "Credit Note";
+            paymentAccount = string.Empty;
+            refundReference = string.Empty;
         }
 
         context = new ReturnSaveContext
@@ -603,7 +743,7 @@ public partial class SalesReturnWizardWindow : Window
             RefundAmount = refundAmount,
             RefundMethod = refundMethod,
             PaymentAccount = paymentAccount,
-            RefundReference = RefundReferenceTextBox.Text.Trim(),
+            RefundReference = refundReference,
             ReturnLines = selectedLines
                 .Select((line, index) => new DocumentLine
                 {
@@ -662,15 +802,6 @@ public partial class SalesReturnWizardWindow : Window
             invoiceRow["paymentAmount"] = nextPaid.ToString("0.00", CultureInfo.InvariantCulture);
         }
 
-        if (invoiceRow.Table.Columns.Contains("paymentStatus"))
-        {
-            invoiceRow["paymentStatus"] = nextPaid >= total && total > 0
-                ? "Paid"
-                : nextPaid > 0
-                    ? "Partial"
-                    : "Unpaid";
-        }
-
         if (invoiceRow.Table.Columns.Contains("paymentReferenceNo"))
         {
             invoiceRow["paymentReferenceNo"] = string.IsNullOrWhiteSpace(refundReference) ? returnNo : refundReference;
@@ -697,6 +828,25 @@ public partial class SalesReturnWizardWindow : Window
                 : $"{existingNotes}{Environment.NewLine}{refundNote}";
         }
 
+        _recordStore.Save(_salesSchema, salesTable);
+    }
+
+    private void ReconcileInvoicePaymentStatus(string invoiceNo)
+    {
+        if (string.IsNullOrWhiteSpace(invoiceNo))
+        {
+            return;
+        }
+
+        var salesTable = _recordStore.Load(_salesSchema);
+        var invoiceRow = salesTable.Rows.Cast<DataRow>()
+            .FirstOrDefault(row => ReadRowText(row, "invoiceNo").Equals(invoiceNo.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (invoiceRow is null)
+        {
+            return;
+        }
+
+        new InvoiceReturnBalanceService(_recordStore, _schemaCatalog).ReconcileRow(invoiceRow);
         _recordStore.Save(_salesSchema, salesTable);
     }
 

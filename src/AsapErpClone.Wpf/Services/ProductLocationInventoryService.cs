@@ -138,7 +138,24 @@ public sealed class ProductLocationInventoryService
             _recordStore.Save(productsSchema, productsTable);
         }
 
+        RefreshVariantParentStockAggregate(skuFilter);
+
         return updated;
+    }
+
+    public void RefreshVariantParentStockAggregate(string? variantSku)
+    {
+        if (_schemaCatalog is null || string.IsNullOrWhiteSpace(variantSku))
+        {
+            return;
+        }
+
+        if (!ProductVariantService.TryParseAutoVariantSku(variantSku, out var parentSku, out _))
+        {
+            return;
+        }
+
+        new ProductVariantService(_recordStore, _schemaCatalog).RefreshParentStockAggregate(parentSku);
     }
 
     public decimal GetLiveTotalStock(string sku)

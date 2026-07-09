@@ -235,10 +235,11 @@ public partial class ContactWizardWindow : Window
         Values["businessName"] = businessName;
         Values["firstName"] = firstName;
         Values["lastName"] = lastName;
-        var resolvedName = string.IsNullOrWhiteSpace(businessName)
-            ? $"{firstName} {lastName}".Trim()
+        var personName = $"{firstName} {lastName}".Trim();
+        var resolvedName = !string.IsNullOrWhiteSpace(personName)
+            ? personName
             : businessName;
-        Values["contactName"] = resolvedName;
+        Values["contactName"] = string.IsNullOrWhiteSpace(resolvedName) ? "Unnamed Contact" : resolvedName;
         Values["email"] = EmailTextBox.Text.Trim();
         Values["mobile"] = MobileTextBox.Text.Trim();
         Values["phone"] = PhoneTextBox.Text.Trim();

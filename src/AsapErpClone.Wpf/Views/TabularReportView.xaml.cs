@@ -622,6 +622,8 @@ public partial class TabularReportView : UserControl
                         : new DataGridLength(column.Width)
             });
         }
+
+        DataGridAutoSizeHelper.ScheduleApply(ReportGrid);
     }
 
     private FlowDocument BuildPrintDocument(ReportTableResult table)

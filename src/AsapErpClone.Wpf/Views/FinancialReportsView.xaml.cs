@@ -416,6 +416,7 @@ public partial class FinancialReportsView : UserControl
         }
 
         grid.ItemsSource = rows;
+        DataGridAutoSizeHelper.Apply(grid);
         return grid;
     }
 

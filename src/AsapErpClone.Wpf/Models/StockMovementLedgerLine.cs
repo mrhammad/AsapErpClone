@@ -32,6 +32,11 @@ public sealed class StockMovementLedgerResult
     public string ProductName { get; init; } = string.Empty;
     public string LocationLabel { get; init; } = "All Locations";
     public decimal CurrentStock { get; init; }
+    public decimal TransactionClosingStock { get; init; }
+    public decimal ReconciliationDifference { get; init; }
+    public bool IsReconciled => Math.Abs(ReconciliationDifference) <= 0.0001m;
+    public string ReconciliationDifferenceDisplay =>
+        ReconciliationDifference == 0 ? "0" : ReconciliationDifference.ToString("+0.##;-0.##");
     public DateTime FromDate { get; init; }
     public DateTime ToDate { get; init; }
     public IReadOnlyList<StockMovementLedgerLine> Lines { get; init; } = [];

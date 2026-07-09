@@ -252,10 +252,8 @@
                                 <DataGridTemplateColumn Header="Action" Width="80">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
-                                            <Button Content="Del"
-                                                    Click="RemoveSalesOrderItemButton_OnClick"
-                                                    Width="56"
-                                                    Height="24" />
+                                            <Button Style="{StaticResource GridRowDeleteIconButtonStyle}"
+                                                    Click="RemoveSalesOrderItemButton_OnClick" />
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>

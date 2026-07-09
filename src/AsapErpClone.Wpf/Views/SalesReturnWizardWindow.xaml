@@ -159,6 +159,21 @@
                                 BorderBrush="#E2E8F0"
                                 BorderThickness="0,1,0,0">
                             <StackPanel>
+                                <CheckBox x:Name="ProcessRefundCheckBox"
+                                          Content="Process cash / bank refund"
+                                          FontWeight="SemiBold"
+                                          Margin="0,0,0,6"
+                                          Checked="ProcessRefundCheckBox_OnChanged"
+                                          Unchecked="ProcessRefundCheckBox_OnChanged" />
+                                <TextBlock x:Name="RefundHintText"
+                                           Text="Unpaid credit invoices adjust customer balance and stock only — no cash refund."
+                                           Foreground="#64748B"
+                                           FontSize="12"
+                                           TextWrapping="Wrap"
+                                           Margin="0,0,0,10" />
+
+                                <StackPanel x:Name="RefundPanel"
+                                            IsEnabled="False">
                                 <Grid Margin="0,0,0,10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -175,7 +190,6 @@
                                             <ComboBoxItem Content="Mobile Wallet" />
                                             <ComboBoxItem Content="Card" />
                                             <ComboBoxItem Content="Cheque" />
-                                            <ComboBoxItem Content="Credit Note" />
                                             <ComboBoxItem Content="Other" />
                                         </ComboBox>
                                     </StackPanel>
@@ -195,6 +209,7 @@
                                                  MinHeight="32" />
                                     </StackPanel>
                                 </Grid>
+                                </StackPanel>
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -207,7 +222,7 @@
                     HorizontalAlignment="Right"
                     Margin="0,12,0,0">
             <Button x:Name="SaveButton"
-                    Content="Save Return &amp; Process Refund"
+                    Content="Save Return"
                     Style="{StaticResource PrimaryActionButtonStyle}"
                     Margin="0,0,8,0"
                     Click="SaveButton_OnClick" />

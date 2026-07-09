@@ -280,6 +280,29 @@ public partial class SalesWizardWindow : Window
         _isPaymentInitializing = false;
         UpdatePaymentInputState();
         NotesTextBox.Text = GetValue(values, "notes");
+        UpdatePaymentSectionVisibility(values);
+    }
+
+    private void UpdatePaymentSectionVisibility(IDictionary<string, string> values)
+    {
+        var paymentStatus = GetValue(values, "paymentStatus");
+        if (paymentStatus.Equals("Returned", StringComparison.OrdinalIgnoreCase))
+        {
+            PaymentInformationBorder.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var invoiceTotal = ParseDecimal(GetValue(values, "invoiceTotal", "0"));
+        var paidAmount = ParseDecimal(GetValue(values, "paymentAmount", "0"));
+        var returnedAmount = ParseDecimal(GetValue(values, "returnedAmount", "0"));
+        if (invoiceTotal > 0 &&
+            InvoiceReturnBalanceService.ResolveOutstanding(invoiceTotal, paidAmount, returnedAmount) <= 0.01m)
+        {
+            PaymentInformationBorder.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        PaymentInformationBorder.Visibility = Visibility.Visible;
     }
 
     private void LoadLocationOptions() =>
@@ -791,12 +814,22 @@ public partial class SalesWizardWindow : Window
         foreach (var line in _lines)
         {
             line.Warehouse = location;
-            line.AvailableQuantity = string.IsNullOrWhiteSpace(line.Sku)
+            line.AvailableQuantity = string.IsNullOrWhiteSpace(line.Sku) && string.IsNullOrWhiteSpace(line.ProductName)
                 ? 0
-                : _stockAvailability.GetAvailableQuantity(line.Sku, location);
+                : _stockAvailability.GetNetAvailableQuantity(
+                    line.Sku,
+                    location,
+                    line.ProductName,
+                    _lines,
+                    line);
         }
 
-        ScheduleInvoiceItemsGridRefresh();
+        if (IsInvoiceItemCellEditing())
+        {
+            return;
+        }
+
+        DataGridRefreshHelper.CommitEditAndRefresh(InvoiceItemsGrid, _lines);
     }
 
     private void LoadLinesForCurrentDocument()
@@ -875,11 +908,17 @@ public partial class SalesWizardWindow : Window
 
     private void InvoiceItemsGrid_OnPreviewMouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
+        if (FindVisualParent<System.Windows.Controls.ComboBox>(e.OriginalSource as DependencyObject) is not null)
+        {
+            return;
+        }
+
         var cell = FindVisualParent<DataGridCell>(e.OriginalSource as DependencyObject);
         if (cell != null && !cell.IsEditing && !cell.IsReadOnly)
         {
             InvoiceItemsGrid.CurrentCell = new DataGridCellInfo(cell.DataContext, cell.Column);
-            InvoiceItemsGrid.BeginEdit();
+            InvoiceItemsGrid.BeginEdit(e);
+            e.Handled = true;
         }
     }
 
@@ -922,6 +961,39 @@ public partial class SalesWizardWindow : Window
 
     private void ProductComboBox_OnDropDownClosed(object sender, EventArgs e)
     {
+        ApplySelectedProduct(sender);
+    }
+
+    private void ProductComboBox_OnSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.ComboBox combo || !combo.IsDropDownOpen)
+        {
+            return;
+        }
+
+        ApplySelectedProduct(combo);
+    }
+
+    private void ProductComboBox_OnLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.ComboBox combo)
+        {
+            return;
+        }
+
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (combo.IsDropDownOpen || combo.IsKeyboardFocusWithin)
+            {
+                return;
+            }
+
+            ApplySelectedProduct(combo);
+        }), System.Windows.Threading.DispatcherPriority.Input);
+    }
+
+    private void ApplySelectedProduct(object sender)
+    {
         if (sender is not System.Windows.Controls.ComboBox combo || combo.DataContext is not DocumentLine line)
         {
             return;
@@ -938,23 +1010,15 @@ public partial class SalesWizardWindow : Window
         UpdateAvailableQuantities();
         UpdateLineSummary();
         RecalculateTotals();
-        ScheduleInvoiceItemsGridRefresh();
+        if (!IsInvoiceItemCellEditing())
+        {
+            ScheduleInvoiceItemsGridRefresh();
+        }
     }
 
-    private void ProductComboBox_OnLostFocus(object sender, RoutedEventArgs e)
+    private bool IsInvoiceItemCellEditing()
     {
-        if (sender is not System.Windows.Controls.ComboBox combo || combo.DataContext is not DocumentLine line)
-        {
-            return;
-        }
-
-        combo.GetBindingExpression(System.Windows.Controls.ComboBox.TextProperty)?.UpdateSource();
-        ApplyProductText(line, combo.Text);
-        NormalizeLineNumbers();
-        UpdateAvailableQuantities();
-        UpdateLineSummary();
-        RecalculateTotals();
-        ScheduleInvoiceItemsGridRefresh();
+        return FindVisualParent<DataGridCell>(Keyboard.FocusedElement as DependencyObject)?.IsEditing == true;
     }
 
     private void UnitComboBox_OnDropDownOpened(object sender, EventArgs e)
@@ -990,8 +1054,16 @@ public partial class SalesWizardWindow : Window
             return;
         }
 
-        ApplyUnitToLine(line, combo.SelectedItem?.ToString(), combo.Tag?.ToString());
-        combo.Tag = null;
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (combo.IsDropDownOpen || combo.IsKeyboardFocusWithin)
+            {
+                return;
+            }
+
+            ApplyUnitToLine(line, combo.SelectedItem?.ToString(), combo.Tag?.ToString());
+            combo.Tag = null;
+        }), System.Windows.Threading.DispatcherPriority.Input);
     }
 
     private void ApplyUnitToLine(DocumentLine line, string? selectedUnit, string? previousUnit = null)
@@ -1026,7 +1098,10 @@ public partial class SalesWizardWindow : Window
 
         UpdateLineSummary();
         RecalculateTotals();
-        ScheduleInvoiceItemsGridRefresh();
+        if (!IsInvoiceItemCellEditing())
+        {
+            ScheduleInvoiceItemsGridRefresh();
+        }
     }
 
     private void ApplyProductText(DocumentLine line, string? text)
@@ -1040,6 +1115,7 @@ public partial class SalesWizardWindow : Window
         line.ProductName = selectedName;
         if (!_productLookup.TryGetValue(selectedName, out var product))
         {
+            line.Sku = _stockAvailability.ResolveStockSku(line.Sku, selectedName);
             return;
         }
 
@@ -1066,9 +1142,14 @@ public partial class SalesWizardWindow : Window
         }
 
         line.Warehouse = location;
-        line.AvailableQuantity = string.IsNullOrWhiteSpace(line.Sku)
+        line.AvailableQuantity = string.IsNullOrWhiteSpace(line.Sku) && string.IsNullOrWhiteSpace(line.ProductName)
             ? 0
-            : _stockAvailability.GetAvailableQuantity(line.Sku, location);
+            : _stockAvailability.GetNetAvailableQuantity(
+                line.Sku,
+                location,
+                line.ProductName,
+                _lines,
+                line);
 
         ApplyLineTaxRates(line);
     }

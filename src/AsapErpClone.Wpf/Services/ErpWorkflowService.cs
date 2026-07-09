@@ -29,6 +29,7 @@ public sealed class ErpWorkflowService
     private readonly ProductLocationInventoryService _productLocationInventory;
     private readonly ProductMasterLookupService _productMasterLookup;
     private readonly LocationLookupService _locationLookup;
+    private readonly ProductVariantStore _productVariantStore;
 
     public ErpWorkflowService(
         JsonRecordStore recordStore,
@@ -46,6 +47,7 @@ public sealed class ErpWorkflowService
         _productLocationInventory = new ProductLocationInventoryService(recordStore, schemaCatalog);
         _productMasterLookup = new ProductMasterLookupService(recordStore, schemaCatalog);
         _locationLookup = new LocationLookupService(recordStore);
+        _productVariantStore = new ProductVariantStore(DataPersistenceRuntime.Options.AppName);
     }
 
     public string? RecordContactOpeningPayment(
@@ -406,8 +408,9 @@ public sealed class ErpWorkflowService
                     lineSku,
                     lineProductName,
                     lineWarehouse,
-                    line.Quantity,
-                    isInbound: true));
+                    DocumentLineQuantityHelper.GetBaseQuantity(line),
+                    isInbound: true,
+                    unitCostOverride: ResolvePurchaseLineUnitCost(line)));
             }
         }
         else
@@ -661,7 +664,8 @@ public sealed class ErpWorkflowService
         string location,
         decimal quantity,
         bool isInbound,
-        DateTime? updateDate = null)
+        DateTime? updateDate = null,
+        decimal? unitCostOverride = null)
     {
         sku = ResolveStockSku(sku, productName);
         if (string.IsNullOrWhiteSpace(sku))
@@ -724,7 +728,11 @@ public sealed class ErpWorkflowService
 
             if (stockTable.Columns.Contains("costPrice"))
             {
-                row["costPrice"] = product.CostPrice.ToString("0.00", CultureInfo.InvariantCulture);
+                var initialCost = ResolveEffectiveCostPrice(
+                    existingCost: 0m,
+                    fallbackCost: product.CostPrice,
+                    unitCostOverride: unitCostOverride);
+                row["costPrice"] = initialCost.ToString("0.00", CultureInfo.InvariantCulture);
             }
 
             if (stockTable.Columns.Contains("value"))
@@ -764,7 +772,10 @@ public sealed class ErpWorkflowService
         if (stockTable.Columns.Contains("costPrice"))
         {
             var existingCost = ReadDecimal(row, "costPrice", 0);
-            var effectiveCost = existingCost > 0 ? existingCost : product.CostPrice;
+            var effectiveCost = ResolveEffectiveCostPrice(
+                existingCost,
+                product.CostPrice,
+                unitCostOverride);
             row["costPrice"] = effectiveCost.ToString("0.00", CultureInfo.InvariantCulture);
             if (stockTable.Columns.Contains("value"))
             {
@@ -872,6 +883,7 @@ public sealed class ErpWorkflowService
         try
         {
             _productLocationInventory.RefreshProductsFromStockLevels(sku);
+            _productLocationInventory.RefreshVariantParentStockAggregate(sku);
         }
         catch
         {
@@ -1239,11 +1251,36 @@ public sealed class ErpWorkflowService
             return false;
         }
 
+        var parentSku = ResolveVariantParentSku(sku);
+        if (!string.IsNullOrWhiteSpace(parentSku))
+        {
+            return ShouldTrackStockForProductRow(parentSku);
+        }
+
+        return ShouldTrackStockForProductRow(sku.Trim());
+    }
+
+    private string? ResolveVariantParentSku(string sku)
+    {
+        if (!ProductVariantService.TryParseAutoVariantSku(sku, out var parentSku, out _))
+        {
+            return null;
+        }
+
+        var variantStore = new ProductVariantStore(DataPersistenceRuntime.Options.AppName);
+        return variantStore.LoadAll()
+            .Any(variant => variant.Sku.Equals(sku.Trim(), StringComparison.OrdinalIgnoreCase))
+            ? parentSku
+            : null;
+    }
+
+    private bool ShouldTrackStockForProductRow(string sku)
+    {
         var productsSchema = _schemaCatalog.GetSchemaOrDefault("products-list", "Products");
         var productsTable = _recordStore.Load(productsSchema);
         foreach (DataRow row in productsTable.Rows)
         {
-            if (!ReadValue(row, "sku").Equals(sku.Trim(), StringComparison.OrdinalIgnoreCase))
+            if (!ReadValue(row, "sku").Equals(sku, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -1261,6 +1298,7 @@ public sealed class ErpWorkflowService
     {
         var productsSchema = _schemaCatalog.GetSchemaOrDefault("products-list", "Products");
         var productsTable = _recordStore.Load(productsSchema);
+        DataRow? parentRow = null;
 
         foreach (DataRow row in productsTable.Rows)
         {
@@ -1275,6 +1313,7 @@ public sealed class ErpWorkflowService
                 continue;
             }
 
+            parentRow = row;
             return new ProductSnapshot
             {
                 Category = ReadValue(row, "category"),
@@ -1284,7 +1323,52 @@ public sealed class ErpWorkflowService
             };
         }
 
+        if (!string.IsNullOrWhiteSpace(sku))
+        {
+            var variant = _productVariantStore.LoadAll()
+                .FirstOrDefault(item => item.Sku.Equals(sku, StringComparison.OrdinalIgnoreCase));
+            if (variant is not null)
+            {
+                parentRow = productsTable.Rows.Cast<DataRow>()
+                    .FirstOrDefault(row => ReadValue(row, "sku").Equals(variant.ParentSku, StringComparison.OrdinalIgnoreCase));
+                return new ProductSnapshot
+                {
+                    Category = parentRow is null ? string.Empty : ReadValue(parentRow, "category"),
+                    Unit = parentRow is null ? string.Empty : ReadValue(parentRow, "unit"),
+                    CostPrice = variant.CostPrice > 0
+                        ? variant.CostPrice
+                        : parentRow is null ? 0m : ReadDecimal(parentRow, "costPrice", 0),
+                    MinimumLevel = parentRow is null ? 0m : ReadDecimal(parentRow, "lowStockAlert", 0)
+                };
+            }
+        }
+
         return new ProductSnapshot();
+    }
+
+    private static decimal ResolvePurchaseLineUnitCost(DocumentLine line)
+    {
+        if (line.UnitCost > 0)
+        {
+            return line.UnitCost;
+        }
+
+        return line.UnitPrice > 0 ? line.UnitPrice : 0m;
+    }
+
+    private static decimal ResolveEffectiveCostPrice(decimal existingCost, decimal fallbackCost, decimal? unitCostOverride)
+    {
+        if (unitCostOverride.HasValue && unitCostOverride.Value > 0)
+        {
+            return unitCostOverride.Value;
+        }
+
+        if (existingCost > 0)
+        {
+            return existingCost;
+        }
+
+        return fallbackCost > 0 ? fallbackCost : 0m;
     }
 
     private sealed class ProductSnapshot

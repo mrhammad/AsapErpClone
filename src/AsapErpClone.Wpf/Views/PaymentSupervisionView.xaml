@@ -122,10 +122,8 @@
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
                             <StackPanel Orientation="Horizontal">
-                                <Button Content="View"
+                                <Button Style="{StaticResource GridRowViewIconButtonStyle}"
                                         Tag="view"
-                                        Width="48"
-                                        Height="24"
                                         Margin="0,0,4,0"
                                         Click="RowActionButton_OnClick" />
                                 <Button Content="✓"

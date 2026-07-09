@@ -1,5 +1,5 @@
 using System.Collections.ObjectModel;
-using System.Collections.Concurrent;
+using System.ComponentModel;
 using System.Data;
 using System.Globalization;
 using System.Windows;
@@ -16,7 +16,6 @@ namespace AsapErpClone.Wpf;
 
 public partial class MainWindow : Window
 {
-    private static readonly ConcurrentDictionary<string, byte> OpenWorkflowLocks = new(StringComparer.OrdinalIgnoreCase);
     private static readonly BalanceBrushConverter ClosingBalanceBrushConverter = new();
     private static readonly CurrencyDisplayConverter CurrencyDisplayValueConverter = new();
     private static readonly TrueStringVisibilityConverter TrueStringVisibilityConverter = new();
@@ -41,8 +40,11 @@ public partial class MainWindow : Window
     private readonly GeneralLedgerLinkService _generalLedgerLink;
     private readonly ContactLedgerService _contactLedgerService;
     private readonly PaymentAccountLedgerService _paymentAccountLedgerService;
+    private readonly ChartOfAccountBalanceService _chartAccountBalanceService;
+    private readonly ChartOfAccountLedgerService _chartAccountLedgerService;
     private readonly SalesStockAvailabilityService _salesStockAvailability;
     private readonly ProductStockMovementLedgerService _productStockMovementLedgerService;
+    private readonly StockLevelReconciliationService _stockLevelReconciliationService;
     private readonly DocumentPaymentStore _documentPaymentStore;
     private readonly PaymentRecordingService _paymentRecordingService;
     private readonly ContactOpeningBalanceService _contactOpeningBalanceService;
@@ -51,11 +53,14 @@ public partial class MainWindow : Window
     private readonly TaxScheduleService _taxScheduleService;
     private readonly PurchaseStockReceiptRepairService _purchaseStockReceiptRepair;
     private readonly LoadFormFeatureToggleService _loadFormFeatureToggleService;
+    private readonly UserGridLayoutStore _gridLayoutStore;
     private bool _purchaseStockRepairApplied;
     private bool _purchaseOrderStatusesReconciled;
     private bool _liveStockSyncedThisSession;
+    private int _lastStockLevelsReconciledCount;
     private bool _transactionGlAccountsEnsured;
     private bool _isLoadFormFeatureEnabled;
+    private bool _isApplyingRecordsGridLayout;
     private int _dataChangeReloadSuspendCount;
     private readonly Dictionary<string, Window> _openModelessWindows = new(StringComparer.OrdinalIgnoreCase);
 
@@ -97,11 +102,24 @@ public partial class MainWindow : Window
         _generalLedgerLink = new GeneralLedgerLinkService(_recordStore, _schemaCatalog);
         _contactLedgerService = new ContactLedgerService(_recordStore, _schemaCatalog);
         _paymentAccountLedgerService = new PaymentAccountLedgerService(_recordStore, _schemaCatalog);
+        _chartAccountBalanceService = new ChartOfAccountBalanceService(
+            _recordStore,
+            _schemaCatalog,
+            _paymentAccountLedgerService);
+        _chartAccountLedgerService = new ChartOfAccountLedgerService(
+            _recordStore,
+            _schemaCatalog,
+            _paymentAccountLedgerService);
         _productStockMovementLedgerService = new ProductStockMovementLedgerService(
             _recordStore,
             _documentLineStore,
             _stockMovementLineStore,
             _schemaCatalog);
+        _stockLevelReconciliationService = new StockLevelReconciliationService(
+            _recordStore,
+            _schemaCatalog,
+            _productStockMovementLedgerService,
+            _locationLookup);
         _documentPaymentStore = new DocumentPaymentStore();
         _paymentRecordingService = new PaymentRecordingService(_documentPaymentStore);
         _contactOpeningBalanceService = new ContactOpeningBalanceService(_documentPaymentStore);
@@ -114,17 +132,89 @@ public partial class MainWindow : Window
             _documentLineStore,
             _workflowService);
         _loadFormFeatureToggleService = new LoadFormFeatureToggleService(_recordStore, _schemaCatalog);
+        _gridLayoutStore = new UserGridLayoutStore("AsapErpClone");
         _loadFormFeatureToggleService.EnsureDefaultPersisted();
         _isLoadFormFeatureEnabled = _loadFormFeatureToggleService.IsEnabled();
 
         SearchTextBox.TextChanged += SearchTextBox_OnTextChanged;
         ReportsHostPanel.Initialize(_recordStore, _documentLineStore, _stockMovementLineStore, _schemaCatalog);
         InitializePaymentSupervisionPanel();
+        RecordsGrid.ColumnReordered += RecordsGrid_OnColumnReordered;
+        RecordsGrid.Sorting += RecordsGrid_OnSorting;
         DataChangeBus.Changed += DataChangeBus_OnChanged;
-        Closed += (_, _) => DataChangeBus.Changed -= DataChangeBus_OnChanged;
+        Closed += MainWindow_OnClosed;
 
         ApplySignedInUserDisplay();
         LoadNavigationTree();
+    }
+
+    private void MainWindow_OnClosed(object? sender, EventArgs e)
+    {
+        SaveCurrentRecordsGridLayout();
+        DataChangeBus.Changed -= DataChangeBus_OnChanged;
+        RecordsGrid.Sorting -= RecordsGrid_OnSorting;
+        RecordsGrid.ColumnReordered -= RecordsGrid_OnColumnReordered;
+    }
+
+    private void RecordsGrid_OnColumnReordered(object? sender, DataGridColumnEventArgs e) =>
+        SaveCurrentRecordsGridLayout();
+
+    private void RecordsGrid_OnSorting(object sender, DataGridSortingEventArgs e)
+    {
+        e.Handled = true;
+        if (_activeView is null || _selectedTable is null)
+        {
+            return;
+        }
+
+        var sortMember = ResolveRecordsGridSortMember(e.Column);
+        if (string.IsNullOrWhiteSpace(sortMember) || !_selectedTable.Columns.Contains(sortMember))
+        {
+            return;
+        }
+
+        var newDirection = e.Column.SortDirection != ListSortDirection.Ascending
+            ? ListSortDirection.Ascending
+            : ListSortDirection.Descending;
+
+        foreach (var column in RecordsGrid.Columns)
+        {
+            column.SortDirection = null;
+        }
+
+        e.Column.SortDirection = newDirection;
+        var directionSuffix = newDirection == ListSortDirection.Ascending ? "ASC" : "DESC";
+        _activeView.Sort = $"{sortMember} {directionSuffix}";
+    }
+
+    private static string? ResolveRecordsGridSortMember(DataGridColumn column)
+    {
+        if (!string.IsNullOrWhiteSpace(column.SortMemberPath))
+        {
+            return column.SortMemberPath;
+        }
+
+        if (column is DataGridTextColumn textColumn && textColumn.Binding is Binding binding)
+        {
+            return ExtractDataRowMemberPath(binding.Path?.Path);
+        }
+
+        return null;
+    }
+
+    private static string? ExtractDataRowMemberPath(string? bindingPath)
+    {
+        if (string.IsNullOrWhiteSpace(bindingPath))
+        {
+            return null;
+        }
+
+        if (bindingPath.Length >= 2 && bindingPath[0] == '[' && bindingPath[^1] == ']')
+        {
+            return bindingPath[1..^1];
+        }
+
+        return null;
     }
 
     private void DataChangeBus_OnChanged(string scope)
@@ -247,61 +337,44 @@ public partial class MainWindow : Window
             });
     }
 
+    private bool TryActivateManagedWindow(string key)
+    {
+        if (!_openModelessWindows.TryGetValue(key, out var existing) || !existing.IsVisible)
+        {
+            return false;
+        }
+
+        if (existing.WindowState == WindowState.Minimized)
+        {
+            existing.WindowState = WindowState.Normal;
+        }
+
+        existing.Activate();
+        existing.Focus();
+        return true;
+    }
+
+    private void RegisterManagedWorkflowWindow(string key, Window window)
+    {
+        ModelessDialogRunner.EnableUnattendedClose(window);
+        _openModelessWindows[key] = window;
+        window.Closed += (_, _) => _openModelessWindows.Remove(key);
+    }
+
     private void ShowModelessUnique(string key, Func<Window> createWindow)
     {
-        if (_openModelessWindows.TryGetValue(key, out var existing) && existing.IsVisible)
+        if (TryActivateManagedWindow(key))
         {
-            if (existing.WindowState == WindowState.Minimized)
-            {
-                existing.WindowState = WindowState.Normal;
-            }
-
-            existing.Activate();
-            existing.Focus();
             return;
         }
 
         var window = createWindow();
-        ModelessDialogRunner.EnableUnattendedClose(window);
-        _openModelessWindows[key] = window;
-        window.Closed += (_, _) => _openModelessWindows.Remove(key);
+        RegisterManagedWorkflowWindow(key, window);
         window.Show();
         window.Activate();
     }
 
     private static bool? ShowAsModelessDialog(Window window) => ModelessDialogRunner.Show(window);
-
-    private static IDisposable? TryAcquireWorkflowLock(string key)
-    {
-        if (OpenWorkflowLocks.TryAdd(key, 0))
-        {
-            return new WorkflowLockToken(key);
-        }
-
-        return null;
-    }
-
-    private sealed class WorkflowLockToken : IDisposable
-    {
-        private readonly string _key;
-        private bool _disposed;
-
-        public WorkflowLockToken(string key)
-        {
-            _key = key;
-        }
-
-        public void Dispose()
-        {
-            if (_disposed)
-            {
-                return;
-            }
-
-            _disposed = true;
-            OpenWorkflowLocks.TryRemove(_key, out _);
-        }
-    }
 
     private void LoadNavigationTree(string? preferredModuleId = null)
     {
@@ -382,6 +455,8 @@ public partial class MainWindow : Window
 
     private void NavigationTree_OnSelectedItemChanged(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
+        SaveCurrentRecordsGridLayout();
+
         if (e.NewValue is not NavigationNodeViewModel node)
         {
             return;
@@ -520,6 +595,7 @@ public partial class MainWindow : Window
             if (IsChartOfAccountsModule(_selectedSchema.Id))
             {
                 NormalizeChartOfAccountRows(_selectedTable);
+                RefreshChartOfAccountOpeningBalances();
             }
 
             if (IsPaymentAccountsModule(_selectedSchema.Id))
@@ -599,6 +675,7 @@ public partial class MainWindow : Window
             if (IsProductModule(_selectedSchema.Id) || IsStockLevelsModule(_selectedSchema.Id))
             {
                 EnsurePurchaseStockReceiptsRepaired();
+                EnsureStockLevelsReconciled();
                 if (!_liveStockSyncedThisSession)
                 {
                     liveStockRefreshed = _productLocationInventory.RefreshProductsFromStockLevels();
@@ -613,6 +690,11 @@ public partial class MainWindow : Window
 
             ConfigureGridColumns();
             RecordsGrid.ItemsSource = _activeView;
+            var hasSavedLayout = TryApplySavedRecordsGridLayout();
+            if (!hasSavedLayout)
+            {
+                DataGridAutoSizeHelper.ScheduleApply(RecordsGrid);
+            }
 
             ConfigureFilterControls();
             ApplyCurrentFilter();
@@ -625,6 +707,14 @@ public partial class MainWindow : Window
             else if (IsStockLevelsModule(_selectedSchema.Id) && liveStockRefreshed > 0)
             {
                 statusMessage += $" Updated stock on {liveStockRefreshed} product(s) from current levels.";
+            }
+            else if (IsStockLevelsModule(_selectedSchema.Id))
+            {
+                var reconciled = _lastStockLevelsReconciledCount;
+                if (reconciled > 0)
+                {
+                    statusMessage += $" Reconciled {reconciled} stock row(s) from movement ledger.";
+                }
             }
 
             if (IsJournalVoucherModule(_selectedSchema.Id) || IsChartOfAccountsModule(_selectedSchema.Id))
@@ -708,6 +798,7 @@ public partial class MainWindow : Window
                                             : "Add";
             UpdateSelectionButtonState();
             UpdateChartOfAccountsToolbar();
+            UpdateStockAdjustmentToolbar();
 
             var isDashboard = IsDashboardModule(_selectedSchema.Id);
             SetDashboardMode(isDashboard);
@@ -773,13 +864,6 @@ public partial class MainWindow : Window
         ProductWizardWindow? productWizard = null;
         if (_selectedSchema.Id.Equals("contacts", StringComparison.OrdinalIgnoreCase))
         {
-            using var workflowLock = TryAcquireWorkflowLock("create:contacts");
-            if (workflowLock is null)
-            {
-                MessageBox.Show(this, "A contact create window is already open.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
             var wizard = new ContactWizardWindow(isEditMode: false) { Owner = this };
             if (ShowAsModelessDialog(wizard) != true)
             {
@@ -790,20 +874,13 @@ public partial class MainWindow : Window
         }
         else if (IsPurchaseModule(_selectedSchema.Id))
         {
-            using var workflowLock = TryAcquireWorkflowLock("create:purchase");
-            if (workflowLock is null)
-            {
-                MessageBox.Show(this, "A purchase create window is already open.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
             ReloadSelectedTableFromStore();
             var defaults = new Dictionary<string, string>
             {
                 ["purchaseNo"] = GenerateNextDocumentNumber(_selectedTable, "purchaseNo", "PUR"),
                 ["purchaseDate"] = TransactionDateTimeHelper.ToStorageNow(),
                 ["warehouse"] = _locationLookup.ResolveDefaultLocation(),
-                ["status"] = "Draft"
+                ["status"] = "Received"
             };
 
             var wizard = new PurchaseWizardWindow(
@@ -821,13 +898,6 @@ public partial class MainWindow : Window
         }
         else if (IsPurchaseOrderModule(_selectedSchema.Id))
         {
-            using var workflowLock = TryAcquireWorkflowLock("create:purchase-order");
-            if (workflowLock is null)
-            {
-                MessageBox.Show(this, "A purchase order create window is already open.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
             var defaults = new Dictionary<string, string>
             {
                 ["poNo"] = GenerateNextDocumentNumber(_selectedTable, "poNo", "PO"),
@@ -853,13 +923,6 @@ public partial class MainWindow : Window
         }
         else if (IsSalesOrderModule(_selectedSchema.Id))
         {
-            using var workflowLock = TryAcquireWorkflowLock("create:sales-order");
-            if (workflowLock is null)
-            {
-                MessageBox.Show(this, "A sales order create window is already open.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
             var defaults = new Dictionary<string, string>
             {
                 ["orderNo"] = GenerateNextDocumentNumber(_selectedTable, "orderNo", "SO"),
@@ -883,13 +946,6 @@ public partial class MainWindow : Window
         }
         else if (IsSalesReturnModule(_selectedSchema.Id))
         {
-            using var workflowLock = TryAcquireWorkflowLock("create:sales-return");
-            if (workflowLock is null)
-            {
-                MessageBox.Show(this, "A sales return create window is already open.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
             var defaults = new Dictionary<string, string>
             {
                 ["returnNo"] = GenerateNextDocumentNumber(_selectedTable, "returnNo", "SRN"),
@@ -910,13 +966,6 @@ public partial class MainWindow : Window
         }
         else if (IsLoadFormModule(_selectedSchema.Id))
         {
-            using var workflowLock = TryAcquireWorkflowLock("create:load-form");
-            if (workflowLock is null)
-            {
-                MessageBox.Show(this, "A load form create window is already open.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
             var defaults = new Dictionary<string, string>
             {
                 ["loadFormNo"] = GenerateNextDocumentNumber(_selectedTable, "loadFormNo", "LF"),
@@ -937,13 +986,6 @@ public partial class MainWindow : Window
         }
         else if (IsPurchaseReturnModule(_selectedSchema.Id))
         {
-            using var workflowLock = TryAcquireWorkflowLock("create:purchase-return");
-            if (workflowLock is null)
-            {
-                MessageBox.Show(this, "A purchase return create window is already open.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
             var defaults = new Dictionary<string, string>
             {
                 ["returnNo"] = GenerateNextDocumentNumber(_selectedTable, "returnNo", "PRN"),
@@ -964,13 +1006,6 @@ public partial class MainWindow : Window
         }
         else if (IsSalesModule(_selectedSchema.Id))
         {
-            using var workflowLock = TryAcquireWorkflowLock("create:sales");
-            if (workflowLock is null)
-            {
-                MessageBox.Show(this, "A sales create window is already open.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
             var defaults = new Dictionary<string, string>
             {
                 ["invoiceNo"] = GenerateNextSalesInvoiceNumber(),
@@ -994,13 +1029,6 @@ public partial class MainWindow : Window
         }
         else if (IsStockAdjustmentModule(_selectedSchema.Id))
         {
-            using var workflowLock = TryAcquireWorkflowLock("create:stock-adjustment");
-            if (workflowLock is null)
-            {
-                MessageBox.Show(this, "A stock adjustment create window is already open.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
             var defaults = new Dictionary<string, string>
             {
                 ["adjustmentNo"] = GenerateNextDocumentNumber(_selectedTable, "adjustmentNo", "ADJ"),
@@ -1025,13 +1053,6 @@ public partial class MainWindow : Window
         }
         else if (IsStockTransferModule(_selectedSchema.Id))
         {
-            using var workflowLock = TryAcquireWorkflowLock("create:stock-transfer");
-            if (workflowLock is null)
-            {
-                MessageBox.Show(this, "A stock transfer create window is already open.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
             var defaults = new Dictionary<string, string>
             {
                 ["transferNo"] = GenerateNextDocumentNumber(_selectedTable, "transferNo", "TRF"),
@@ -1106,13 +1127,6 @@ public partial class MainWindow : Window
         }
         else if (IsProductModule(_selectedSchema.Id))
         {
-            using var workflowLock = TryAcquireWorkflowLock("create:product");
-            if (workflowLock is null)
-            {
-                MessageBox.Show(this, "A product create window is already open.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
-                return;
-            }
-
             var defaults = new Dictionary<string, string>
             {
                 ["sku"] = GenerateNextProductSku(_selectedTable),
@@ -1173,6 +1187,25 @@ public partial class MainWindow : Window
             }
 
             values = wizard.Values;
+        }
+        else if (IsStockLocationsModule(_selectedSchema.Id))
+        {
+            var defaults = new Dictionary<string, string>
+            {
+                ["locationCode"] = _locationLookup.GenerateNextLocationCode(),
+                ["status"] = "Active"
+            };
+
+            var editor = new RecordEditorWindow(
+                _selectedSchema,
+                defaults,
+                ["locationCode"]) { Owner = this };
+            if (ShowAsModelessDialog(editor) != true)
+            {
+                return;
+            }
+
+            values = editor.Values;
         }
         else
         {
@@ -1493,6 +1526,7 @@ public partial class MainWindow : Window
         {
             var result = _workflowService.Post(schema, table, row);
             EnsurePurchaseStockReceiptsRepaired();
+            EnsureStockLevelsReconciled();
             RefreshLiveProductStockAfterInventoryChange();
             return new AutoPostResult(
                 Posted: true,
@@ -2055,6 +2089,123 @@ public partial class MainWindow : Window
         UpdateSelectionButtonState();
     }
 
+    private bool TryApplySavedRecordsGridLayout()
+    {
+        if (_selectedSchema is null || RecordsGrid.Columns.Count == 0)
+        {
+            return false;
+        }
+
+        var layout = _gridLayoutStore.Load(ResolveGridLayoutUserKey(), _selectedSchema.Id);
+        if (layout is null || layout.Columns.Count == 0)
+        {
+            return false;
+        }
+
+        var indexedColumns = BuildGridColumnIdentityMap(RecordsGrid.Columns);
+        var maxDisplayIndex = Math.Max(0, RecordsGrid.Columns.Count - 1);
+        var applied = false;
+        _isApplyingRecordsGridLayout = true;
+        try
+        {
+            foreach (var saved in layout.Columns
+                         .Where(item => item.DisplayIndex >= 0)
+                         .OrderBy(item => item.DisplayIndex))
+            {
+                var key = new GridColumnIdentityKey(saved.Header, saved.HeaderOccurrence);
+                if (!indexedColumns.TryGetValue(key, out var column))
+                {
+                    continue;
+                }
+
+                if (saved.Width is > 0)
+                {
+                    column.Width = new DataGridLength(saved.Width.Value);
+                    applied = true;
+                }
+
+                var desiredIndex = Math.Clamp(saved.DisplayIndex, 0, maxDisplayIndex);
+                if (column.DisplayIndex != desiredIndex)
+                {
+                    column.DisplayIndex = desiredIndex;
+                    applied = true;
+                }
+            }
+        }
+        catch
+        {
+            // Ignore malformed or outdated saved layouts.
+        }
+        finally
+        {
+            _isApplyingRecordsGridLayout = false;
+        }
+
+        return applied;
+    }
+
+    private void SaveCurrentRecordsGridLayout()
+    {
+        if (_isApplyingRecordsGridLayout || _selectedSchema is null || RecordsGrid.Columns.Count == 0)
+        {
+            return;
+        }
+
+        var columns = BuildGridColumnIdentityMap(RecordsGrid.Columns)
+            .Select(pair => new GridColumnLayoutDefinition
+            {
+                Header = pair.Key.Header,
+                HeaderOccurrence = pair.Key.Occurrence,
+                DisplayIndex = pair.Value.DisplayIndex,
+                Width = pair.Value.Width.IsAbsolute && pair.Value.Width.Value > 0 ? pair.Value.Width.Value : null
+            })
+            .ToList();
+        if (columns.Count == 0)
+        {
+            return;
+        }
+
+        _gridLayoutStore.Save(ResolveGridLayoutUserKey(), _selectedSchema.Id, columns);
+    }
+
+    private static Dictionary<GridColumnIdentityKey, DataGridColumn> BuildGridColumnIdentityMap(IList<DataGridColumn> columns)
+    {
+        var occurrences = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var map = new Dictionary<GridColumnIdentityKey, DataGridColumn>();
+        foreach (var column in columns)
+        {
+            var header = (column.Header?.ToString() ?? string.Empty).Trim();
+            if (!occurrences.TryGetValue(header, out var current))
+            {
+                current = 0;
+            }
+
+            var next = current + 1;
+            occurrences[header] = next;
+            map[new GridColumnIdentityKey(header, next)] = column;
+        }
+
+        return map;
+    }
+
+    private static string ResolveGridLayoutUserKey()
+    {
+        var user = AppSession.CurrentUser;
+        if (user is null)
+        {
+            return "anonymous";
+        }
+
+        if (!string.IsNullOrWhiteSpace(user.Username))
+        {
+            return user.Username.Trim();
+        }
+
+        return string.IsNullOrWhiteSpace(user.Email) ? "anonymous" : user.Email.Trim();
+    }
+
+    private sealed record GridColumnIdentityKey(string Header, int Occurrence);
+
     private void UpdateSelectionButtonState()
     {
         var hasSelection = RecordsGrid.SelectedItem is DataRowView;
@@ -2294,6 +2445,9 @@ public partial class MainWindow : Window
 
     private static bool IsStockLevelsModule(string moduleId) =>
         moduleId.Equals("stock-levels", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsStockLocationsModule(string moduleId) =>
+        moduleId.Equals("stock-locations", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsStockTransferModule(string moduleId) =>
         moduleId.Equals("stock-transfers", StringComparison.OrdinalIgnoreCase);
@@ -2564,9 +2718,24 @@ public partial class MainWindow : Window
             table.Columns.Add("outstandingOpening", typeof(string));
         }
 
+        if (!table.Columns.Contains("displayBusinessName"))
+        {
+            table.Columns.Add("displayBusinessName", typeof(string));
+        }
+
         var schema = _schemaCatalog.GetSchemaOrDefault("contacts", "Contacts");
         foreach (DataRow row in table.Rows)
         {
+            row["displayBusinessName"] = ContactPartyMatcher.ResolveGridBusinessName(row);
+
+            if (table.Columns.Contains("opening"))
+            {
+                var opening = decimal.TryParse(row["opening"]?.ToString(), NumberStyles.Any, CultureInfo.InvariantCulture, out var parsedOpening)
+                    ? parsedOpening
+                    : 0m;
+                row["opening"] = opening.ToString("0.00", CultureInfo.InvariantCulture);
+            }
+
             var values = schema.Fields.ToDictionary(
                 field => field.Key,
                 field => row.Table.Columns.Contains(field.Key)
@@ -2688,14 +2857,29 @@ public partial class MainWindow : Window
 
     private static void EnsureContactDefaults(DataRow row, DataTable table)
     {
-        if (table.Columns.Contains("contactName") && string.IsNullOrWhiteSpace(row["contactName"]?.ToString()))
+        if (table.Columns.Contains("contactName"))
         {
-            var businessName = table.Columns.Contains("businessName") ? row["businessName"]?.ToString() ?? string.Empty : string.Empty;
-            var first = table.Columns.Contains("firstName") ? row["firstName"]?.ToString() ?? string.Empty : string.Empty;
-            var last = table.Columns.Contains("lastName") ? row["lastName"]?.ToString() ?? string.Empty : string.Empty;
-            var merged = $"{first} {last}".Trim();
-            var fallbackName = string.IsNullOrWhiteSpace(businessName) ? merged : businessName.Trim();
-            row["contactName"] = string.IsNullOrWhiteSpace(fallbackName) ? "Unnamed Contact" : fallbackName;
+            var personName = ContactPartyMatcher.ResolvePersonName(row);
+            if (!string.IsNullOrWhiteSpace(personName))
+            {
+                row["contactName"] = personName;
+            }
+            else if (table.Columns.Contains("businessName"))
+            {
+                var businessName = row["businessName"]?.ToString()?.Trim() ?? string.Empty;
+                if (!string.IsNullOrWhiteSpace(businessName))
+                {
+                    row["contactName"] = businessName;
+                }
+                else if (string.IsNullOrWhiteSpace(row["contactName"]?.ToString()))
+                {
+                    row["contactName"] = "Unnamed Contact";
+                }
+            }
+            else if (string.IsNullOrWhiteSpace(row["contactName"]?.ToString()))
+            {
+                row["contactName"] = "Unnamed Contact";
+            }
         }
 
         if (table.Columns.Contains("businessType") && string.IsNullOrWhiteSpace(row["businessType"]?.ToString()))
@@ -3054,6 +3238,7 @@ public partial class MainWindow : Window
                 _recordStore.Save(_selectedSchema, _selectedTable);
             }
 
+            RefreshChartOfAccountOpeningBalances();
             RecordsGrid.Items.Refresh();
             return;
         }
@@ -3063,6 +3248,95 @@ public partial class MainWindow : Window
         {
             _recordStore.Save(schema, table);
         }
+
+        RefreshChartOfAccountOpeningBalances();
+    }
+
+    private void RefreshChartOfAccountOpeningBalances()
+    {
+        var chartSchema = _schemaCatalog.GetSchemaOrDefault("accounting-chart-of-accounts", "Chart of Accounts");
+        var paymentSchema = _schemaCatalog.GetSchemaOrDefault("accounting-payment-accounts", "Payment Accounts");
+        var paymentTable = _recordStore.Load(paymentSchema);
+        if (_paymentAccountLedgerService.SyncStoredBalances(paymentSchema, paymentTable))
+        {
+            _recordStore.Save(paymentSchema, paymentTable);
+        }
+
+        if (_selectedSchema is not null &&
+            IsChartOfAccountsModule(_selectedSchema.Id) &&
+            _selectedTable is not null)
+        {
+            var changed = SyncChartOpeningBalancesFromLinkedPaymentAccounts(_selectedTable, paymentTable);
+            NormalizeChartOfAccountRows(_selectedTable);
+            if (_chartAccountBalanceService.SyncStoredBalances(chartSchema, _selectedTable, paymentTable, paymentSchema))
+            {
+                changed = true;
+            }
+
+            if (changed)
+            {
+                TrySaveSchemaBestEffort(_selectedSchema, _selectedTable);
+                RecordsGrid.Items.Refresh();
+            }
+
+            return;
+        }
+
+        var chartTable = _recordStore.Load(chartSchema);
+        var changedOffline = SyncChartOpeningBalancesFromLinkedPaymentAccounts(chartTable, paymentTable);
+        NormalizeChartOfAccountRows(chartTable);
+        if (_chartAccountBalanceService.SyncStoredBalances(chartSchema, chartTable, paymentTable, paymentSchema))
+        {
+            changedOffline = true;
+        }
+
+        if (!changedOffline)
+        {
+            return;
+        }
+
+        TrySaveSchemaBestEffort(chartSchema, chartTable);
+    }
+
+    private static bool SyncChartOpeningBalancesFromLinkedPaymentAccounts(DataTable chartTable, DataTable paymentTable)
+    {
+        if (!chartTable.Columns.Contains("accountName") || !chartTable.Columns.Contains("openingBalance"))
+        {
+            return false;
+        }
+
+        var openingByChartAccount = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+        foreach (DataRow paymentRow in paymentTable.Rows)
+        {
+            var linkedAccountName = PaymentAccountLookupService.ExtractChartAccountName(ReadRowText(paymentRow, "linkedAccount"));
+            if (string.IsNullOrWhiteSpace(linkedAccountName))
+            {
+                continue;
+            }
+
+            openingByChartAccount[linkedAccountName] =
+                openingByChartAccount.GetValueOrDefault(linkedAccountName) + ReadDecimal(paymentRow, "openingBalance", 0m);
+        }
+
+        var changed = false;
+        foreach (DataRow chartRow in chartTable.Rows)
+        {
+            var accountName = ReadRowText(chartRow, "accountName");
+            if (!openingByChartAccount.TryGetValue(accountName, out var linkedOpening))
+            {
+                continue;
+            }
+
+            if (ReadDecimal(chartRow, "openingBalance", 0m) == linkedOpening)
+            {
+                continue;
+            }
+
+            chartRow["openingBalance"] = linkedOpening.ToString("0.00", CultureInfo.InvariantCulture);
+            changed = true;
+        }
+
+        return changed;
     }
 
     private static string NormalizePaymentAccountStatus(string? status)
@@ -3411,6 +3685,7 @@ public partial class MainWindow : Window
     private void ConfigureGridColumns()
     {
         RecordsGrid.Columns.Clear();
+        ResetRecordsGridLayout();
         if (_selectedSchema is null || _selectedTable is null)
         {
             return;
@@ -3507,6 +3782,12 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (IsStockAdjustmentModule(_selectedSchema.Id))
+        {
+            ConfigureStockAdjustmentGridColumns();
+            return;
+        }
+
         var displayKeys = _selectedSchema.Fields.Select(field => field.Key).ToList();
 
         foreach (var fieldKey in displayKeys)
@@ -3533,6 +3814,7 @@ public partial class MainWindow : Window
             {
                 Header = field.Label,
                 Binding = binding,
+                SortMemberPath = field.Key,
                 Width = DataGridLength.Auto,
                 IsReadOnly = true
             };
@@ -3549,9 +3831,97 @@ public partial class MainWindow : Window
         {
             Header = "Actions",
             CellTemplate = BuildActionsTemplate(),
-            Width = new DataGridLength(120)
+            Width = new DataGridLength(120),
+            CanUserSort = false
         };
         RecordsGrid.Columns.Add(actions);
+    }
+
+    private void UpdateStockAdjustmentToolbar()
+    {
+        var show = _selectedSchema is not null && IsStockAdjustmentModule(_selectedSchema.Id);
+        ExportListPdfButton.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        ExportListExcelButton.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ExportListPdfButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (_selectedSchema is null || _activeView is null || !IsStockAdjustmentModule(_selectedSchema.Id))
+        {
+            return;
+        }
+
+        var table = StockAdjustmentPrintService.BuildListTable(_selectedSchema, _activeView);
+        StockAdjustmentPrintService.ExportPdf(this, table, "Stock-Adjustments.pdf");
+    }
+
+    private void ExportListExcelButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (_selectedSchema is null || _activeView is null || !IsStockAdjustmentModule(_selectedSchema.Id))
+        {
+            return;
+        }
+
+        var table = StockAdjustmentPrintService.BuildListTable(_selectedSchema, _activeView);
+        StockAdjustmentPrintService.ExportExcel(this, table, "Stock-Adjustments.csv");
+    }
+
+    private void ConfigureStockAdjustmentGridColumns()
+    {
+        if (_selectedSchema is null || _selectedTable is null)
+        {
+            return;
+        }
+
+        foreach (var field in _selectedSchema.Fields)
+        {
+            if (!_selectedTable.Columns.Contains(field.Key))
+            {
+                continue;
+            }
+
+            var binding = new Binding($"[{field.Key}]");
+            if (field.Type.Equals("currency", StringComparison.OrdinalIgnoreCase))
+            {
+                binding.Converter = CurrencyDisplayValueConverter;
+            }
+
+            var column = new DataGridTextColumn
+            {
+                Header = field.Label,
+                Binding = binding,
+                SortMemberPath = field.Key,
+                Width = DataGridLength.Auto,
+                IsReadOnly = true
+            };
+
+            if (field.Type.Equals("currency", StringComparison.OrdinalIgnoreCase))
+            {
+                column.ElementStyle = CreateRightAlignedTextStyle();
+            }
+
+            RecordsGrid.Columns.Add(column);
+        }
+
+        RecordsGrid.Columns.Add(new DataGridTemplateColumn
+        {
+            Header = "Actions",
+            CellTemplate = BuildStockAdjustmentActionsTemplate(),
+            Width = new DataGridLength(168)
+        });
+    }
+
+    private DataTemplate BuildStockAdjustmentActionsTemplate()
+    {
+        var panel = new FrameworkElementFactory(typeof(StackPanel));
+        panel.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
+        panel.SetValue(StackPanel.MarginProperty, new Thickness(2, 0, 2, 0));
+        panel.SetValue(StackPanel.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+
+        panel.AppendChild(GridActionButtonFactory.CreateViewButton(new RoutedEventHandler(RowViewButton_OnClick)));
+        panel.AppendChild(GridActionButtonFactory.CreateEditButton(new RoutedEventHandler(RowEditButton_OnClick)));
+        panel.AppendChild(GridActionButtonFactory.CreateDeleteButton(new RoutedEventHandler(RowDeleteButton_OnClick)));
+        return new DataTemplate { VisualTree = panel };
     }
 
     private void ConfigureUsersGridColumns()
@@ -3585,6 +3955,7 @@ public partial class MainWindow : Window
             {
                 Header = field.Label,
                 Binding = new Binding($"[{field.Key}]"),
+                SortMemberPath = field.Key,
                 Width = DataGridLength.Auto,
                 IsReadOnly = true
             });
@@ -3641,8 +4012,11 @@ public partial class MainWindow : Window
 
         if (_selectedTable.Columns.Contains("businessName"))
         {
+            var businessField = _selectedTable.Columns.Contains("displayBusinessName")
+                ? "displayBusinessName"
+                : "businessName";
             var businessColumn = CreateContactTextColumn(
-                "businessName",
+                businessField,
                 "BUSINESS",
                 ContactGridWidths.Business,
                 TextAlignment.Left,
@@ -3668,7 +4042,7 @@ public partial class MainWindow : Window
                 Header = "OPENING",
                 Width = ContactGridWidths.Amount,
                 MinWidth = 92,
-                CellTemplate = BuildContactAmountTemplate("outstandingOpening", new SolidColorBrush(Color.FromRgb(71, 85, 105)))
+                CellTemplate = BuildContactAmountTemplate("opening", new SolidColorBrush(Color.FromRgb(71, 85, 105)))
             });
         }
 
@@ -3727,11 +4101,9 @@ public partial class MainWindow : Window
 
     private void ApplyContactsGridLayout()
     {
-        RecordsGrid.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
         RecordsGrid.HorizontalAlignment = HorizontalAlignment.Stretch;
         RecordsGrid.ColumnHeaderHeight = 36;
         RecordsGrid.RowHeight = 40;
-        RecordsGrid.ColumnWidth = new DataGridLength(1, DataGridLengthUnitType.Pixel);
     }
 
     private static class ContactGridWidths
@@ -3934,11 +4306,9 @@ public partial class MainWindow : Window
 
     private void ApplyProductsGridLayout()
     {
-        RecordsGrid.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
         RecordsGrid.HorizontalAlignment = HorizontalAlignment.Stretch;
         RecordsGrid.ColumnHeaderHeight = 36;
         RecordsGrid.RowHeight = 40;
-        RecordsGrid.ColumnWidth = new DataGridLength(1, DataGridLengthUnitType.Pixel);
     }
 
     private static class ProductGridWidths
@@ -3993,6 +4363,7 @@ public partial class MainWindow : Window
             {
                 Header = header,
                 Binding = new Binding($"[{fieldKey}]"),
+                SortMemberPath = fieldKey,
                 Width = fieldKey.Equals("productName", StringComparison.OrdinalIgnoreCase)
                     ? new DataGridLength(220)
                     : DataGridLength.Auto,
@@ -4707,8 +5078,11 @@ public partial class MainWindow : Window
 
     private static void AddSalesReturnStatusStyleTriggers(Style borderStyle, Style textStyle)
     {
+        AddSalesReturnStatusTrigger(borderStyle, textStyle, SalesReturnRefundStatus.Adjusted, Color.FromRgb(219, 234, 254), Color.FromRgb(30, 64, 175));
+        AddSalesReturnStatusTrigger(borderStyle, textStyle, SalesReturnRefundStatus.Processed, Color.FromRgb(220, 252, 231), Color.FromRgb(22, 101, 52));
         AddSalesReturnStatusTrigger(borderStyle, textStyle, "true", Color.FromRgb(220, 252, 231), Color.FromRgb(22, 101, 52));
         AddSalesReturnStatusTrigger(borderStyle, textStyle, "false", Color.FromRgb(254, 243, 199), Color.FromRgb(146, 64, 14));
+        AddSalesReturnStatusTrigger(borderStyle, textStyle, SalesReturnRefundStatus.Pending, Color.FromRgb(254, 243, 199), Color.FromRgb(146, 64, 14));
     }
 
     private static void AddSalesReturnStatusTrigger(
@@ -4771,13 +5145,9 @@ public partial class MainWindow : Window
         edit.AddHandler(Button.ClickEvent, new RoutedEventHandler(RowEditButton_OnClick));
         var editStyle = new Style(typeof(Button));
         editStyle.Setters.Add(new Setter(Button.VisibilityProperty, Visibility.Visible));
-        var processedTrigger = new DataTrigger
-        {
-            Binding = new Binding("[refundProcessed]"),
-            Value = "true"
-        };
-        processedTrigger.Setters.Add(new Setter(Button.VisibilityProperty, Visibility.Collapsed));
-        editStyle.Triggers.Add(processedTrigger);
+        AddSalesReturnFinalizedEditHideTrigger(editStyle, SalesReturnRefundStatus.Adjusted);
+        AddSalesReturnFinalizedEditHideTrigger(editStyle, SalesReturnRefundStatus.Processed);
+        AddSalesReturnFinalizedEditHideTrigger(editStyle, "true");
         edit.SetValue(Button.StyleProperty, editStyle);
 
         panel.AppendChild(view);
@@ -5185,12 +5555,12 @@ public partial class MainWindow : Window
             new DataGridLength(70),
             TextAlignment.Center,
             FontWeights.Normal));
-        RecordsGrid.Columns.Add(CreateContactTextColumn(
-            "openingBalance",
-            "OPENING BALANCE",
-            new DataGridLength(130),
-            TextAlignment.Right,
-            FontWeights.Normal));
+        RecordsGrid.Columns.Add(new DataGridTemplateColumn
+        {
+            Header = "BALANCE",
+            Width = new DataGridLength(130),
+            CellTemplate = BuildContactAmountTemplate("balance", new SolidColorBrush(Color.FromRgb(15, 23, 42)))
+        });
         RecordsGrid.Columns.Add(CreateContactTextColumn(
             "status",
             "STATUS",
@@ -5200,9 +5570,32 @@ public partial class MainWindow : Window
         RecordsGrid.Columns.Add(new DataGridTemplateColumn
         {
             Header = "ACTION",
-            Width = new DataGridLength(96),
-            CellTemplate = BuildActionsTemplate(compactIcons: true)
+            Width = new DataGridLength(128),
+            CellTemplate = BuildChartOfAccountsActionsTemplate()
         });
+    }
+
+    private DataTemplate BuildChartOfAccountsActionsTemplate()
+    {
+        var panel = new FrameworkElementFactory(typeof(StackPanel));
+        panel.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
+        panel.SetValue(StackPanel.MarginProperty, new Thickness(2, 0, 2, 0));
+        panel.SetValue(StackPanel.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+
+        panel.AppendChild(GridActionButtonFactory.CreateViewButton(new RoutedEventHandler(RowViewButton_OnClick)));
+        panel.AppendChild(GridActionButtonFactory.CreateIconButton(
+            glyph: "\uE9D2",
+            tooltip: "View Ledger",
+            backgroundR: 22,
+            backgroundG: 163,
+            backgroundB: 74,
+            borderR: 21,
+            borderG: 128,
+            borderB: 61,
+            handler: new RoutedEventHandler(RowChartLedgerButton_OnClick)));
+        panel.AppendChild(GridActionButtonFactory.CreateEditButton(new RoutedEventHandler(RowEditButton_OnClick)));
+        panel.AppendChild(GridActionButtonFactory.CreateDeleteButton(new RoutedEventHandler(RowDeleteButton_OnClick)));
+        return new DataTemplate { VisualTree = panel };
     }
 
     private void ConfigurePaymentAccountsGridColumns()
@@ -5341,6 +5734,7 @@ public partial class MainWindow : Window
         {
             Header = header,
             Binding = binding,
+            SortMemberPath = fieldKey,
             Width = new DataGridLength(120),
             IsReadOnly = true
         };
@@ -5570,43 +5964,14 @@ public partial class MainWindow : Window
         };
     }
 
-    private DataTemplate BuildTaxScheduleActionsTemplate() =>
-        BuildTextLabeledActionsTemplate(
-            ("View", Color.FromRgb(59, 130, 246), Color.FromRgb(37, 99, 235), RowViewButton_OnClick),
-            ("Edit", Color.FromRgb(245, 158, 11), Color.FromRgb(217, 119, 6), RowEditButton_OnClick));
-
-    private static DataTemplate BuildTextLabeledActionsTemplate(
-        params (string Label, Color Background, Color Border, RoutedEventHandler Click)[] actions)
+    private DataTemplate BuildTaxScheduleActionsTemplate()
     {
         var panel = new FrameworkElementFactory(typeof(StackPanel));
         panel.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
         panel.SetValue(StackPanel.MarginProperty, new Thickness(2, 0, 2, 0));
         panel.SetValue(StackPanel.HorizontalAlignmentProperty, HorizontalAlignment.Center);
-
-        for (var index = 0; index < actions.Length; index++)
-        {
-            var action = actions[index];
-            var button = new FrameworkElementFactory(typeof(Button));
-            button.SetValue(Button.ContentProperty, action.Label);
-            button.SetValue(Button.FontSizeProperty, 11.0);
-            button.SetValue(Button.FontWeightProperty, FontWeights.SemiBold);
-            button.SetValue(Button.PaddingProperty, new Thickness(8, 2, 8, 2));
-            button.SetValue(Button.MinWidthProperty, 46.0);
-            button.SetValue(Button.HeightProperty, 24.0);
-            button.SetValue(Button.ForegroundProperty, Brushes.White);
-            button.SetValue(Button.BackgroundProperty, new SolidColorBrush(action.Background));
-            button.SetValue(Button.BorderBrushProperty, new SolidColorBrush(action.Border));
-            button.SetValue(Button.BorderThicknessProperty, new Thickness(1));
-            button.SetValue(Button.ToolTipProperty, action.Label);
-            if (index < actions.Length - 1)
-            {
-                button.SetValue(Button.MarginProperty, new Thickness(0, 0, 4, 0));
-            }
-
-            button.AddHandler(Button.ClickEvent, action.Click);
-            panel.AppendChild(button);
-        }
-
+        panel.AppendChild(GridActionButtonFactory.CreateViewButton(new RoutedEventHandler(RowViewButton_OnClick)));
+        panel.AppendChild(GridActionButtonFactory.CreateEditButton(new RoutedEventHandler(RowEditButton_OnClick)));
         return new DataTemplate { VisualTree = panel };
     }
 
@@ -5792,6 +6157,7 @@ public partial class MainWindow : Window
             {
                 Header = "INVOICE",
                 Width = new DataGridLength(220),
+                SortMemberPath = "purchaseNo",
                 CellTemplate = BuildPurchaseNumberTemplate()
             });
         }
@@ -5803,7 +6169,9 @@ public partial class MainWindow : Window
                 "SUPPLIER",
                 new DataGridLength(300),
                 TextAlignment.Left,
-                FontWeights.SemiBold));
+                FontWeights.SemiBold,
+                foreground: null,
+                verticalAlignment: VerticalAlignment.Bottom));
         }
 
         if (_selectedTable.Columns.Contains("purchaseDate"))
@@ -5813,7 +6181,9 @@ public partial class MainWindow : Window
                 "DATE",
                 new DataGridLength(120),
                 TextAlignment.Left,
-                FontWeights.Normal));
+                FontWeights.Normal,
+                foreground: null,
+                verticalAlignment: VerticalAlignment.Bottom));
         }
 
         if (_selectedTable.Columns.Contains("grandTotal"))
@@ -5822,7 +6192,10 @@ public partial class MainWindow : Window
             {
                 Header = "TOTAL",
                 Width = new DataGridLength(110),
-                CellTemplate = BuildContactAmountTemplate("grandTotal", new SolidColorBrush(Color.FromRgb(15, 23, 42)))
+                CellTemplate = BuildContactAmountTemplate(
+                    "grandTotal",
+                    new SolidColorBrush(Color.FromRgb(15, 23, 42)),
+                    verticalAlignment: VerticalAlignment.Bottom)
             });
         }
 
@@ -5832,7 +6205,7 @@ public partial class MainWindow : Window
             {
                 Header = "On Hold/Under Superv.",
                 Width = new DataGridLength(130),
-                CellTemplate = BuildOnHoldSupervisionAmountTemplate()
+                CellTemplate = BuildOnHoldSupervisionAmountTemplate(VerticalAlignment.Bottom)
             });
         }
 
@@ -5869,6 +6242,35 @@ public partial class MainWindow : Window
             Width = new DataGridLength(132),
             CellTemplate = BuildPurchaseActionsTemplate()
         });
+
+        ApplyPurchaseGridLayout();
+    }
+
+    private void ResetRecordsGridLayout()
+    {
+        RecordsGrid.LoadingRow -= PurchaseReturnsGrid_OnLoadingRow;
+        RecordsGrid.LoadingRow -= SalesReturnsGrid_OnLoadingRow;
+        RecordsGrid.LoadingRow -= LoadFormsGrid_OnLoadingRow;
+        RecordsGrid.RowStyle = null;
+        RecordsGrid.CellStyle = null;
+        RecordsGrid.RowHeight = double.NaN;
+        RecordsGrid.ColumnHeaderHeight = double.NaN;
+    }
+
+    private void ApplyPurchaseGridLayout()
+    {
+        RecordsGrid.HorizontalAlignment = HorizontalAlignment.Stretch;
+        RecordsGrid.ColumnHeaderHeight = 36;
+        RecordsGrid.RowHeight = 40;
+
+        var rowStyle = new Style(typeof(DataGridRow));
+        rowStyle.Setters.Add(new Setter(Control.VerticalContentAlignmentProperty, VerticalAlignment.Bottom));
+        RecordsGrid.RowStyle = rowStyle;
+
+        var cellStyle = new Style(typeof(DataGridCell));
+        cellStyle.Setters.Add(new Setter(Control.VerticalContentAlignmentProperty, VerticalAlignment.Bottom));
+        cellStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(10, 2, 10, 8)));
+        RecordsGrid.CellStyle = cellStyle;
     }
 
     private static DataTemplate BuildSalesOrderStatusTemplate(string fieldKey)
@@ -5937,7 +6339,7 @@ public partial class MainWindow : Window
         border.SetValue(Border.BackgroundProperty, new SolidColorBrush(Color.FromRgb(241, 245, 249)));
         border.SetValue(Border.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(203, 213, 225)));
         border.SetValue(Border.HorizontalAlignmentProperty, HorizontalAlignment.Center);
-        border.SetValue(Border.VerticalAlignmentProperty, VerticalAlignment.Center);
+        border.SetValue(Border.VerticalAlignmentProperty, VerticalAlignment.Bottom);
 
         var text = new FrameworkElementFactory(typeof(TextBlock));
         text.SetBinding(TextBlock.TextProperty, new Binding($"[{fieldKey}]"));
@@ -5945,7 +6347,7 @@ public partial class MainWindow : Window
         text.SetValue(TextBlock.FontWeightProperty, FontWeights.Bold);
         text.SetValue(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromRgb(30, 41, 59)));
         text.SetValue(TextBlock.HorizontalAlignmentProperty, HorizontalAlignment.Center);
-        text.SetValue(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center);
+        text.SetValue(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Bottom);
 
         var borderStyle = new Style(typeof(Border));
         var textStyle = new Style(typeof(TextBlock));
@@ -5996,7 +6398,7 @@ public partial class MainWindow : Window
         border.SetValue(Border.BackgroundProperty, new SolidColorBrush(Color.FromRgb(241, 245, 249)));
         border.SetValue(Border.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(203, 213, 225)));
         border.SetValue(Border.HorizontalAlignmentProperty, HorizontalAlignment.Center);
-        border.SetValue(Border.VerticalAlignmentProperty, VerticalAlignment.Center);
+        border.SetValue(Border.VerticalAlignmentProperty, VerticalAlignment.Bottom);
 
         var text = new FrameworkElementFactory(typeof(TextBlock));
         text.SetBinding(TextBlock.TextProperty, new Binding("[paymentStatus]"));
@@ -6004,7 +6406,7 @@ public partial class MainWindow : Window
         text.SetValue(TextBlock.FontWeightProperty, FontWeights.Bold);
         text.SetValue(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromRgb(30, 41, 59)));
         text.SetValue(TextBlock.HorizontalAlignmentProperty, HorizontalAlignment.Center);
-        text.SetValue(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center);
+        text.SetValue(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Bottom);
 
         var borderStyle = new Style(typeof(Border));
         var textStyle = new Style(typeof(TextBlock));
@@ -6015,6 +6417,7 @@ public partial class MainWindow : Window
         AddStatusTrigger("Unpaid", "#FEE2E2", "#FECACA", "#B91C1C");
         AddStatusTrigger("Partial", "#FEF3C7", "#FCD34D", "#B45309");
         AddStatusTrigger("Paid", "#DCFCE7", "#86EFAC", "#15803D");
+        AddStatusTrigger("Returned", "#DBEAFE", "#93C5FD", "#1D4ED8");
 
         border.SetValue(Border.StyleProperty, borderStyle);
         text.SetValue(TextBlock.StyleProperty, textStyle);
@@ -6052,7 +6455,7 @@ public partial class MainWindow : Window
         });
         text.SetValue(TextBlock.TextAlignmentProperty, TextAlignment.Right);
         text.SetValue(TextBlock.HorizontalAlignmentProperty, HorizontalAlignment.Stretch);
-        text.SetValue(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center);
+        text.SetValue(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Bottom);
         text.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold);
         text.SetValue(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromRgb(220, 38, 38)));
 
@@ -6065,17 +6468,24 @@ public partial class MainWindow : Window
         };
         paidTrigger.Setters.Add(new Setter(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromRgb(22, 163, 74))));
         textStyle.Triggers.Add(paidTrigger);
+        var returnedTrigger = new DataTrigger
+        {
+            Binding = new Binding("[paymentStatus]"),
+            Value = "Returned"
+        };
+        returnedTrigger.Setters.Add(new Setter(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromRgb(29, 78, 216))));
+        textStyle.Triggers.Add(returnedTrigger);
         text.SetValue(TextBlock.StyleProperty, textStyle);
         return new DataTemplate { VisualTree = text };
     }
 
-    private static DataTemplate BuildOnHoldSupervisionAmountTemplate()
+    private static DataTemplate BuildOnHoldSupervisionAmountTemplate(VerticalAlignment verticalAlignment = VerticalAlignment.Center)
     {
         var text = new FrameworkElementFactory(typeof(TextBlock));
         text.SetBinding(TextBlock.TextProperty, new Binding("[onHoldSupervisionAmount]"));
         text.SetValue(TextBlock.TextAlignmentProperty, TextAlignment.Right);
         text.SetValue(TextBlock.HorizontalAlignmentProperty, HorizontalAlignment.Stretch);
-        text.SetValue(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center);
+        text.SetValue(TextBlock.VerticalAlignmentProperty, verticalAlignment);
         text.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold);
         text.SetValue(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromRgb(180, 83, 9)));
 
@@ -6115,6 +6525,13 @@ public partial class MainWindow : Window
         };
         paidTrigger.Setters.Add(new Setter(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromRgb(22, 163, 74))));
         textStyle.Triggers.Add(paidTrigger);
+        var returnedTrigger = new DataTrigger
+        {
+            Binding = new Binding("[paymentStatus]"),
+            Value = "Returned"
+        };
+        returnedTrigger.Setters.Add(new Setter(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromRgb(29, 78, 216))));
+        textStyle.Triggers.Add(returnedTrigger);
         text.SetValue(TextBlock.StyleProperty, textStyle);
         return new DataTemplate { VisualTree = text };
     }
@@ -6122,17 +6539,21 @@ public partial class MainWindow : Window
     private static DataTemplate BuildPurchaseNumberTemplate()
     {
         var stack = new FrameworkElementFactory(typeof(StackPanel));
-        stack.SetValue(StackPanel.OrientationProperty, Orientation.Vertical);
+        stack.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
+        stack.SetValue(StackPanel.VerticalAlignmentProperty, VerticalAlignment.Bottom);
 
         var purchaseNoText = new FrameworkElementFactory(typeof(TextBlock));
         purchaseNoText.SetBinding(TextBlock.TextProperty, new Binding("[purchaseNo]"));
         purchaseNoText.SetValue(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromRgb(67, 56, 202)));
         purchaseNoText.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold);
+        purchaseNoText.SetValue(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Bottom);
 
         var poText = new FrameworkElementFactory(typeof(TextBlock));
         poText.SetBinding(TextBlock.TextProperty, new Binding("[purchaseOrderNo]"));
         poText.SetValue(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromRgb(100, 116, 139)));
         poText.SetValue(TextBlock.FontSizeProperty, 11.0);
+        poText.SetValue(TextBlock.MarginProperty, new Thickness(8, 0, 0, 0));
+        poText.SetValue(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Bottom);
         var poStyle = new Style(typeof(TextBlock));
         poStyle.Setters.Add(new Setter(TextBlock.VisibilityProperty, Visibility.Visible));
         var hideTrigger = new DataTrigger
@@ -6164,12 +6585,14 @@ public partial class MainWindow : Window
         DataGridLength width,
         TextAlignment textAlignment,
         FontWeight fontWeight,
-        Brush? foreground = null)
+        Brush? foreground = null,
+        VerticalAlignment verticalAlignment = VerticalAlignment.Center)
     {
         var elementStyle = new Style(typeof(TextBlock));
-        elementStyle.Setters.Add(new Setter(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center));
+        elementStyle.Setters.Add(new Setter(TextBlock.VerticalAlignmentProperty, verticalAlignment));
         elementStyle.Setters.Add(new Setter(TextBlock.TextAlignmentProperty, textAlignment));
         elementStyle.Setters.Add(new Setter(TextBlock.FontWeightProperty, fontWeight));
+        elementStyle.Setters.Add(new Setter(TextBlock.TextTrimmingProperty, TextTrimming.None));
         if (foreground is not null)
         {
             elementStyle.Setters.Add(new Setter(TextBlock.ForegroundProperty, foreground));
@@ -6180,6 +6603,7 @@ public partial class MainWindow : Window
             Header = header,
             Width = width,
             Binding = new Binding($"[{fieldKey}]"),
+            SortMemberPath = fieldKey,
             IsReadOnly = true,
             ElementStyle = elementStyle
         };
@@ -6192,18 +6616,23 @@ public partial class MainWindow : Window
         text.SetValue(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromRgb(37, 99, 235)));
         text.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold);
         text.SetValue(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center);
-        text.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
+        text.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.None);
         return new DataTemplate { VisualTree = text };
     }
 
-    private static DataTemplate BuildContactAmountTemplate(string fieldKey, Brush baseBrush, bool dynamicBalanceColor = false)
+    private static DataTemplate BuildContactAmountTemplate(
+        string fieldKey,
+        Brush baseBrush,
+        bool dynamicBalanceColor = false,
+        VerticalAlignment verticalAlignment = VerticalAlignment.Center)
     {
         var text = new FrameworkElementFactory(typeof(TextBlock));
         text.SetBinding(TextBlock.TextProperty, new Binding($"[{fieldKey}]"));
         text.SetValue(TextBlock.TextAlignmentProperty, TextAlignment.Right);
         text.SetValue(TextBlock.HorizontalAlignmentProperty, HorizontalAlignment.Stretch);
-        text.SetValue(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center);
+        text.SetValue(TextBlock.VerticalAlignmentProperty, verticalAlignment);
         text.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold);
+        text.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.None);
         if (dynamicBalanceColor)
         {
             text.SetBinding(TextBlock.ForegroundProperty, new Binding($"[{fieldKey}]")
@@ -6287,18 +6716,7 @@ public partial class MainWindow : Window
         panel.SetValue(StackPanel.MarginProperty, new Thickness(2, 0, 2, 0));
         panel.SetValue(StackPanel.HorizontalAlignmentProperty, HorizontalAlignment.Center);
 
-        var edit = new FrameworkElementFactory(typeof(Button));
-        edit.SetValue(Button.ContentProperty, "Edit");
-        edit.SetValue(Button.WidthProperty, 50.0);
-        edit.SetValue(Button.HeightProperty, 24.0);
-        edit.SetValue(Button.MarginProperty, new Thickness(0, 0, 4, 0));
-        edit.AddHandler(Button.ClickEvent, new RoutedEventHandler(RowEditButton_OnClick));
-
-        var delete = new FrameworkElementFactory(typeof(Button));
-        delete.SetValue(Button.ContentProperty, "Del");
-        delete.SetValue(Button.WidthProperty, 50.0);
-        delete.SetValue(Button.HeightProperty, 24.0);
-        delete.AddHandler(Button.ClickEvent, new RoutedEventHandler(RowDeleteButton_OnClick));
+        var edit = GridActionButtonFactory.CreateEditButton(new RoutedEventHandler(RowEditButton_OnClick));
 
         var deleteStyle = new Style(typeof(Button));
         deleteStyle.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Visible));
@@ -6309,7 +6727,7 @@ public partial class MainWindow : Window
         };
         hideDeleteTrigger.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Collapsed));
         deleteStyle.Triggers.Add(hideDeleteTrigger);
-        delete.SetValue(FrameworkElement.StyleProperty, deleteStyle);
+        var delete = GridActionButtonFactory.CreateDeleteButton(new RoutedEventHandler(RowDeleteButton_OnClick), deleteStyle);
 
         panel.AppendChild(edit);
         panel.AppendChild(delete);
@@ -6325,53 +6743,13 @@ public partial class MainWindow : Window
 
         if (compactIcons)
         {
-            var view = new FrameworkElementFactory(typeof(Button));
-            view.SetValue(Button.ContentProperty, "\uE890");
-            view.SetValue(Button.FontFamilyProperty, new FontFamily("Segoe MDL2 Assets"));
-            view.SetValue(Button.FontSizeProperty, 12.0);
-            view.SetValue(Button.WidthProperty, 28.0);
-            view.SetValue(Button.HeightProperty, 24.0);
-            view.SetValue(Button.PaddingProperty, new Thickness(0));
-            view.SetValue(Button.MarginProperty, new Thickness(0, 0, 4, 0));
-            view.SetValue(Button.ForegroundProperty, Brushes.White);
-            view.SetValue(Button.BackgroundProperty, new SolidColorBrush(Color.FromRgb(59, 130, 246)));
-            view.SetValue(Button.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(37, 99, 235)));
-            view.SetValue(Button.ToolTipProperty, "View");
-            view.AddHandler(Button.ClickEvent, new RoutedEventHandler(RowViewButton_OnClick));
-
-            var edit = new FrameworkElementFactory(typeof(Button));
-            edit.SetValue(Button.ContentProperty, "\uE70F");
-            edit.SetValue(Button.FontFamilyProperty, new FontFamily("Segoe MDL2 Assets"));
-            edit.SetValue(Button.FontSizeProperty, 12.0);
-            edit.SetValue(Button.WidthProperty, 28.0);
-            edit.SetValue(Button.HeightProperty, 24.0);
-            edit.SetValue(Button.PaddingProperty, new Thickness(0));
-            edit.SetValue(Button.ForegroundProperty, Brushes.White);
-            edit.SetValue(Button.BackgroundProperty, new SolidColorBrush(Color.FromRgb(245, 158, 11)));
-            edit.SetValue(Button.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(217, 119, 6)));
-            edit.SetValue(Button.ToolTipProperty, "Edit");
-            edit.AddHandler(Button.ClickEvent, new RoutedEventHandler(RowEditButton_OnClick));
-
-            panel.AppendChild(view);
-            panel.AppendChild(edit);
+            panel.AppendChild(GridActionButtonFactory.CreateViewButton(new RoutedEventHandler(RowViewButton_OnClick)));
+            panel.AppendChild(GridActionButtonFactory.CreateEditButton(new RoutedEventHandler(RowEditButton_OnClick)));
             return new DataTemplate { VisualTree = panel };
         }
 
-        var genericEdit = new FrameworkElementFactory(typeof(Button));
-        genericEdit.SetValue(Button.ContentProperty, "Edit");
-        genericEdit.SetValue(Button.WidthProperty, 50.0);
-        genericEdit.SetValue(Button.HeightProperty, 24.0);
-        genericEdit.SetValue(Button.MarginProperty, new Thickness(0, 0, 4, 0));
-        genericEdit.AddHandler(Button.ClickEvent, new RoutedEventHandler(RowEditButton_OnClick));
-
-        var genericDelete = new FrameworkElementFactory(typeof(Button));
-        genericDelete.SetValue(Button.ContentProperty, "Del");
-        genericDelete.SetValue(Button.WidthProperty, 50.0);
-        genericDelete.SetValue(Button.HeightProperty, 24.0);
-        genericDelete.AddHandler(Button.ClickEvent, new RoutedEventHandler(RowDeleteButton_OnClick));
-
-        panel.AppendChild(genericEdit);
-        panel.AppendChild(genericDelete);
+        panel.AppendChild(GridActionButtonFactory.CreateEditButton(new RoutedEventHandler(RowEditButton_OnClick)));
+        panel.AppendChild(GridActionButtonFactory.CreateDeleteButton(new RoutedEventHandler(RowDeleteButton_OnClick)));
         return new DataTemplate { VisualTree = panel };
     }
 
@@ -6591,6 +6969,7 @@ public partial class MainWindow : Window
         panel.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
         panel.SetValue(StackPanel.MarginProperty, new Thickness(2, 0, 2, 0));
         panel.SetValue(StackPanel.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        panel.SetValue(StackPanel.VerticalAlignmentProperty, VerticalAlignment.Bottom);
 
         var view = new FrameworkElementFactory(typeof(Button));
         view.SetValue(Button.ContentProperty, "\uE890");
@@ -6726,6 +7105,13 @@ public partial class MainWindow : Window
         };
         paidTrigger.Setters.Add(new Setter(Button.VisibilityProperty, Visibility.Collapsed));
         paymentStyle.Triggers.Add(paidTrigger);
+        var returnedTrigger = new DataTrigger
+        {
+            Binding = new Binding("[paymentStatus]"),
+            Value = "Returned"
+        };
+        returnedTrigger.Setters.Add(new Setter(Button.VisibilityProperty, Visibility.Collapsed));
+        paymentStyle.Triggers.Add(returnedTrigger);
         payment.SetValue(Button.StyleProperty, paymentStyle);
 
         panel.AppendChild(approve);
@@ -6800,6 +7186,12 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (_selectedSchema is not null && IsStockAdjustmentModule(_selectedSchema.Id))
+        {
+            ViewStockAdjustmentRow(rowView);
+            return;
+        }
+
         EditDataRow(rowView);
     }
 
@@ -6833,6 +7225,21 @@ public partial class MainWindow : Window
         OpenContactLedger(rowView);
     }
 
+    private void RowChartLedgerButton_OnClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button || button.DataContext is not DataRowView rowView)
+        {
+            return;
+        }
+
+        if (_selectedSchema is null || !IsChartOfAccountsModule(_selectedSchema.Id))
+        {
+            return;
+        }
+
+        OpenChartOfAccountLedger(rowView);
+    }
+
     private void OpenContactLedger(DataRowView selectedRow)
     {
         if (_selectedSchema is null)
@@ -6861,6 +7268,56 @@ public partial class MainWindow : Window
         {
             MessageBox.Show(this, ex.Message, "Contact Ledger", MessageBoxButton.OK, MessageBoxImage.Error);
         }
+    }
+
+    private void OpenChartOfAccountLedger(DataRowView selectedRow)
+    {
+        var accountName = ReadRowText(selectedRow.Row, "accountName");
+        if (string.IsNullOrWhiteSpace(accountName))
+        {
+            MessageBox.Show(this, "Account name is required to view ledger.", "Chart Ledger", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        if (ReadRowText(selectedRow.Row, "accountClass").Contains("Header", StringComparison.OrdinalIgnoreCase))
+        {
+            MessageBox.Show(
+                this,
+                $"Header accounts such as '{accountName}' do not have a transaction ledger. Open a detail account instead.",
+                "Chart Ledger",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        var openingBalance = ReadDecimal(selectedRow.Row, "openingBalance", 0m);
+        var ledger = _chartAccountLedgerService.Build(accountName, openingBalance);
+        var rows = ledger.Lines.Select(line => new ReportTableRow
+        {
+            Col2 = line.DateDisplay,
+            Col3 = line.Type,
+            Col4 = line.Counterparty,
+            Col5 = line.Description,
+            Col6 = line.Debit.ToString("0.00", CultureInfo.InvariantCulture),
+            Col7 = line.Credit.ToString("0.00", CultureInfo.InvariantCulture),
+            Col8 = line.RunningBalance.ToString("0.00", CultureInfo.InvariantCulture)
+        }).ToList();
+
+        var ledgerRows = ReportDataHelper.Renumber(rows);
+        var counterpartyHeader = ledger.UsesPaymentAccounts ? "Payment Account" : "Counter Account";
+        var columns = new List<ReportColumnDefinition>
+        {
+            new() { Header = "Date", BindingPath = nameof(ReportTableRow.Col2), Width = 140 },
+            new() { Header = "Type", BindingPath = nameof(ReportTableRow.Col3), Width = 110 },
+            new() { Header = counterpartyHeader, BindingPath = nameof(ReportTableRow.Col4), Width = 180 },
+            new() { Header = "Description", BindingPath = nameof(ReportTableRow.Col5), IsStarWidth = true },
+            new() { Header = "Debit", BindingPath = nameof(ReportTableRow.Col6), Width = 120 },
+            new() { Header = "Credit", BindingPath = nameof(ReportTableRow.Col7), Width = 120 },
+            new() { Header = "Balance", BindingPath = nameof(ReportTableRow.Col8), Width = 120 }
+        };
+
+        var window = new LedgerWindow("GL Account", accountName, ledgerRows, columns) { Owner = this };
+        ShowAsModelessDialog(window);
     }
 
     private void RowReceiveOpeningPaymentButton_OnClick(object sender, RoutedEventArgs e)
@@ -7178,31 +7635,8 @@ public partial class MainWindow : Window
         }
     }
 
-    private static bool IsInvoiceFullyPaid(DataRow row)
-    {
-        if (row.Table.Columns.Contains("paymentStatus"))
-        {
-            var status = row["paymentStatus"]?.ToString() ?? string.Empty;
-            if (status.Equals("Paid", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        var totalColumn = row.Table.Columns.Contains("invoiceTotal")
-            ? "invoiceTotal"
-            : row.Table.Columns.Contains("grandTotal")
-                ? "grandTotal"
-                : null;
-        if (totalColumn is null)
-        {
-            return false;
-        }
-
-        var total = ReadDecimal(row, totalColumn, 0);
-        var paid = ReadDecimal(row, "paymentAmount", 0);
-        return total > 0 && paid >= total;
-    }
+    private static bool IsInvoiceFullyPaid(DataRow row) =>
+        InvoiceReturnBalanceService.IsInvoicePaymentClosed(row);
 
     private void TryApplyInlineDocumentPayment(ModuleSchema schema, DataRow row, IReadOnlyDictionary<string, string?> values)
     {
@@ -7704,6 +8138,7 @@ public partial class MainWindow : Window
             var result = _workflowService.Post(schema, table, row);
             postSummary = result.Summary;
             EnsurePurchaseStockReceiptsRepaired();
+            EnsureStockLevelsReconciled();
             RefreshLiveProductStockAfterInventoryChange();
             _generalLedgerLink.LinkSystem(_workflowService);
             return true;
@@ -8116,13 +8551,19 @@ public partial class MainWindow : Window
             field => field.Key,
             field => rowView.Row[field.Key]?.ToString() ?? string.Empty);
         var purchaseRecord = new PurchaseRecordService(_recordStore, _documentLineStore, _schemaCatalog);
+        var purchaseAutoPost = new PurchaseAutoPostService(
+            _recordStore,
+            _schemaCatalog,
+            _workflowService,
+            _purchaseStockReceiptRepair);
         var detailsWindow = new PurchaseOrderDetailsWindow(
             initialValues,
             _documentLineStore,
             _documentCalculationService,
             _purchaseOrderFulfillment,
             purchaseRecord,
-            _schemaCatalog) { Owner = this };
+            _schemaCatalog,
+            purchaseAutoPost) { Owner = this };
 
         ShowAsModelessDialog(detailsWindow);
         if (!detailsWindow.DataChanged)
@@ -8169,6 +8610,29 @@ public partial class MainWindow : Window
                 initialValues,
                 isViewOnly: true,
                 chequePayment: chequePayment) { Owner = this });
+    }
+
+    private void ViewStockAdjustmentRow(DataRowView rowView)
+    {
+        if (_selectedSchema is null)
+        {
+            return;
+        }
+
+        var adjustmentNo = ReadRowText(rowView.Row, "adjustmentNo");
+        var initialValues = _selectedSchema.Fields.ToDictionary(
+            field => field.Key,
+            field => rowView.Row[field.Key]?.ToString() ?? string.Empty,
+            StringComparer.OrdinalIgnoreCase);
+
+        ShowModelessUnique(
+            $"view:stock-adjustment:{adjustmentNo}",
+            () => new StockAdjustmentWizardWindow(
+                isEditMode: true,
+                _stockMovementLineStore,
+                _workflowService,
+                initialValues,
+                isViewOnly: true) { Owner = this });
     }
 
     private DocumentPaymentRecord? ResolveChequePaymentForView(string documentType, string documentNo)
@@ -8273,6 +8737,13 @@ public partial class MainWindow : Window
                     .ToList(),
                 StringComparer.OrdinalIgnoreCase);
 
+        var returnBalanceService = IsSalesInvoiceModule(moduleId)
+            ? new InvoiceReturnBalanceService(_recordStore, _schemaCatalog)
+            : null;
+        IReadOnlyDictionary<string, decimal>? returnedAmountsByInvoice = returnBalanceService is null
+            ? null
+            : returnBalanceService.BuildReturnedAmountsByInvoice();
+
         foreach (DataRow row in table.Rows)
         {
             var documentNo = ReadRowText(row, documentNoColumn);
@@ -8292,6 +8763,14 @@ public partial class MainWindow : Window
             row["pendingPaymentId"] = pending?.PaymentId ?? string.Empty;
             row["onHoldSupervisionAmount"] = FormatOnHoldSupervisionAmount(pending);
             _paymentRecordingService.ApplyApprovedTotals(row, documentType, documentNo, totalColumn, documentPayments);
+            if (returnBalanceService is not null)
+            {
+                returnBalanceService.ReconcileRow(
+                    row,
+                    totalColumn,
+                    returnedAmountsByInvoice ?? returnBalanceService.BuildReturnedAmountsByInvoice());
+            }
+
             SyncOutstandingBalance(row, totalColumn);
         }
     }
@@ -8320,7 +8799,10 @@ public partial class MainWindow : Window
         var paid = row.Table.Columns.Contains("paymentAmount")
             ? ReadDecimal(row, "paymentAmount", 0)
             : 0m;
-        var outstanding = Math.Max(0, total - paid);
+        var returned = row.Table.Columns.Contains(InvoiceReturnBalanceService.ReturnedAmountColumn)
+            ? ReadDecimal(row, InvoiceReturnBalanceService.ReturnedAmountColumn, 0)
+            : 0m;
+        var outstanding = InvoiceReturnBalanceService.ResolveOutstanding(total, paid, returned);
         row["outstandingBalance"] = outstanding.ToString("0.00", CultureInfo.InvariantCulture);
     }
 
@@ -8550,6 +9032,17 @@ public partial class MainWindow : Window
         return true;
     }
 
+    private static void AddSalesReturnFinalizedEditHideTrigger(Style editStyle, string value)
+    {
+        var processedTrigger = new DataTrigger
+        {
+            Binding = new Binding("[refundProcessed]"),
+            Value = value
+        };
+        processedTrigger.Setters.Add(new Setter(Button.VisibilityProperty, Visibility.Collapsed));
+        editStyle.Triggers.Add(processedTrigger);
+    }
+
     private static bool IsSalesReturnRefundProcessed(DataRow row)
     {
         if (!row.Table.Columns.Contains("refundProcessed"))
@@ -8557,11 +9050,7 @@ public partial class MainWindow : Window
             return false;
         }
 
-        var value = row["refundProcessed"]?.ToString()?.Trim();
-        return !string.IsNullOrWhiteSpace(value) &&
-               (value.Equals("true", StringComparison.OrdinalIgnoreCase) ||
-                value.Equals("yes", StringComparison.OrdinalIgnoreCase) ||
-                value == "1");
+        return SalesReturnRefundStatus.IsFinalized(row["refundProcessed"]?.ToString());
     }
 
     private static bool IsSalesOrderClosed(string status)
@@ -8641,14 +9130,14 @@ public partial class MainWindow : Window
         if (_selectedSchema.Id.Equals("contacts", StringComparison.OrdinalIgnoreCase))
         {
             var contactCode = ReadRowText(selectedRow.Row, "contactCode");
-            using var workflowLock = TryAcquireWorkflowLock($"edit:contacts:{contactCode}");
-            if (workflowLock is null)
+            var editKey = $"edit:contacts:{contactCode}";
+            if (TryActivateManagedWindow(editKey))
             {
-                MessageBox.Show(this, "This contact is already open in another window.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
             var wizard = new ContactWizardWindow(isEditMode: true, initialValues) { Owner = this };
+            RegisterManagedWorkflowWindow(editKey, wizard);
             if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
@@ -8659,10 +9148,9 @@ public partial class MainWindow : Window
         else if (IsPurchaseModule(_selectedSchema.Id))
         {
             var purchaseNo = ReadRowText(selectedRow.Row, "purchaseNo");
-            using var workflowLock = TryAcquireWorkflowLock($"edit:purchase:{purchaseNo}");
-            if (workflowLock is null)
+            var editKey = $"edit:purchase:{purchaseNo}";
+            if (TryActivateManagedWindow(editKey))
             {
-                MessageBox.Show(this, "This purchase is already open in another window.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
@@ -8671,6 +9159,7 @@ public partial class MainWindow : Window
                 _documentLineStore,
                 _documentCalculationService,
                 initialValues) { Owner = this };
+            RegisterManagedWorkflowWindow(editKey, wizard);
 
             if (ShowAsModelessDialog(wizard) != true)
             {
@@ -8682,10 +9171,9 @@ public partial class MainWindow : Window
         else if (IsPurchaseOrderModule(_selectedSchema.Id))
         {
             var poNo = ReadRowText(selectedRow.Row, "poNo");
-            using var workflowLock = TryAcquireWorkflowLock($"edit:purchase-order:{poNo}");
-            if (workflowLock is null)
+            var editKey = $"edit:purchase-order:{poNo}";
+            if (TryActivateManagedWindow(editKey))
             {
-                MessageBox.Show(this, "This purchase order is already open in another window.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
@@ -8696,6 +9184,7 @@ public partial class MainWindow : Window
                 _documentCalculationService,
                 initialValues,
                 isReadOnlyPo) { Owner = this };
+            RegisterManagedWorkflowWindow(editKey, wizard);
 
             ShowAsModelessDialog(wizard);
             RefreshPurchaseOrderRowFromStore(selectedRow, poNo);
@@ -8712,10 +9201,9 @@ public partial class MainWindow : Window
         else if (IsSalesOrderModule(_selectedSchema.Id))
         {
             var orderNo = ReadRowText(selectedRow.Row, "orderNo");
-            using var workflowLock = TryAcquireWorkflowLock($"edit:sales-order:{orderNo}");
-            if (workflowLock is null)
+            var editKey = $"edit:sales-order:{orderNo}";
+            if (TryActivateManagedWindow(editKey))
             {
-                MessageBox.Show(this, "This sales order is already open in another window.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
@@ -8724,6 +9212,7 @@ public partial class MainWindow : Window
                 _documentLineStore,
                 _documentCalculationService,
                 initialValues) { Owner = this };
+            RegisterManagedWorkflowWindow(editKey, wizard);
 
             if (ShowAsModelessDialog(wizard) != true)
             {
@@ -8735,10 +9224,9 @@ public partial class MainWindow : Window
         else if (IsSalesReturnModule(_selectedSchema.Id))
         {
             var returnNo = ReadRowText(selectedRow.Row, "returnNo");
-            using var workflowLock = TryAcquireWorkflowLock($"edit:sales-return:{returnNo}");
-            if (workflowLock is null)
+            var editKey = $"edit:sales-return:{returnNo}";
+            if (TryActivateManagedWindow(editKey))
             {
-                MessageBox.Show(this, "This sales return is already open in another window.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
@@ -8747,6 +9235,7 @@ public partial class MainWindow : Window
                 _documentLineStore,
                 _workflowService,
                 initialValues) { Owner = this };
+            RegisterManagedWorkflowWindow(editKey, wizard);
             if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
@@ -8763,10 +9252,9 @@ public partial class MainWindow : Window
             }
 
             var loadFormNo = ReadRowText(selectedRow.Row, "loadFormNo");
-            using var workflowLock = TryAcquireWorkflowLock($"edit:load-form:{loadFormNo}");
-            if (workflowLock is null)
+            var editKey = $"edit:load-form:{loadFormNo}";
+            if (TryActivateManagedWindow(editKey))
             {
-                MessageBox.Show(this, "This load form is already open in another window.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
@@ -8774,6 +9262,7 @@ public partial class MainWindow : Window
                 isEditMode: true,
                 _documentLineStore,
                 initialValues) { Owner = this };
+            RegisterManagedWorkflowWindow(editKey, wizard);
             if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
@@ -8784,10 +9273,9 @@ public partial class MainWindow : Window
         else if (IsPurchaseReturnModule(_selectedSchema.Id))
         {
             var returnNo = ReadRowText(selectedRow.Row, "returnNo");
-            using var workflowLock = TryAcquireWorkflowLock($"edit:purchase-return:{returnNo}");
-            if (workflowLock is null)
+            var editKey = $"edit:purchase-return:{returnNo}";
+            if (TryActivateManagedWindow(editKey))
             {
-                MessageBox.Show(this, "This purchase return is already open in another window.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
@@ -8796,6 +9284,7 @@ public partial class MainWindow : Window
                 _documentLineStore,
                 _workflowService,
                 initialValues) { Owner = this };
+            RegisterManagedWorkflowWindow(editKey, wizard);
             if (ShowAsModelessDialog(wizard) != true)
             {
                 return;
@@ -8806,10 +9295,9 @@ public partial class MainWindow : Window
         else if (IsSalesModule(_selectedSchema.Id) || IsPosModule(_selectedSchema.Id))
         {
             var invoiceNo = ReadRowText(selectedRow.Row, "invoiceNo");
-            using var workflowLock = TryAcquireWorkflowLock($"edit:sales:{invoiceNo}");
-            if (workflowLock is null)
+            var editKey = $"edit:sales:{invoiceNo}";
+            if (TryActivateManagedWindow(editKey))
             {
-                MessageBox.Show(this, "This sales invoice is already open in another window.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
@@ -8818,6 +9306,7 @@ public partial class MainWindow : Window
                 _documentLineStore,
                 _documentCalculationService,
                 initialValues) { Owner = this };
+            RegisterManagedWorkflowWindow(editKey, wizard);
 
             if (ShowAsModelessDialog(wizard) != true)
             {
@@ -8829,10 +9318,9 @@ public partial class MainWindow : Window
         else if (IsStockAdjustmentModule(_selectedSchema.Id))
         {
             var adjustmentNo = ReadRowText(selectedRow.Row, "adjustmentNo");
-            using var workflowLock = TryAcquireWorkflowLock($"edit:stock-adjustment:{adjustmentNo}");
-            if (workflowLock is null)
+            var editKey = $"edit:stock-adjustment:{adjustmentNo}";
+            if (TryActivateManagedWindow(editKey))
             {
-                MessageBox.Show(this, "This stock adjustment is already open in another window.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
@@ -8841,6 +9329,7 @@ public partial class MainWindow : Window
                 _stockMovementLineStore,
                 _workflowService,
                 initialValues) { Owner = this };
+            RegisterManagedWorkflowWindow(editKey, wizard);
 
             if (ShowAsModelessDialog(wizard) != true)
             {
@@ -8852,10 +9341,9 @@ public partial class MainWindow : Window
         else if (IsStockTransferModule(_selectedSchema.Id))
         {
             var transferNo = ReadRowText(selectedRow.Row, "transferNo");
-            using var workflowLock = TryAcquireWorkflowLock($"edit:stock-transfer:{transferNo}");
-            if (workflowLock is null)
+            var editKey = $"edit:stock-transfer:{transferNo}";
+            if (TryActivateManagedWindow(editKey))
             {
-                MessageBox.Show(this, "This stock transfer is already open in another window.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
@@ -8864,6 +9352,7 @@ public partial class MainWindow : Window
                 _stockMovementLineStore,
                 _workflowService,
                 initialValues) { Owner = this };
+            RegisterManagedWorkflowWindow(editKey, wizard);
 
             if (ShowAsModelessDialog(wizard) != true)
             {
@@ -8925,14 +9414,14 @@ public partial class MainWindow : Window
         else if (IsProductModule(_selectedSchema.Id))
         {
             var sku = ReadRowText(selectedRow.Row, "sku");
-            using var workflowLock = TryAcquireWorkflowLock($"edit:product:{sku}");
-            if (workflowLock is null)
+            var editKey = $"edit:product:{sku}";
+            if (TryActivateManagedWindow(editKey))
             {
-                MessageBox.Show(this, "This product is already open in another window.", "Busy", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
             productWizard = new ProductWizardWindow(isEditMode: true, initialValues) { Owner = this };
+            RegisterManagedWorkflowWindow(editKey, productWizard);
             if (ShowAsModelessDialog(productWizard) != true)
             {
                 return;
@@ -8990,7 +9479,7 @@ public partial class MainWindow : Window
             var editor = new RecordEditorWindow(
                 _selectedSchema,
                 initialValues,
-                GetProtectedUserReadOnlyFieldKeys(selectedRow.Row)) { Owner = this };
+                GetRecordEditorReadOnlyFieldKeys(selectedRow.Row)) { Owner = this };
             if (ShowAsModelessDialog(editor) != true)
             {
                 return;
@@ -9240,11 +9729,44 @@ public partial class MainWindow : Window
         }
     }
 
+    private void EnsureStockLevelsReconciled()
+    {
+        try
+        {
+            if (_selectedSchema is not null &&
+                IsStockLevelsModule(_selectedSchema.Id) &&
+                _selectedTable is not null)
+            {
+                _lastStockLevelsReconciledCount = _stockLevelReconciliationService.ReconcileStockLevels(_selectedTable);
+            if (_lastStockLevelsReconciledCount > 0)
+            {
+                TrySaveSchemaBestEffort(_selectedSchema, _selectedTable);
+                ConfigureFilterControls();
+                ApplyCurrentFilter();
+                RecordsGrid.Items.Refresh();
+            }
+
+                return;
+            }
+
+            _lastStockLevelsReconciledCount = _stockLevelReconciliationService.ReconcileStockLevels();
+            if (_lastStockLevelsReconciledCount > 0)
+            {
+                _productLocationInventory.RefreshProductsFromStockLevels();
+            }
+        }
+        catch
+        {
+            _lastStockLevelsReconciledCount = 0;
+        }
+    }
+
     private void RefreshLiveProductStockAfterInventoryChange()
     {
         try
         {
             var refreshed = _productLocationInventory.RefreshProductsFromStockLevels();
+            _productVariantService.RefreshAllParentStockAggregates();
             if (_selectedSchema is not null &&
                 IsProductModule(_selectedSchema.Id) &&
                 refreshed > 0 &&
@@ -9404,6 +9926,23 @@ public partial class MainWindow : Window
         if (IsSalesInvoiceModule(_selectedSchema.Id) || IsPurchaseModule(_selectedSchema.Id))
         {
             SyncDocumentPaymentColumns(_selectedTable, _selectedSchema.Id);
+        }
+
+        if (IsChartOfAccountsModule(_selectedSchema.Id))
+        {
+            NormalizeChartOfAccountRows(_selectedTable);
+            RefreshChartOfAccountOpeningBalances();
+        }
+
+        if (IsStockLevelsModule(_selectedSchema.Id))
+        {
+            EnsurePurchaseStockReceiptsRepaired();
+            EnsureStockLevelsReconciled();
+        }
+
+        if (_selectedSchema.Id.Equals("contacts", StringComparison.OrdinalIgnoreCase))
+        {
+            NormalizeContactRows(_selectedTable);
         }
 
         RecordsGrid.ItemsSource = _activeView;
@@ -9926,6 +10465,34 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (LocationLookupService.IsLocationFilterField(field) &&
+            _activeView?.Table.Columns.Contains(field) == true)
+        {
+            var matchingValues = _activeView.Table.Rows.Cast<DataRow>()
+                .Select(row => row[field]?.ToString()?.Trim() ?? string.Empty)
+                .Where(location => !string.IsNullOrWhiteSpace(location) &&
+                    location.Equals(value, StringComparison.OrdinalIgnoreCase))
+                .Distinct()
+                .ToList();
+
+            if (matchingValues.Count == 0)
+            {
+                var canonical = _locationLookup.CanonicalizeLocation(value);
+                matchingValues.Add(canonical);
+                if (!canonical.Equals(value.Trim(), StringComparison.Ordinal))
+                {
+                    matchingValues.Add(value.Trim());
+                }
+            }
+
+            var locationCondition = string.Join(
+                " OR ",
+                matchingValues.Select(location =>
+                    $"Convert([{field}], 'System.String') = '{EscapeFilterValue(location)}'"));
+            conditions.Add($"({locationCondition})");
+            return;
+        }
+
         var escaped = EscapeFilterValue(value);
         conditions.Add($"Convert([{field}], 'System.String') = '{escaped}'");
     }
@@ -9958,6 +10525,22 @@ public partial class MainWindow : Window
 
         return clauses.Count == 0 ? null : $"({string.Join(" AND ", clauses)})";
     }
+
+    private static IReadOnlyList<string> GetRecordEditorReadOnlyFieldKeys(DataRow row, string? moduleId = null)
+    {
+        var keys = new List<string>(GetProtectedUserReadOnlyFieldKeys(row));
+        if (moduleId is not null &&
+            IsStockLocationsModule(moduleId) &&
+            !keys.Contains("locationCode", StringComparer.OrdinalIgnoreCase))
+        {
+            keys.Add("locationCode");
+        }
+
+        return keys;
+    }
+
+    private IReadOnlyList<string> GetRecordEditorReadOnlyFieldKeys(DataRow row) =>
+        GetRecordEditorReadOnlyFieldKeys(row, _selectedSchema?.Id);
 
     private static IReadOnlyList<string> GetProtectedUserReadOnlyFieldKeys(DataRow row)
     {

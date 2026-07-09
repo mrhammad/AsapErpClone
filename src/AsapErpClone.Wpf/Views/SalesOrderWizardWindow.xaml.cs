@@ -402,12 +402,17 @@ public partial class SalesOrderWizardWindow : Window
         foreach (var line in _lines)
         {
             line.Warehouse = location;
-            line.AvailableQuantity = string.IsNullOrWhiteSpace(line.Sku)
+            line.AvailableQuantity = string.IsNullOrWhiteSpace(line.Sku) && string.IsNullOrWhiteSpace(line.ProductName)
                 ? 0
-                : _stockAvailability.GetAvailableQuantity(line.Sku, location);
+                : _stockAvailability.GetNetAvailableQuantity(
+                    line.Sku,
+                    location,
+                    line.ProductName,
+                    _lines,
+                    line);
         }
 
-        ScheduleSalesOrderItemsGridRefresh();
+        DataGridRefreshHelper.CommitEditAndRefresh(SalesOrderItemsGrid, _lines);
     }
 
     private void ProductComboBox_OnSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
@@ -484,9 +489,14 @@ public partial class SalesOrderWizardWindow : Window
         }
 
         line.Warehouse = location;
-        line.AvailableQuantity = string.IsNullOrWhiteSpace(line.Sku)
+        line.AvailableQuantity = string.IsNullOrWhiteSpace(line.Sku) && string.IsNullOrWhiteSpace(line.ProductName)
             ? 0
-            : _stockAvailability.GetAvailableQuantity(line.Sku, location);
+            : _stockAvailability.GetNetAvailableQuantity(
+                line.Sku,
+                location,
+                line.ProductName,
+                _lines,
+                line);
 
         ApplyLineTaxRates(line);
     }

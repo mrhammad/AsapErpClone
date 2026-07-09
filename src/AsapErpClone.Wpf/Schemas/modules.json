@@ -109,6 +109,7 @@
         { "key": "lineItemsCount", "label": "Line Items", "type": "number" },
         { "key": "addPayment", "label": "Add Payment with Invoice", "type": "bool", "defaultValue": "false" },
         { "key": "paymentAmount", "label": "Payment Amount", "type": "currency", "defaultValue": "0" },
+        { "key": "returnedAmount", "label": "Returned Amount", "type": "currency", "defaultValue": "0" },
         { "key": "paymentMethod", "label": "Payment Method" },
         { "key": "paymentAccount", "label": "Payment Account" },
         { "key": "paymentReferenceNo", "label": "Payment Reference No" },
@@ -126,7 +127,7 @@
           "label": "Status",
           "type": "enum",
           "options": ["Draft", "Posted", "Received"],
-          "defaultValue": "Draft"
+          "defaultValue": "Received"
         },
         { "key": "postingStatus", "label": "Posting Status", "type": "enum", "options": ["Draft", "Posted"], "defaultValue": "Draft" },
         { "key": "postedOn", "label": "Posted On", "type": "datetime" },
@@ -174,6 +175,7 @@
         { "key": "lineItemsCount", "label": "Line Items", "type": "number" },
         { "key": "addPayment", "label": "Add Payment with Invoice", "type": "bool", "defaultValue": "false" },
         { "key": "paymentAmount", "label": "Payment Amount", "type": "currency", "defaultValue": "0" },
+        { "key": "returnedAmount", "label": "Returned Amount", "type": "currency", "defaultValue": "0" },
         { "key": "paymentMethod", "label": "Payment Method" },
         { "key": "paymentAccount", "label": "Payment Account" },
         { "key": "paymentReferenceNo", "label": "Payment Reference No" },
@@ -191,7 +193,7 @@
           "label": "Status",
           "type": "enum",
           "options": ["Draft", "Posted", "Received"],
-          "defaultValue": "Draft"
+          "defaultValue": "Received"
         },
         { "key": "postingStatus", "label": "Posting Status", "type": "enum", "options": ["Draft", "Posted"], "defaultValue": "Draft" },
         { "key": "postedOn", "label": "Posted On", "type": "datetime" },
@@ -358,6 +360,7 @@
         { "key": "lineItemsCount", "label": "Line Items", "type": "number" },
         { "key": "addPayment", "label": "Add Payment with Invoice", "type": "bool", "defaultValue": "false" },
         { "key": "paymentAmount", "label": "Payment Amount", "type": "currency", "defaultValue": "0" },
+        { "key": "returnedAmount", "label": "Returned Amount", "type": "currency", "defaultValue": "0" },
         { "key": "paymentMethod", "label": "Payment Method" },
         { "key": "paymentAccount", "label": "Payment Account" },
         { "key": "paymentReferenceNo", "label": "Payment Reference No" },
@@ -367,7 +370,7 @@
           "key": "paymentStatus",
           "label": "Payment Status",
           "type": "enum",
-          "options": ["Unpaid", "Partial", "Paid"],
+          "options": ["Unpaid", "Partial", "Paid", "Returned"],
           "defaultValue": "Unpaid"
         },
         { "key": "salesRep", "label": "Sales Representative" },
@@ -413,6 +416,7 @@
         { "key": "lineItemsCount", "label": "Line Items", "type": "number" },
         { "key": "addPayment", "label": "Add Payment with Invoice", "type": "bool", "defaultValue": "false" },
         { "key": "paymentAmount", "label": "Payment Amount", "type": "currency", "defaultValue": "0" },
+        { "key": "returnedAmount", "label": "Returned Amount", "type": "currency", "defaultValue": "0" },
         { "key": "paymentMethod", "label": "Payment Method" },
         { "key": "paymentAccount", "label": "Payment Account" },
         { "key": "paymentReferenceNo", "label": "Payment Reference No" },
@@ -422,7 +426,7 @@
           "key": "paymentStatus",
           "label": "Payment Status",
           "type": "enum",
-          "options": ["Unpaid", "Partial", "Paid"],
+          "options": ["Unpaid", "Partial", "Paid", "Returned"],
           "defaultValue": "Unpaid"
         },
         { "key": "salesRep", "label": "Sales Representative" },
@@ -468,6 +472,7 @@
         { "key": "lineItemsCount", "label": "Line Items", "type": "number" },
         { "key": "addPayment", "label": "Add Payment with Invoice", "type": "bool", "defaultValue": "false" },
         { "key": "paymentAmount", "label": "Payment Amount", "type": "currency", "defaultValue": "0" },
+        { "key": "returnedAmount", "label": "Returned Amount", "type": "currency", "defaultValue": "0" },
         { "key": "paymentMethod", "label": "Payment Method" },
         { "key": "paymentAccount", "label": "Payment Account" },
         { "key": "paymentReferenceNo", "label": "Payment Reference No" },
@@ -477,7 +482,7 @@
           "key": "paymentStatus",
           "label": "Payment Status",
           "type": "enum",
-          "options": ["Unpaid", "Partial", "Paid"],
+          "options": ["Unpaid", "Partial", "Paid", "Returned"],
           "defaultValue": "Unpaid"
         },
         { "key": "salesRep", "label": "Sales Representative" },
@@ -887,6 +892,7 @@
         { "key": "accountClass", "label": "Account Class", "type": "enum", "options": ["Header (Group)", "Detail Account"], "required": true, "defaultValue": "Detail Account" },
         { "key": "status", "label": "Status", "type": "enum", "options": ["Active", "Inactive"], "required": true, "defaultValue": "Active" },
         { "key": "openingBalance", "label": "Opening Balance", "type": "currency", "defaultValue": "0" },
+        { "key": "balance", "label": "Balance", "type": "currency", "defaultValue": "0" },
         { "key": "level", "label": "Level", "type": "number", "defaultValue": "0" },
         { "key": "description", "label": "Description", "type": "textarea" }
       ],

@@ -401,6 +401,8 @@ public partial class SalesReportsView : UserControl
                 Width = column.Width
             });
         }
+
+        DataGridAutoSizeHelper.ScheduleApply(ReportGrid);
     }
 
     private IReadOnlyList<ReportColumnDefinition> GetColumnDefinitions() => _viewMode switch

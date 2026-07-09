@@ -1,5 +1,6 @@
 using System.Windows;
 using AsapErpClone.Wpf.Models;
+using AsapErpClone.Wpf.Services;
 
 namespace AsapErpClone.Wpf.Views;
 
@@ -28,6 +29,7 @@ public partial class LedgerWindow : Window
         }
 
         LedgerGrid.ItemsSource = rows;
+        DataGridAutoSizeHelper.ScheduleApply(LedgerGrid);
     }
 
     private void CloseButton_OnClick(object sender, RoutedEventArgs e) => Close();
