@@ -18,12 +18,14 @@ public sealed class SqlMigrationScriptBuilder
 
         foreach (var module in catalog.Modules)
         {
-            var tableName = $"mod_{ToSqlName(module.Id)}";
+            var tableName = SqlPersistenceHelpers.ModuleTable(module);
             sql.AppendLine(BuildCreateTableScript(module, tableName));
             sql.AppendLine();
         }
 
         sql.AppendLine(BuildSpecializedTablesScript());
+        sql.AppendLine();
+        sql.AppendLine(BuildDefaultSettingsSeedScript(catalog));
         return sql.ToString();
     }
 
@@ -132,6 +134,27 @@ BEGIN
         [UpdatedAt] DATETIME2 NOT NULL
     );
 END;");
+        return sql.ToString();
+    }
+
+    public string BuildDefaultSettingsSeedScript(ModuleSchemaCatalog catalog)
+    {
+        var sql = new StringBuilder();
+        var expirySchema = catalog.Modules.FirstOrDefault(module =>
+            module.Id.Equals(ExpiryAlertSettingsService.ModuleId, StringComparison.OrdinalIgnoreCase));
+        if (expirySchema is null)
+        {
+            return string.Empty;
+        }
+
+        var tableName = SqlPersistenceHelpers.ModuleTable(expirySchema);
+        sql.AppendLine($"-- Seed default expiry alert settings into [{tableName}] when empty.");
+        sql.AppendLine($"IF OBJECT_ID(N'[dbo].[{tableName}]', N'U') IS NOT NULL");
+        sql.AppendLine($"   AND NOT EXISTS (SELECT 1 FROM [dbo].[{tableName}])");
+        sql.AppendLine("BEGIN");
+        sql.AppendLine($"    INSERT INTO [dbo].[{tableName}] ([warningDays]) VALUES (N'30 days');");
+        sql.AppendLine("END;");
+        sql.AppendLine("GO");
         return sql.ToString();
     }
 

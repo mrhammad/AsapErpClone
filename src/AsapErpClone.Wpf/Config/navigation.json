@@ -116,6 +116,7 @@
       { "title": "Prefix Setup", "moduleId": "settings-prefixes" },
       { "title": "Sales Persons", "moduleId": "settings-sales-persons" },
       { "title": "Load Form Controls", "moduleId": "settings-load-form-control" },
+      { "title": "Expiry Alerts", "moduleId": "settings-expiry-alerts" },
       { "title": "Delivery Statuses", "moduleId": "settings-delivery-statuses" },
       { "title": "Users", "moduleId": "admin-users" }
     ]

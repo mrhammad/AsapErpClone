@@ -1,5 +1,6 @@
 using System.Data;
 using System.Globalization;
+using AsapErpClone.Wpf.Models;
 
 namespace AsapErpClone.Wpf.Services;
 
@@ -46,9 +47,61 @@ public sealed class PurchaseAutoPostService
             return PurchaseAutoPostResult.Failed($"Purchase {purchaseNo} was not found.");
         }
 
+        var result = TryAutoPostRow(schema, table, row);
+        if (result.Posted)
+        {
+            _purchaseStockReceiptRepair?.ApplyMissingReceipts();
+            _productLocationInventory.RefreshProductsFromStockLevels();
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Posts draft purchases so stock ledgers and inventory stay in sync.
+    /// Stock movement ledger only includes Posted purchases.
+    /// </summary>
+    public int TryAutoPostAllDrafts()
+    {
+        var schema = _schemaCatalog.GetSchemaOrDefault("purchases-list", "Purchases");
+        var table = _recordStore.Load(schema);
+        var posted = 0;
+
+        foreach (DataRow row in table.Rows.Cast<DataRow>().ToList())
+        {
+            var result = TryAutoPostRow(schema, table, row);
+            if (result.Posted)
+            {
+                posted++;
+            }
+        }
+
+        if (posted > 0)
+        {
+            _purchaseStockReceiptRepair?.ApplyMissingReceipts();
+            _productLocationInventory.RefreshProductsFromStockLevels();
+        }
+
+        return posted;
+    }
+
+    private PurchaseAutoPostResult TryAutoPostRow(ModuleSchema schema, DataTable table, DataRow row)
+    {
         if (ReadText(row, "postingStatus").Equals("Posted", StringComparison.OrdinalIgnoreCase))
         {
             return PurchaseAutoPostResult.AlreadyPosted();
+        }
+
+        var purchaseNo = ReadText(row, "purchaseNo");
+        if (string.IsNullOrWhiteSpace(purchaseNo))
+        {
+            return PurchaseAutoPostResult.Failed("Purchase number is required.");
+        }
+
+        var total = ReadDecimal(row, "grandTotal");
+        if (total <= 0)
+        {
+            return PurchaseAutoPostResult.Failed($"Purchase {purchaseNo} has no amount to post.");
         }
 
         if (HasPendingPayment(row))
@@ -59,8 +112,6 @@ public sealed class PurchaseAutoPostService
         try
         {
             var result = _workflowService.Post(schema, table, row);
-            _purchaseStockReceiptRepair?.ApplyMissingReceipts();
-            _productLocationInventory.RefreshProductsFromStockLevels();
             return PurchaseAutoPostResult.Succeeded(result.Summary);
         }
         catch (Exception ex)
@@ -81,6 +132,22 @@ public sealed class PurchaseAutoPostService
         }
 
         return row[column]?.ToString()?.Trim() ?? string.Empty;
+    }
+
+    private static decimal ReadDecimal(DataRow row, string column)
+    {
+        if (!row.Table.Columns.Contains(column))
+        {
+            return 0m;
+        }
+
+        return decimal.TryParse(
+            row[column]?.ToString(),
+            NumberStyles.Any,
+            CultureInfo.InvariantCulture,
+            out var value)
+            ? value
+            : 0m;
     }
 }
 

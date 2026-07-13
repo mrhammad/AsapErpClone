@@ -49,6 +49,7 @@ public sealed class PaymentAccountLedgerService
         rawEntries.AddRange(BuildLegacySalePayments(accountName, coveredDocuments));
         rawEntries.AddRange(BuildLegacyPurchasePayments(accountName, coveredDocuments));
         rawEntries.AddRange(BuildSaleReturnRefunds(accountName));
+        rawEntries.AddRange(BuildPurchaseReturnRefunds(accountName));
 
         var sorted = rawEntries
             .OrderBy(entry => entry.OccurredAt)
@@ -189,7 +190,12 @@ public sealed class PaymentAccountLedgerService
                 continue;
             }
 
-            var amount = ReadDecimal(row, "returnAmount");
+            var amount = ReadDecimal(row, "refundAmount");
+            if (amount <= 0)
+            {
+                amount = ReadDecimal(row, "returnAmount");
+            }
+
             if (amount <= 0)
             {
                 continue;
@@ -203,6 +209,38 @@ public sealed class PaymentAccountLedgerService
                 $"Cash refund for Sale Return: {returnNo} to {customer}",
                 amount,
                 0,
+                true);
+        }
+    }
+
+    private IEnumerable<LedgerEntry> BuildPurchaseReturnRefunds(string accountName)
+    {
+        var schema = _schemaCatalog.GetSchemaOrDefault("purchase-returns", "Purchase Returns");
+        var table = _recordStore.Load(schema);
+
+        foreach (DataRow row in table.Rows)
+        {
+            if (!AccountMatches(ReadText(row, "settlementAccount"), accountName))
+            {
+                continue;
+            }
+
+            var amount = ReadDecimal(row, "settledAmount");
+            if (amount <= 0)
+            {
+                continue;
+            }
+
+            var returnNo = ReadText(row, "returnNo");
+            var supplier = ReadText(row, "supplier");
+            var purchaseNo = ReadText(row, "referenceBill");
+            var purchaseSuffix = string.IsNullOrWhiteSpace(purchaseNo) ? string.Empty : $" against {purchaseNo}";
+            yield return new LedgerEntry(
+                ResolveDateTime(row, "lastSettlementDate", ResolveDateTime(row, "returnDate")),
+                "RECEIPT",
+                $"Supplier refund for Purchase Return: {returnNo} from {supplier}{purchaseSuffix}",
+                0,
+                amount,
                 true);
         }
     }

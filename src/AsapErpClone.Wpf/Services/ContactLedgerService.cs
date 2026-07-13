@@ -326,6 +326,15 @@ public sealed class ContactLedgerService
         }
 
         var paid = ReadDecimal(row, "paymentAmount");
+        // Purchase return settlements may reduce paymentAmount on the purchase row for UI status.
+        // Restore the original paid amount here so payment entries stay correct when falling back
+        // to paymentAmount (DocumentPaymentStore path is unaffected).
+        if (!isCustomerLedger &&
+            documentType.Equals(DocumentPaymentStore.PurchaseDocumentType, StringComparison.OrdinalIgnoreCase))
+        {
+            paid += SumPurchaseReturnSettlementsForPurchase(documentNo);
+        }
+
         if (paid <= 0)
         {
             return (entries, paymentIndex);
@@ -336,6 +345,33 @@ public sealed class ContactLedgerService
         var referenceFallback = FormatLedgerPaymentReferenceFromRow(paymentIndex, documentLabel, documentNo, row);
         entries.Add(CreatePaymentLedgerEntry(paymentAtFallback, referenceFallback, paid, isCustomerLedger));
         return (entries, paymentIndex);
+    }
+
+    private decimal SumPurchaseReturnSettlementsForPurchase(string purchaseNo)
+    {
+        if (string.IsNullOrWhiteSpace(purchaseNo))
+        {
+            return 0m;
+        }
+
+        var schema = _schemaCatalog.GetSchemaOrDefault("purchase-returns", "Purchase Returns");
+        var total = 0m;
+        foreach (DataRow row in _recordStore.Load(schema).Rows)
+        {
+            if (!ReadText(row, "referenceBill").Equals(purchaseNo, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (ReadText(row, "status").Equals("Cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            total += ReadDecimal(row, "settledAmount");
+        }
+
+        return total;
     }
 
     private static LedgerEntry CreatePaymentLedgerEntry(
@@ -429,18 +465,34 @@ public sealed class ContactLedgerService
                 continue;
             }
 
-            var amount = ReadDecimal(row, "returnAmount");
-            if (amount <= 0)
+            if (ReadText(row, "status").Equals("Cancelled", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
+
+            var returnAmount = ReadDecimal(row, "returnAmount");
+            var settledAmount = ReadDecimal(row, "settledAmount");
+            // Cash received on the return clears that portion outside supplier AP
+            // (payment-account / cash ledger). Only the unsettled remainder stays
+            // as a supplier debit (credit note / claim against the supplier).
+            var openAmount = returnAmount - settledAmount;
+            if (openAmount <= 0.01m)
+            {
+                continue;
+            }
+
+            var returnNo = ReadText(row, "returnNo");
+            var billNo = ReadText(row, "referenceBill");
+            var reference = string.IsNullOrWhiteSpace(billNo)
+                ? returnNo
+                : $"{returnNo} (Purchase #{billNo})";
 
             yield return new LedgerEntry(
                 ResolveDateTime(row, "returnDate"),
                 0,
                 "RETURN",
-                ReadText(row, "returnNo"),
-                Debit: amount,
+                reference,
+                Debit: openAmount,
                 Credit: 0);
         }
     }

@@ -37,10 +37,13 @@ public sealed class StockLevelReconciliationService
 
         RemoveDuplicateStockRows(table, ref changed);
 
-        var keys = CollectReconciliationKeys(table);
+        var (keys, expectedQuantities) = CollectReconciliationKeys(table);
         foreach (var (sku, location) in keys)
         {
-            if (ReconcileStockRow(table, sku, location))
+            var expectedQuantity = expectedQuantities.TryGetValue((sku, location), out var quantity)
+                ? quantity
+                : 0m;
+            if (ReconcileStockRow(table, sku, location, expectedQuantity))
             {
                 changed++;
             }
@@ -54,9 +57,11 @@ public sealed class StockLevelReconciliationService
         return changed;
     }
 
-    private HashSet<(string Sku, string Location)> CollectReconciliationKeys(DataTable stockTable)
+    private (HashSet<(string Sku, string Location)> Keys, Dictionary<(string Sku, string Location), decimal> ExpectedQuantities)
+        CollectReconciliationKeys(DataTable stockTable)
     {
         var keys = new HashSet<(string Sku, string Location)>(StockKeyComparer.Instance);
+        var expectedQuantities = new Dictionary<(string Sku, string Location), decimal>(StockKeyComparer.Instance);
 
         foreach (DataRow row in stockTable.Rows)
         {
@@ -68,21 +73,41 @@ public sealed class StockLevelReconciliationService
             }
         }
 
-        var skus = CollectDistinctSkus(stockTable);
-        var locations = CollectDistinctLocations(stockTable);
-        foreach (var sku in skus)
+        foreach (var sku in CollectDistinctSkus(stockTable))
         {
-            foreach (var location in locations)
+            var balances = CanonicalizeBalances(_movementLedger.ComputeLedgerBalancesByLocation(sku));
+            foreach (var (location, quantity) in balances)
             {
-                var expectedQuantity = _movementLedger.ComputeLedgerClosingQuantity(sku, location);
-                if (expectedQuantity != 0 || FindStockRow(stockTable, sku, location) is not null)
-                {
-                    keys.Add((sku, location));
-                }
+                var key = (sku, location);
+                keys.Add(key);
+                expectedQuantities[key] = quantity;
             }
         }
 
-        return keys;
+        foreach (var key in keys)
+        {
+            expectedQuantities.TryAdd(key, 0m);
+        }
+
+        return (keys, expectedQuantities);
+    }
+
+    private Dictionary<string, decimal> CanonicalizeBalances(IReadOnlyDictionary<string, decimal> balances)
+    {
+        var canonical = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in balances)
+        {
+            var location = _locationLookup.CanonicalizeLocation(pair.Key);
+            if (string.IsNullOrWhiteSpace(location))
+            {
+                continue;
+            }
+
+            canonical.TryGetValue(location, out var current);
+            canonical[location] = current + pair.Value;
+        }
+
+        return canonical;
     }
 
     private HashSet<string> CollectDistinctSkus(DataTable stockTable)
@@ -101,34 +126,6 @@ public sealed class StockLevelReconciliationService
         AddSkusFromModule(skus, "products-list");
         AddSkusFromModule(skus, "product-variants");
         return skus;
-    }
-
-    private HashSet<string> CollectDistinctLocations(DataTable stockTable)
-    {
-        var locations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var location in _locationLookup.LoadActiveLocationNames())
-        {
-            locations.Add(_locationLookup.CanonicalizeLocation(location));
-        }
-
-        foreach (DataRow row in stockTable.Rows)
-        {
-            var location = ReadText(row, "location");
-            if (!string.IsNullOrWhiteSpace(location))
-            {
-                locations.Add(_locationLookup.CanonicalizeLocation(location));
-            }
-        }
-
-        AddLocationsFromModule(locations, "stock-transfers", "fromLocation", "toLocation");
-        AddLocationsFromModule(locations, "stock-adjustments", "location");
-        AddLocationsFromModule(locations, "purchases-list", "warehouse");
-        AddLocationsFromModule(locations, "sales-list", "warehouse");
-        AddLocationsFromModule(locations, "sales-returns", "warehouse");
-        AddLocationsFromModule(locations, "purchase-returns", "warehouse");
-
-        return locations;
     }
 
     private void AddSkusFromModule(HashSet<string> skus, string moduleId)
@@ -150,32 +147,13 @@ public sealed class StockLevelReconciliationService
         }
     }
 
-    private void AddLocationsFromModule(HashSet<string> locations, string moduleId, params string[] columns)
-    {
-        var schema = _schemaCatalog.GetSchemaOrDefault(moduleId, moduleId);
-        var table = _recordStore.Load(schema);
-        foreach (var column in columns)
-        {
-            if (!table.Columns.Contains(column))
-            {
-                continue;
-            }
-
-            foreach (DataRow row in table.Rows)
-            {
-                var location = ReadText(row, column);
-                if (!string.IsNullOrWhiteSpace(location))
-                {
-                    locations.Add(_locationLookup.CanonicalizeLocation(location));
-                }
-            }
-        }
-    }
-
-    private bool ReconcileStockRow(DataTable table, string sku, string location)
+    private bool ReconcileStockRow(
+        DataTable table,
+        string sku,
+        string location,
+        decimal expectedQuantity)
     {
         var canonicalLocation = _locationLookup.CanonicalizeLocation(location);
-        var expectedQuantity = _movementLedger.ComputeLedgerClosingQuantity(sku, canonicalLocation);
         var row = FindStockRow(table, sku, canonicalLocation);
         var changed = false;
 

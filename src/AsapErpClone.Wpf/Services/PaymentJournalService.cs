@@ -185,6 +185,41 @@ public sealed class PaymentJournalService
             isAutoPosted: isPosted);
     }
 
+    /// <summary>
+    /// Cash/bank received from supplier against a purchase return settlement.
+    /// Dr Cash/Bank, Cr Accounts Payable.
+    /// </summary>
+    public string? TryCreatePurchaseReturnRefundVoucher(
+        string returnNo,
+        string purchaseNo,
+        decimal amount,
+        DateTime settlementDate,
+        string settlementMethod,
+        string paymentAccountLabel,
+        string sourceModule)
+    {
+        if (string.IsNullOrWhiteSpace(returnNo) || amount <= 0)
+        {
+            return null;
+        }
+
+        _postingSetup.EnsureRequiredAccounts();
+        var payableAccount = _chartAccountValidation.ResolvePostingAccount("Accounts Payable", "Liability");
+        var cashAccount = ResolveCashOrBankAccount(settlementMethod, paymentAccountLabel);
+        var purchaseSuffix = string.IsNullOrWhiteSpace(purchaseNo) ? string.Empty : $" for purchase {purchaseNo}";
+
+        return TryAppendPaymentVoucher(
+            voucherPrefix: "RET-PUR-REF",
+            documentNo: returnNo,
+            paymentDate: settlementDate,
+            debitAccount: cashAccount,
+            creditAccount: payableAccount.AccountName,
+            amount: amount,
+            narration: $"Supplier refund received on purchase return {returnNo}{purchaseSuffix}",
+            sourceModule: sourceModule,
+            isAutoPosted: true);
+    }
+
     private string? TryCreatePaymentVoucherWithDeductions(
         string voucherPrefix,
         string documentNo,

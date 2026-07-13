@@ -71,3 +71,21 @@ BEGIN
     );
 END;
 GO
+
+-- Expiry alert settings (single-row module table). Seeded for every fresh database.
+IF OBJECT_ID(N'[dbo].[mod_settings_expiry_alerts]', N'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[mod_settings_expiry_alerts](
+        [Id] INT IDENTITY(1,1) NOT NULL PRIMARY KEY,
+        [warningDays] NVARCHAR(MAX) NULL
+    );
+END;
+GO
+
+IF OBJECT_ID(N'[dbo].[mod_settings_expiry_alerts]', N'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM [dbo].[mod_settings_expiry_alerts])
+BEGIN
+    INSERT INTO [dbo].[mod_settings_expiry_alerts] ([warningDays])
+    VALUES (N'30 days');
+END;
+GO

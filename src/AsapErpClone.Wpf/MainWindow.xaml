@@ -610,6 +610,12 @@
                                                 </Border>
                                                 <TextBlock Text="Low Stock" HorizontalAlignment="Center" Margin="0,6,0,0" FontWeight="SemiBold" />
                                             </StackPanel>
+                                            <StackPanel Margin="0,0,0,12">
+                                                <Border Width="76" Height="76" CornerRadius="38" BorderBrush="#F97316" BorderThickness="4" Background="#FFF7ED">
+                                                    <TextBlock x:Name="OverviewExpiringSoonText" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="Bold" FontSize="20" />
+                                                </Border>
+                                                <TextBlock Text="Expiring Soon" HorizontalAlignment="Center" Margin="0,6,0,0" FontWeight="SemiBold" />
+                                            </StackPanel>
                                         </WrapPanel>
                                     </StackPanel>
                                 </Border>
@@ -648,6 +654,14 @@
                                     </StackPanel>
                                 </Border>
                             </Grid>
+
+                            <Border BorderBrush="#FDBA74" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,12" Background="#FFFBEB">
+                                <StackPanel>
+                                    <TextBlock x:Name="ExpiryAlertsTitleText" Text="Expiry Alerts" FontWeight="Bold" FontSize="15" Margin="0,0,0,4" />
+                                    <TextBlock x:Name="ExpiryAlertsSummaryText" Foreground="#9A3412" Margin="0,0,0,8" TextWrapping="Wrap" />
+                                    <ListBox x:Name="ExpiryAlertsListBox" BorderThickness="0" MaxHeight="160" />
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                     </ScrollViewer>
                 </Grid>

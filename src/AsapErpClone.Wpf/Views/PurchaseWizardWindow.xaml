@@ -377,6 +377,13 @@
                                       Content="Record payment with purchase"
                                       Checked="PaymentToggle_OnChanged"
                                       Unchecked="PaymentToggle_OnChanged" />
+                            <TextBlock x:Name="PaymentLockedHintText"
+                                       Margin="0,6,0,0"
+                                       Foreground="#B45309"
+                                       FontSize="12"
+                                       Text="Payment is locked because this purchase is fully paid."
+                                       Visibility="Collapsed"
+                                       TextWrapping="Wrap" />
                         </StackPanel>
 
                         <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,8,8">

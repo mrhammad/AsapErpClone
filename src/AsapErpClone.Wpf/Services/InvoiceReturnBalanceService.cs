@@ -7,6 +7,7 @@ namespace AsapErpClone.Wpf.Services;
 public sealed class InvoiceReturnBalanceService
 {
     public const string ReturnedAmountColumn = "returnedAmount";
+    public const string HasReturnFlagColumn = "hasSalesReturn";
 
     private readonly JsonRecordStore _recordStore;
     private readonly ModuleSchemaCatalog _schemaCatalog;
@@ -41,13 +42,18 @@ public sealed class InvoiceReturnBalanceService
                 continue;
             }
 
-            var status = ReadText(row, "refundProcessed");
-            if (!SalesReturnRefundStatus.IsFinalized(status))
+            if (ReadText(row, "status").Equals("Cancelled", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-            totals[invoiceNo] = totals.GetValueOrDefault(invoiceNo) + ReadDecimal(row, "returnAmount");
+            var amount = ReadDecimal(row, "returnAmount");
+            if (amount <= 0)
+            {
+                continue;
+            }
+
+            totals[invoiceNo] = totals.GetValueOrDefault(invoiceNo) + amount;
         }
 
         return totals;
@@ -70,6 +76,7 @@ public sealed class InvoiceReturnBalanceService
         }
 
         EnsureReturnedAmountColumn(invoiceRow.Table);
+        EnsureHasReturnFlagColumn(invoiceRow.Table);
 
         var invoiceTotal = ReadDecimal(invoiceRow, "invoiceTotal");
         var paid = ReadDecimal(invoiceRow, "paymentAmount");
@@ -77,6 +84,7 @@ public sealed class InvoiceReturnBalanceService
         returned = Math.Min(Math.Max(0m, returned), invoiceTotal > 0 ? invoiceTotal : returned);
 
         invoiceRow[ReturnedAmountColumn] = returned.ToString("0.00", CultureInfo.InvariantCulture);
+        invoiceRow[HasReturnFlagColumn] = returned > 0.01m ? "Yes" : string.Empty;
         ApplyPaymentStatus(invoiceRow, invoiceTotal, paid, returned);
         AppendReturnNote(invoiceRow, returnNo, returnDelta);
 
@@ -89,6 +97,7 @@ public sealed class InvoiceReturnBalanceService
         IReadOnlyDictionary<string, decimal>? returnedAmountsByInvoice = null)
     {
         EnsureReturnedAmountColumn(invoiceRow.Table);
+        EnsureHasReturnFlagColumn(invoiceRow.Table);
 
         var invoiceNo = ReadText(invoiceRow, "invoiceNo");
         var invoiceTotal = ReadDecimal(invoiceRow, totalColumn);
@@ -101,13 +110,46 @@ public sealed class InvoiceReturnBalanceService
         var returned = Math.Max(storedReturned, computedReturned);
         returned = Math.Min(Math.Max(0m, returned), invoiceTotal > 0 ? invoiceTotal : returned);
 
-        if (returned > 0m || invoiceRow.Table.Columns.Contains(ReturnedAmountColumn))
-        {
-            invoiceRow[ReturnedAmountColumn] = returned.ToString("0.00", CultureInfo.InvariantCulture);
-        }
-
+        invoiceRow[ReturnedAmountColumn] = returned.ToString("0.00", CultureInfo.InvariantCulture);
+        invoiceRow[HasReturnFlagColumn] = returned > 0.01m ? "Yes" : string.Empty;
         ApplyPaymentStatus(invoiceRow, invoiceTotal, paid, returned);
     }
+
+    /// <summary>
+    /// Cash refund is only due up to what was already paid on the invoice.
+    /// Unpaid invoices are settled by the credit note itself.
+    /// </summary>
+    public static string ResolveRefundStatus(
+        decimal refundAmount,
+        decimal returnAmount,
+        decimal invoicePaidAmount)
+    {
+        if (returnAmount <= 0)
+        {
+            return SalesReturnRefundStatus.Pending;
+        }
+
+        var cashRefundDue = Math.Min(returnAmount, Math.Max(0m, invoicePaidAmount));
+        if (cashRefundDue <= 0.01m)
+        {
+            return SalesReturnRefundStatus.Adjusted;
+        }
+
+        if (refundAmount + 0.01m >= cashRefundDue)
+        {
+            return SalesReturnRefundStatus.Processed;
+        }
+
+        if (refundAmount > 0.01m)
+        {
+            return SalesReturnRefundStatus.Processed;
+        }
+
+        return SalesReturnRefundStatus.Pending;
+    }
+
+    public static decimal GetCashRefundDue(decimal returnAmount, decimal invoicePaidAmount) =>
+        Math.Min(Math.Max(0m, returnAmount), Math.Max(0m, invoicePaidAmount));
 
     public static decimal ResolveOutstanding(decimal invoiceTotal, decimal paidAmount, decimal returnedAmount) =>
         Math.Max(0m, invoiceTotal - paidAmount - returnedAmount);
@@ -179,6 +221,14 @@ public sealed class InvoiceReturnBalanceService
         if (!table.Columns.Contains(ReturnedAmountColumn))
         {
             table.Columns.Add(ReturnedAmountColumn, typeof(string));
+        }
+    }
+
+    public static void EnsureHasReturnFlagColumn(DataTable table)
+    {
+        if (!table.Columns.Contains(HasReturnFlagColumn))
+        {
+            table.Columns.Add(HasReturnFlagColumn, typeof(string));
         }
     }
 

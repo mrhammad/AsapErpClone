@@ -535,9 +535,10 @@ public partial class SalesReturnWizardWindow : Window
         Values["refundAmount"] = context.RefundAmount.ToString("0.00", CultureInfo.InvariantCulture);
         Values["paymentAccount"] = context.PaymentAccount;
         Values["refundReference"] = context.RefundReference;
-        Values["refundProcessed"] = context.RefundAmount > 0
-            ? SalesReturnRefundStatus.Processed
-            : SalesReturnRefundStatus.Adjusted;
+        Values["refundProcessed"] = InvoiceReturnBalanceService.ResolveRefundStatus(
+            context.RefundAmount,
+            context.ReturnAmount,
+            GetInvoicePaidAmount(context.SelectedInvoice));
         Values["reason"] = NotesTextBox.Text.Trim();
 
         _lineStore.Save("sales-return-lines.json", context.ReturnNo, context.ReturnLines);

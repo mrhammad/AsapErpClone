@@ -119,7 +119,7 @@
           "key": "paymentStatus",
           "label": "Payment Status",
           "type": "enum",
-          "options": ["Unpaid", "Partial", "Paid"],
+          "options": ["Unpaid", "Partial", "Paid", "Returned"],
           "defaultValue": "Unpaid"
         },
         {
@@ -185,7 +185,7 @@
           "key": "paymentStatus",
           "label": "Payment Status",
           "type": "enum",
-          "options": ["Unpaid", "Partial", "Paid"],
+          "options": ["Unpaid", "Partial", "Paid", "Returned"],
           "defaultValue": "Unpaid"
         },
         {
@@ -1238,6 +1238,25 @@
           "label": "Enable Load Form and Invoice Delivery Status",
           "type": "bool",
           "defaultValue": "true"
+        }
+      ],
+      "summaryMetrics": [
+        { "key": "total", "label": "Total", "type": "count" }
+      ]
+    },
+    {
+      "id": "settings-expiry-alerts",
+      "title": "Expiry Alert Settings",
+      "description": "Choose how many days before product expiry the dashboard should alert. Stored in SQL table mod_settings_expiry_alerts.",
+      "storageFile": "settings-expiry-alerts.json",
+      "fields": [
+        {
+          "key": "warningDays",
+          "label": "Expiry Warning Period",
+          "type": "enum",
+          "options": ["15 days", "30 days", "45 days"],
+          "defaultValue": "30 days",
+          "required": true
         }
       ],
       "summaryMetrics": [

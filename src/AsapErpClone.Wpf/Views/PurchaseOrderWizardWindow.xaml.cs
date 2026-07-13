@@ -178,6 +178,7 @@ public partial class PurchaseOrderWizardWindow : Window
                 [
                     new FieldSchema { Key = "contactType", Label = "Type" },
                     new FieldSchema { Key = "contactName", Label = "Name" },
+                    new FieldSchema { Key = "businessName", Label = "Business Name" },
                     new FieldSchema { Key = "firstName", Label = "First Name" },
                     new FieldSchema { Key = "lastName", Label = "Last Name" }
                 ]
@@ -187,7 +188,7 @@ public partial class PurchaseOrderWizardWindow : Window
             var suppliers = contacts.Rows
                 .Cast<DataRow>()
                 .Where(IsSupplierContact)
-                .Select(ResolveContactName)
+                .Select(ContactPartyMatcher.ResolveBusinessDisplayName)
                 .Where(name => !string.IsNullOrWhiteSpace(name))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
@@ -240,7 +241,7 @@ public partial class PurchaseOrderWizardWindow : Window
         return contactType.Contains("supplier", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string ResolveContactName(DataRow row) => ContactPartyMatcher.ResolveDisplayName(row);
+    private static string ResolveContactName(DataRow row) => ContactPartyMatcher.ResolveBusinessDisplayName(row);
 
     private static string GetValue(IDictionary<string, string> values, string key, string fallback = "")
         => values.TryGetValue(key, out var value) ? value ?? fallback : fallback;

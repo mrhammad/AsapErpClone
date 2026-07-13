@@ -30,6 +30,8 @@ public partial class PurchaseWizardWindow : Window
     private bool _isPaymentInitializing;
     private bool _isPaymentAmountManuallyEdited;
     private bool _suppressPaymentAmountTracking;
+    private bool _isPaymentLocked;
+    private Dictionary<string, string?>? _lockedPaymentSnapshot;
 
     public PurchaseWizardWindow(
         bool isEditMode,
@@ -226,6 +228,7 @@ public partial class PurchaseWizardWindow : Window
                                          DateTime.Today;
         _isPaymentInitializing = false;
         UpdatePaymentInputState();
+        ApplyPaymentLockFromValues(values);
 
         DiscountTextBox.Text = GetValue(values, "discount", "0");
         ShippingChargesTextBox.Text = GetValue(values, "shippingCharges", "0");
@@ -237,6 +240,64 @@ public partial class PurchaseWizardWindow : Window
         IncomeTaxTextBox.Text = GetValue(values, "incomeTax", "0");
 
         NotesTextBox.Text = GetValue(values, "notes");
+    }
+
+    private void ApplyPaymentLockFromValues(IDictionary<string, string> values)
+    {
+        if (!_isEditMode && !_isViewOnly)
+        {
+            SetPaymentLocked(false);
+            return;
+        }
+
+        var paymentStatus = GetValue(values, "paymentStatus");
+        if (paymentStatus.Equals("Paid", StringComparison.OrdinalIgnoreCase) ||
+            paymentStatus.Equals("Returned", StringComparison.OrdinalIgnoreCase))
+        {
+            SetPaymentLocked(true, values);
+            return;
+        }
+
+        var purchaseTotal = ParseDecimal(GetValue(values, "grandTotal", "0"));
+        var paidAmount = ParseDecimal(GetValue(values, "paymentAmount", "0"));
+        var returnedAmount = ParseDecimal(GetValue(values, PurchaseReturnBalanceService.ReturnedAmountColumn, "0"));
+        if (purchaseTotal > 0 &&
+            InvoiceReturnBalanceService.ResolveOutstanding(purchaseTotal, paidAmount, returnedAmount) <= 0.01m)
+        {
+            SetPaymentLocked(true, values);
+            return;
+        }
+
+        SetPaymentLocked(false);
+    }
+
+    private void SetPaymentLocked(bool locked, IDictionary<string, string>? values = null)
+    {
+        _isPaymentLocked = locked;
+        PaymentLockedHintText.Visibility = locked ? Visibility.Visible : Visibility.Collapsed;
+        if (locked && values is not null)
+        {
+            var paymentStatus = GetValue(values, "paymentStatus", "Paid");
+            _lockedPaymentSnapshot = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["addPayment"] = GetValue(values, "addPayment", AddPaymentCheckBox.IsChecked == true ? "true" : "false"),
+                ["paymentAmount"] = GetValue(values, "paymentAmount", PaymentAmountTextBox.Text),
+                ["paymentMethod"] = GetValue(values, "paymentMethod", PaymentMethodComboBox.Text),
+                ["paymentAccount"] = GetValue(values, "paymentAccount"),
+                ["paymentReferenceNo"] = GetValue(values, "paymentReferenceNo", PaymentReferenceNoTextBox.Text),
+                ["paymentDate"] = GetValue(values, "paymentDate"),
+                ["paymentStatus"] = paymentStatus
+            };
+            PaymentLockedHintText.Text = paymentStatus.Equals("Returned", StringComparison.OrdinalIgnoreCase)
+                ? "Payment is locked because this purchase was settled by return."
+                : "Payment is locked because this purchase is fully paid.";
+        }
+        else
+        {
+            _lockedPaymentSnapshot = null;
+        }
+
+        UpdatePaymentInputState();
     }
 
     private void LoadLocationOptions() =>
@@ -255,6 +316,7 @@ public partial class PurchaseWizardWindow : Window
                 [
                     new FieldSchema { Key = "contactType", Label = "Type" },
                     new FieldSchema { Key = "contactName", Label = "Name" },
+                    new FieldSchema { Key = "businessName", Label = "Business Name" },
                     new FieldSchema { Key = "firstName", Label = "First Name" },
                     new FieldSchema { Key = "lastName", Label = "Last Name" }
                 ]
@@ -264,7 +326,7 @@ public partial class PurchaseWizardWindow : Window
             var suppliers = contacts.Rows
                 .Cast<DataRow>()
                 .Where(IsSupplierContact)
-                .Select(ResolveContactName)
+                .Select(ContactPartyMatcher.ResolveBusinessDisplayName)
                 .Where(name => !string.IsNullOrWhiteSpace(name))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
@@ -543,9 +605,12 @@ public partial class PurchaseWizardWindow : Window
         return contactType.Contains("supplier", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string ResolveContactName(DataRow row) => ContactPartyMatcher.ResolveDisplayName(row);
+    private static string ResolveContactName(DataRow row) => ContactPartyMatcher.ResolveBusinessDisplayName(row);
 
     private static string GetValue(IDictionary<string, string> values, string key, string fallback = "")
+        => values.TryGetValue(key, out var value) ? value ?? fallback : fallback;
+
+    private static string GetStoredValue(IDictionary<string, string?> values, string key, string fallback = "")
         => values.TryGetValue(key, out var value) ? value ?? fallback : fallback;
 
     private static DateTime? ParseDate(string text)
@@ -600,7 +665,7 @@ public partial class PurchaseWizardWindow : Window
 
     private void PaymentToggle_OnChanged(object sender, RoutedEventArgs e)
     {
-        if (_isPaymentInitializing)
+        if (_isPaymentInitializing || _isPaymentLocked || _isViewOnly)
         {
             return;
         }
@@ -641,7 +706,19 @@ public partial class PurchaseWizardWindow : Window
 
     private void UpdatePaymentInputState()
     {
+        if (_isPaymentLocked || _isViewOnly)
+        {
+            AddPaymentCheckBox.IsEnabled = false;
+            PaymentAmountTextBox.IsEnabled = false;
+            PaymentMethodComboBox.IsEnabled = false;
+            PaymentAccountComboBox.IsEnabled = false;
+            PaymentReferenceNoTextBox.IsEnabled = false;
+            PaymentDatePicker.IsEnabled = false;
+            return;
+        }
+
         var enabled = AddPaymentCheckBox.IsChecked == true;
+        AddPaymentCheckBox.IsEnabled = true;
         PaymentAmountTextBox.IsEnabled = enabled;
         PaymentMethodComboBox.IsEnabled = enabled;
         PaymentAccountComboBox.IsEnabled = enabled;
@@ -721,7 +798,9 @@ public partial class PurchaseWizardWindow : Window
             total = 0;
         }
 
-        if (AddPaymentCheckBox.IsChecked == true &&
+        if (!_isPaymentLocked &&
+            !_isViewOnly &&
+            AddPaymentCheckBox.IsChecked == true &&
             (!_isPaymentAmountManuallyEdited || ParseDecimal(PaymentAmountTextBox.Text) <= 0m))
         {
             SetPaymentAmount(total, false);
@@ -909,6 +988,11 @@ public partial class PurchaseWizardWindow : Window
 
     private void SyncPaymentAmountToCurrentTotal()
     {
+        if (_isPaymentLocked || _isViewOnly)
+        {
+            return;
+        }
+
         var subtotal = _lines.Sum(line => line.Quantity * line.UnitPrice);
         var discount = ParseDecimal(DiscountTextBox.Text);
         var shipping = ParseDecimal(ShippingChargesTextBox.Text);
@@ -1017,7 +1101,7 @@ public partial class PurchaseWizardWindow : Window
         Values["referenceInvoiceNo"] = ReferenceInvoiceTextBox.Text.Trim();
         Values["purchaseDate"] = TransactionDateTimeHelper.ToStorageFromDatePicker(
             PurchaseDatePicker.SelectedDate,
-            TransactionDateTimeHelper.TryParseNullable(GetValue(Values, "purchaseDate")));
+            TransactionDateTimeHelper.TryParseNullable(GetStoredValue(Values, "purchaseDate")));
         Values["termDays"] = TermDaysTextBox.Text.Trim();
         Values["warehouse"] = location;
         Values["purchaseOrderNo"] = _linkedPoNo.Trim();
@@ -1034,16 +1118,19 @@ public partial class PurchaseWizardWindow : Window
 
         var addPayment = AddPaymentCheckBox.IsChecked == true;
         var paymentAmount = addPayment ? ParseDecimal(PaymentAmountTextBox.Text) : 0m;
-        if (addPayment && paymentAmount <= 0m && total > 0m)
+        if (!_isPaymentLocked)
         {
-            paymentAmount = total;
-            SetPaymentAmount(paymentAmount, false);
-        }
+            if (addPayment && paymentAmount <= 0m && total > 0m)
+            {
+                paymentAmount = total;
+                SetPaymentAmount(paymentAmount, false);
+            }
 
-        if (total > 0m && paymentAmount > total)
-        {
-            paymentAmount = total;
-            SetPaymentAmount(paymentAmount, true);
+            if (total > 0m && paymentAmount > total)
+            {
+                paymentAmount = total;
+                SetPaymentAmount(paymentAmount, true);
+            }
         }
 
         var paymentMethod = addPayment
@@ -1062,7 +1149,7 @@ public partial class PurchaseWizardWindow : Window
         var paymentDate = addPayment
             ? TransactionDateTimeHelper.ToStorageFromDatePicker(
                 PaymentDatePicker.SelectedDate ?? PurchaseDatePicker.SelectedDate,
-                TransactionDateTimeHelper.TryParseNullable(GetValue(Values, "paymentDate")))
+                TransactionDateTimeHelper.TryParseNullable(GetStoredValue(Values, "paymentDate")))
             : string.Empty;
 
         Values["addPayment"] = addPayment ? "true" : "false";
@@ -1088,7 +1175,15 @@ public partial class PurchaseWizardWindow : Window
             : paymentAmount > 0
                 ? "Partial"
                 : "Unpaid";
-        var existingPostingStatus = GetValue(Values, "postingStatus", "Draft");
+
+        if (_isPaymentLocked && _lockedPaymentSnapshot is not null)
+        {
+            foreach (var pair in _lockedPaymentSnapshot)
+            {
+                Values[pair.Key] = pair.Value;
+            }
+        }
+        var existingPostingStatus = GetStoredValue(Values, "postingStatus", "Draft");
         Values["postingStatus"] = existingPostingStatus.Equals("Posted", StringComparison.OrdinalIgnoreCase)
             ? "Posted"
             : "Draft";

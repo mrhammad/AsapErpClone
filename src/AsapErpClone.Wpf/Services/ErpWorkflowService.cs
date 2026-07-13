@@ -118,6 +118,25 @@ public sealed class ErpWorkflowService
             paymentDetails: paymentDetails);
     }
 
+    public string? RecordPurchaseReturnRefund(
+        string returnNo,
+        string purchaseNo,
+        decimal refundAmount,
+        DateTime settlementDate,
+        string settlementMethod,
+        string paymentAccountLabel)
+    {
+        _postingSetup.EnsureRequiredAccounts();
+        return _paymentJournal.TryCreatePurchaseReturnRefundVoucher(
+            returnNo,
+            purchaseNo,
+            refundAmount,
+            settlementDate,
+            settlementMethod,
+            paymentAccountLabel,
+            "purchase-returns");
+    }
+
     public void ApplySalesReturnStock(
         IReadOnlyList<DocumentLine> previousLines,
         IReadOnlyList<DocumentLine> currentLines,
@@ -909,7 +928,16 @@ public sealed class ErpWorkflowService
         var contactsSchema = _schemaCatalog.GetSchemaOrDefault("contacts", "Contacts");
         var contactsTable = _recordStore.Load(contactsSchema);
 
-        var row = FindRow(contactsTable, ("contactName", contactName));
+        DataRow? row = null;
+        foreach (DataRow candidate in contactsTable.Rows)
+        {
+            if (ContactPartyMatcher.MatchesContact(candidate, contactName))
+            {
+                row = candidate;
+                break;
+            }
+        }
+
         if (row is null)
         {
             row = contactsTable.NewRow();
@@ -956,7 +984,13 @@ public sealed class ErpWorkflowService
 
         _recordStore.Save(contactsSchema, contactsTable);
 
-        return $"{contactName}: {currentBalance:0.00} -> {nextBalance:0.00}";
+        var displayName = ContactPartyMatcher.ResolveBusinessDisplayName(row);
+        if (string.IsNullOrWhiteSpace(displayName))
+        {
+            displayName = contactName;
+        }
+
+        return $"{displayName}: {currentBalance:0.00} -> {nextBalance:0.00}";
     }
 
     private string AppendJournalVoucher(

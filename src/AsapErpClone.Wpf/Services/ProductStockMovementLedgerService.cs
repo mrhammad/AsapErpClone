@@ -205,6 +205,7 @@ public sealed class ProductStockMovementLedgerService
                         partyNotes,
                         QtyIn: baseQty,
                         QtyOut: 0,
+                        location,
                         createdBy);
                 }
 
@@ -235,6 +236,7 @@ public sealed class ProductStockMovementLedgerService
                 partyNotes,
                 QtyIn: qty,
                 QtyOut: 0,
+                warehouse,
                 createdBy);
         }
     }
@@ -285,6 +287,7 @@ public sealed class ProductStockMovementLedgerService
                         partyNotes,
                         QtyIn: 0,
                         QtyOut: baseQty,
+                        location,
                         createdBy);
                 }
 
@@ -315,6 +318,7 @@ public sealed class ProductStockMovementLedgerService
                 partyNotes,
                 QtyIn: 0,
                 QtyOut: qty,
+                warehouse,
                 createdBy);
         }
     }
@@ -334,9 +338,8 @@ public sealed class ProductStockMovementLedgerService
             foreach (var line in _documentLineStore.Load("sales-return-lines.json", returnNo)
                          .Where(line => SkuMatches(line.Sku, sku)))
             {
-                if (!MatchesLocation(
-                        string.IsNullOrWhiteSpace(line.Warehouse) ? warehouse : line.Warehouse!,
-                        locationFilter))
+                var location = string.IsNullOrWhiteSpace(line.Warehouse) ? warehouse : line.Warehouse!;
+                if (!MatchesLocation(location, locationFilter))
                 {
                     continue;
                 }
@@ -360,6 +363,7 @@ public sealed class ProductStockMovementLedgerService
                     $"{customer} (Return against {invoiceNo})",
                     QtyIn: baseQty,
                     QtyOut: 0,
+                    location,
                     createdBy);
             }
         }
@@ -370,7 +374,9 @@ public sealed class ProductStockMovementLedgerService
         var schema = _schemaCatalog.GetSchemaOrDefault("purchase-returns", "Purchase Returns");
         foreach (DataRow row in _recordStore.Load(schema).Rows)
         {
-            if (!ReadText(row, "status").Equals("Completed", StringComparison.OrdinalIgnoreCase))
+            // Stock is reduced when the return is saved. Status tracks cash settlement
+            // (Pending/Completed), so do not require Completed here.
+            if (ReadText(row, "status").Equals("Cancelled", StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -385,9 +391,8 @@ public sealed class ProductStockMovementLedgerService
             foreach (var line in _documentLineStore.Load("purchase-return-lines.json", returnNo)
                          .Where(line => SkuMatches(line.Sku, sku)))
             {
-                if (!MatchesLocation(
-                        string.IsNullOrWhiteSpace(line.Warehouse) ? warehouse : line.Warehouse!,
-                        locationFilter))
+                var location = string.IsNullOrWhiteSpace(line.Warehouse) ? warehouse : line.Warehouse!;
+                if (!MatchesLocation(location, locationFilter))
                 {
                     continue;
                 }
@@ -411,6 +416,7 @@ public sealed class ProductStockMovementLedgerService
                     $"{supplier} (Return against {billNo})",
                     QtyIn: 0,
                     QtyOut: baseQty,
+                    location,
                     createdBy);
             }
         }
@@ -465,6 +471,7 @@ public sealed class ProductStockMovementLedgerService
                     string.IsNullOrWhiteSpace(reason) ? adjustmentType : $"{adjustmentType} — {reason}",
                     QtyIn: isInbound ? Math.Abs(difference) : 0,
                     QtyOut: isInbound ? 0 : Math.Abs(difference),
+                    location,
                     createdBy);
             }
         }
@@ -506,6 +513,7 @@ public sealed class ProductStockMovementLedgerService
                         $"To {toLocation}{(string.IsNullOrWhiteSpace(notes) ? "" : $" — {notes}")}",
                         QtyIn: 0,
                         QtyOut: line.TransferQuantity,
+                        fromLocation,
                         createdBy);
                 }
 
@@ -519,6 +527,7 @@ public sealed class ProductStockMovementLedgerService
                         $"From {fromLocation}{(string.IsNullOrWhiteSpace(notes) ? "" : $" — {notes}")}",
                         QtyIn: line.TransferQuantity,
                         QtyOut: 0,
+                        toLocation,
                         createdBy);
                 }
             }
@@ -643,6 +652,24 @@ public sealed class ProductStockMovementLedgerService
         return ComputeNetQuantity(entries);
     }
 
+    public IReadOnlyDictionary<string, decimal> ComputeLedgerBalancesByLocation(string sku)
+    {
+        var balances = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in CollectEntries(sku.Trim(), locationFilter: null))
+        {
+            var location = entry.Location?.Trim();
+            if (string.IsNullOrWhiteSpace(location))
+            {
+                continue;
+            }
+
+            balances.TryGetValue(location, out var current);
+            balances[location] = current + entry.QtyIn - entry.QtyOut;
+        }
+
+        return balances;
+    }
+
     private static string BuildPurchasePartyNote(DataRow row)
     {
         var supplier = ReadText(row, "supplier");
@@ -747,5 +774,6 @@ public sealed class ProductStockMovementLedgerService
         string PartyNotes,
         decimal QtyIn,
         decimal QtyOut,
+        string Location,
         string CreatedByDisplay);
 }

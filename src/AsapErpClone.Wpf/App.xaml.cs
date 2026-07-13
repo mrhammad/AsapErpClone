@@ -25,6 +25,7 @@ public partial class App : Application
 
         InitializePersistence();
         EnsureBuiltInSuperAdminExists();
+        EnsureDefaultSqlSettingsSeeded();
         PresentLoginWindow();
     }
 
@@ -35,6 +36,17 @@ public partial class App : Application
         var schemaCatalog = configurationService.LoadSchemaCatalog();
         var bootstrap = new SystemUserBootstrapService(recordStore, schemaCatalog);
         bootstrap.EnsureSuperAdminExists();
+    }
+
+    private static void EnsureDefaultSqlSettingsSeeded()
+    {
+        var configurationService = new ConfigurationService(AppContext.BaseDirectory);
+        var recordStore = new JsonRecordStore(DataPersistenceRuntime.Options.AppName);
+        var schemaCatalog = configurationService.LoadSchemaCatalog();
+
+        // Seeds into MS SQL module tables (e.g. mod_settings_expiry_alerts) on any fresh database.
+        new LoadFormFeatureToggleService(recordStore, schemaCatalog).EnsureDefaultPersisted();
+        new ExpiryAlertSettingsService(recordStore, schemaCatalog).EnsureDefaultPersisted();
     }
 
     private static void InitializePersistence()

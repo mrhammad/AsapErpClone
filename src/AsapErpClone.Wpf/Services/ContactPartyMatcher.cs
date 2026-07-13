@@ -44,6 +44,41 @@ internal static class ContactPartyMatcher
     }
 
     /// <summary>
+    /// Preferred label on purchase/sales documents: business name when available.
+    /// </summary>
+    public static string ResolveBusinessDisplayName(DataRow row)
+    {
+        var businessName = ReadText(row, "businessName");
+        if (!string.IsNullOrWhiteSpace(businessName))
+        {
+            return businessName;
+        }
+
+        return ResolveGridName(row);
+    }
+
+    /// <summary>
+    /// Maps a stored party label (person or business) to the contact business display name.
+    /// </summary>
+    public static string ResolveBusinessDisplayName(DataTable contactsTable, string partyOnDocument)
+    {
+        if (string.IsNullOrWhiteSpace(partyOnDocument) || contactsTable.Rows.Count == 0)
+        {
+            return partyOnDocument?.Trim() ?? string.Empty;
+        }
+
+        foreach (DataRow row in contactsTable.Rows)
+        {
+            if (MatchesContact(row, partyOnDocument))
+            {
+                return ResolveBusinessDisplayName(row);
+            }
+        }
+
+        return partyOnDocument.Trim();
+    }
+
+    /// <summary>
     /// First + last name only (no company fallback).
     /// </summary>
     public static string ResolvePersonName(DataRow row)

@@ -1,4 +1,5 @@
 using System.Data;
+using System.Globalization;
 using AsapErpClone.Wpf.Models;
 
 namespace AsapErpClone.Wpf.Services;
@@ -88,7 +89,21 @@ public sealed class PaymentAccountLookupService
 
         try
         {
-            var table = _recordStore.Load(ResolvePaymentAccountSchema());
+            var schema = ResolvePaymentAccountSchema();
+            var table = _recordStore.Load(schema);
+            if (_schemaCatalog is not null)
+            {
+                try
+                {
+                    new PaymentAccountLedgerService(_recordStore, _schemaCatalog)
+                        .SyncStoredBalances(schema, table);
+                }
+                catch
+                {
+                    // Fall back to stored balance values when ledger sync fails.
+                }
+            }
+
             var rows = table.Rows.Cast<DataRow>().ToList();
             var accounts = rows
                 .Where(row => !activeOnly || IsActivePaymentAccount(row))
@@ -183,10 +198,25 @@ public sealed class PaymentAccountLookupService
         }
 
         var trimmed = displayLabel.Trim();
-        var inactiveSuffix = " (Inactive)";
+        const string inactiveSuffix = " (Inactive)";
         if (trimmed.EndsWith(inactiveSuffix, StringComparison.OrdinalIgnoreCase))
         {
-            return trimmed[..^inactiveSuffix.Length].Trim();
+            trimmed = trimmed[..^inactiveSuffix.Length].Trim();
+        }
+
+        // Strip trailing balance display, e.g. "Alfa Digital (5000.00)".
+        if (trimmed.EndsWith(')'))
+        {
+            var open = trimmed.LastIndexOf(" (", StringComparison.Ordinal);
+            if (open > 0)
+            {
+                var inside = trimmed[(open + 2)..^1].Trim();
+                if (decimal.TryParse(inside, NumberStyles.Number, CultureInfo.InvariantCulture, out _) ||
+                    decimal.TryParse(inside, NumberStyles.Number, CultureInfo.CurrentCulture, out _))
+                {
+                    return trimmed[..open].Trim();
+                }
+            }
         }
 
         return trimmed;
@@ -289,12 +319,37 @@ public sealed class PaymentAccountLookupService
             name = ReadText(row, "accountNumber");
         }
 
-        if (!activeOnly && !IsActivePaymentAccount(row))
+        if (string.IsNullOrWhiteSpace(name))
         {
-            return $"{name} (Inactive)";
+            return string.Empty;
         }
 
-        return name;
+        var balance = ReadBalance(row);
+        var label = $"{name} ({balance.ToString("0.00", CultureInfo.InvariantCulture)})";
+
+        if (!activeOnly && !IsActivePaymentAccount(row))
+        {
+            return $"{label} (Inactive)";
+        }
+
+        return label;
+    }
+
+    private static decimal ReadBalance(DataRow row)
+    {
+        var balanceText = ReadText(row, "balance");
+        if (string.IsNullOrWhiteSpace(balanceText))
+        {
+            balanceText = ReadText(row, "openingBalance", "0");
+        }
+
+        if (decimal.TryParse(balanceText, NumberStyles.Any, CultureInfo.InvariantCulture, out var balance) ||
+            decimal.TryParse(balanceText, NumberStyles.Any, CultureInfo.CurrentCulture, out balance))
+        {
+            return balance;
+        }
+
+        return 0m;
     }
 
     private static bool IsSelectableChartAccount(DataRow row)

@@ -36,6 +36,28 @@ public sealed class SqlSchemaMigrationRunner
         EnsureProductVariantsTable(connection);
         EnsurePosHeldSalesTable(connection);
         EnsureMigrationMarkersTable(connection);
+        SeedExpiryAlertSettings(connection);
+    }
+
+    private void SeedExpiryAlertSettings(SqlConnection connection)
+    {
+        var schema = _schemaCatalog.Modules.FirstOrDefault(module =>
+            module.Id.Equals(ExpiryAlertSettingsService.ModuleId, StringComparison.OrdinalIgnoreCase));
+        if (schema is null)
+        {
+            return;
+        }
+
+        SqlPersistenceHelpers.EnsureModuleTable(connection, schema);
+        var tableName = SqlPersistenceHelpers.ModuleTable(schema);
+        using var command = connection.CreateCommand();
+        command.CommandText = $@"
+IF OBJECT_ID(N'[dbo].[{tableName}]', N'U') IS NOT NULL
+   AND NOT EXISTS (SELECT 1 FROM [dbo].[{tableName}])
+BEGIN
+    INSERT INTO [dbo].[{tableName}] ([warningDays]) VALUES (N'30 days');
+END";
+        command.ExecuteNonQuery();
     }
 
     private static void EnsurePosHeldSalesTable(SqlConnection connection)

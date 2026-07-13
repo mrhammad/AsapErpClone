@@ -15,6 +15,9 @@ public partial class PurchaseReturnWizardWindow : Window
     private readonly JsonRecordStore _recordStore;
     private readonly ErpWorkflowService _workflowService;
     private readonly ReturnPostingService _returnPostingService;
+    private readonly PaymentAccountLookupService _paymentAccountLookup;
+    private readonly ModuleSchemaCatalog _schemaCatalog;
+    private readonly PurchaseReturnQuantityService _returnQuantityService;
     private readonly ModuleSchema _purchaseSchema = BuildPurchaseSchema();
     private readonly List<PurchaseOption> _purchaseOptions = [];
     private readonly ObservableCollection<ReturnLineItem> _returnLines = [];
@@ -38,12 +41,14 @@ public partial class PurchaseReturnWizardWindow : Window
         _lineStore = lineStore;
         _workflowService = workflowService;
         _recordStore = new JsonRecordStore("AsapErpClone");
-        var schemaCatalog = new ConfigurationService(AppContext.BaseDirectory).LoadSchemaCatalog();
-        _returnPostingService = new ReturnPostingService(_recordStore, schemaCatalog);
+        _schemaCatalog = new ConfigurationService(AppContext.BaseDirectory).LoadSchemaCatalog();
+        _returnPostingService = new ReturnPostingService(_recordStore, _schemaCatalog);
+        _paymentAccountLookup = new PaymentAccountLookupService(_recordStore, _schemaCatalog);
+        _returnQuantityService = new PurchaseReturnQuantityService(_recordStore, _lineStore, _schemaCatalog);
         HeaderTitleText.Text = isEditMode ? "Edit Purchase Return" : "Create Purchase Return";
         ReturnDatePicker.SelectedDate = DateTime.Today;
         ReturnItemsGrid.ItemsSource = _returnLines;
-        LoadSettlementAccounts();
+        _paymentAccountLookup.BindPaymentAccountComboBox(SettlementAccountComboBox);
         SettlementMethodComboBox.SelectedIndex = 0;
         RecordSettlementCheckBox.IsChecked = false;
         SettlementPanel.IsEnabled = false;
@@ -86,6 +91,7 @@ public partial class PurchaseReturnWizardWindow : Window
                     Supplier = ReadRowText(row, "supplier"),
                     PurchaseDate = ParseDate(ReadRowText(row, "purchaseDate")),
                     GrandTotal = ReadDecimal(row, "grandTotal"),
+                    PaidAmount = ReadDecimal(row, "paymentAmount"),
                     PaymentStatus = ReadRowText(row, "paymentStatus", "Unpaid"),
                     Warehouse = ReadRowText(row, "warehouse", "Main Warehouse")
                 });
@@ -136,8 +142,9 @@ public partial class PurchaseReturnWizardWindow : Window
 
         if (!string.IsNullOrWhiteSpace(_loadedSettlementAccount))
         {
-            SettlementAccountComboBox.Text = _loadedSettlementAccount;
-            SelectComboByText(SettlementAccountComboBox, _loadedSettlementAccount);
+            _paymentAccountLookup.BindPaymentAccountComboBox(
+                SettlementAccountComboBox,
+                _loadedSettlementAccount);
         }
 
         SettlementReferenceTextBox.Text = GetValue(values, "settlementReference");
@@ -212,6 +219,11 @@ public partial class PurchaseReturnWizardWindow : Window
             }
         }
 
+        var excludeReturnNo = _isEditMode ? ReturnNoTextBox.Text.Trim() : null;
+        var returnedByLine = _returnQuantityService.LoadReturnedQuantitiesByLineKey(
+            selectedPurchase.PurchaseNo,
+            excludeReturnNo);
+
         foreach (var line in sourceLines.OrderBy(item => item.LineNo))
         {
             if (line.Quantity <= 0)
@@ -219,20 +231,30 @@ public partial class PurchaseReturnWizardWindow : Window
                 continue;
             }
 
+            var productName = string.IsNullOrWhiteSpace(line.ProductName) ? line.Sku : line.ProductName;
+            var lineKey = PurchaseReturnQuantityService.BuildLineKey(line.Sku, productName);
+            var alreadyReturned = returnedByLine.GetValueOrDefault(lineKey);
+            var remaining = Math.Max(0, line.Quantity - alreadyReturned);
+
             _returnLines.Add(new ReturnLineItem
             {
                 LineNo = _returnLines.Count + 1,
                 Sku = line.Sku,
-                ProductName = string.IsNullOrWhiteSpace(line.ProductName) ? line.Sku : line.ProductName,
+                ProductName = productName,
                 PurchasedQty = line.Quantity,
+                AlreadyReturnedQty = alreadyReturned,
+                RemainingQty = remaining,
                 ReturnQty = 0,
                 Rate = line.UnitPrice > 0 ? line.UnitPrice : line.UnitCost
             });
         }
 
+        var fullyReturnedCount = _returnLines.Count(item => item.RemainingQty <= 0);
         PurchaseSummaryText.Text = _returnLines.Count == 0
             ? $"Purchase {selectedPurchase.PurchaseNo} has no item lines."
-            : $"Purchase {selectedPurchase.PurchaseNo} | Supplier: {selectedPurchase.Supplier} | Purchased lines: {_returnLines.Count}";
+            : fullyReturnedCount == _returnLines.Count
+                ? $"Purchase {selectedPurchase.PurchaseNo} | Supplier: {selectedPurchase.Supplier} | All items are already fully returned."
+                : $"Purchase {selectedPurchase.PurchaseNo} | Supplier: {selectedPurchase.Supplier} | Lines: {_returnLines.Count} | Available to return: {_returnLines.Count - fullyReturnedCount}";
     }
 
     private void ApplyExistingReturnLines(string returnNo)
@@ -297,9 +319,9 @@ public partial class PurchaseReturnWizardWindow : Window
                 line.ReturnQty = 0;
             }
 
-            if (line.ReturnQty > line.PurchasedQty)
+            if (line.ReturnQty > line.RemainingQty)
             {
-                line.ReturnQty = line.PurchasedQty;
+                line.ReturnQty = line.RemainingQty;
             }
 
             if (line.Rate < 0)
@@ -336,12 +358,16 @@ public partial class PurchaseReturnWizardWindow : Window
     private void UpdateSettlementUiState()
     {
         var returnAmount = CalculateReturnAmount();
-        var pending = Math.Max(returnAmount - _loadedSettledAmount, 0m);
-        PendingBalanceText.Text = $"Pending balance for this return: Rs. {pending:0.00}";
+        var purchasePaid = (PurchaseComboBox.SelectedItem as PurchaseOption)?.PaidAmount ?? 0m;
+        var cashRefundDue = PurchaseReturnBalanceService.GetCashRefundDue(returnAmount, purchasePaid);
+        var pendingCash = Math.Max(cashRefundDue - _loadedSettledAmount, 0m);
+        PendingBalanceText.Text = cashRefundDue <= 0.01m
+            ? "No cash settlement needed (unpaid purchase — return clears the payable)."
+            : $"Pending cash refund for this return: Rs. {pendingCash:0.00}";
 
-        var isFullySettled = returnAmount > 0 && pending <= 0.01m;
-        RecordSettlementCheckBox.IsEnabled = !isFullySettled;
-        if (isFullySettled)
+        var isFullySettled = returnAmount > 0 && pendingCash <= 0.01m;
+        RecordSettlementCheckBox.IsEnabled = !isFullySettled && cashRefundDue > 0.01m;
+        if (isFullySettled || cashRefundDue <= 0.01m)
         {
             RecordSettlementCheckBox.IsChecked = false;
             SettlementPanel.IsEnabled = false;
@@ -350,12 +376,12 @@ public partial class PurchaseReturnWizardWindow : Window
         if (RecordSettlementCheckBox.IsChecked == true &&
             string.IsNullOrWhiteSpace(SettlementAmountTextBox.Text))
         {
-            SettlementAmountTextBox.Text = pending.ToString("0.00", CultureInfo.InvariantCulture);
+            SettlementAmountTextBox.Text = pendingCash.ToString("0.00", CultureInfo.InvariantCulture);
         }
 
         var status = _isEditMode && RecordSettlementCheckBox.IsChecked != true
             ? _loadedSettlementStatus
-            : ResolveSettlementStatus(_loadedSettledAmount, returnAmount);
+            : ResolveSettlementStatus(_loadedSettledAmount, returnAmount, purchasePaid);
         PendingBalanceText.Text += $"  |  Status: {status}";
 
         SaveButton.Content = RecordSettlementCheckBox.IsChecked == true
@@ -366,77 +392,14 @@ public partial class PurchaseReturnWizardWindow : Window
     private decimal CalculateReturnAmount() =>
         _returnLines.Where(line => line.ReturnQty > 0).Sum(line => line.ReturnQty * line.Rate);
 
-    private static string ResolveSettlementStatus(decimal settledAmount, decimal returnAmount)
-    {
-        if (returnAmount <= 0 || settledAmount <= 0)
-        {
-            return "Pending Settlement";
-        }
+    private static string ResolveSettlementStatus(decimal settledAmount, decimal returnAmount) =>
+        ResolveSettlementStatus(settledAmount, returnAmount, purchasePaidAmount: 0m);
 
-        if (settledAmount + 0.01m >= returnAmount)
-        {
-            return "Completed";
-        }
-
-        return "Partially Settled";
-    }
-
-    private void LoadSettlementAccounts()
-    {
-        var options = new List<string> { "-- Select Payment Account --" };
-        try
-        {
-            var configurationService = new ConfigurationService(AppContext.BaseDirectory);
-            var schemaCatalog = configurationService.LoadSchemaCatalog();
-            var chartSchema = schemaCatalog.GetSchemaOrDefault("accounting-chart-of-accounts", "Chart of Accounts");
-            var chartTable = _recordStore.Load(chartSchema);
-
-            options.AddRange(chartTable.Rows
-                .Cast<DataRow>()
-                .Where(IsSelectableChartAccount)
-                .Select(FormatChartAccountLabel)
-                .Where(label => !string.IsNullOrWhiteSpace(label))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(label => label, StringComparer.OrdinalIgnoreCase));
-        }
-        catch
-        {
-            // Keep placeholder if chart of accounts cannot be loaded.
-        }
-
-        SettlementAccountComboBox.ItemsSource = options;
-        if (SettlementAccountComboBox.SelectedIndex < 0)
-        {
-            SettlementAccountComboBox.SelectedIndex = 0;
-        }
-    }
-
-    private static bool IsSelectableChartAccount(DataRow row)
-    {
-        var accountName = ReadRowText(row, "accountName");
-        if (string.IsNullOrWhiteSpace(accountName))
-        {
-            return false;
-        }
-
-        var status = ReadRowText(row, "status", "Active");
-        if (!status.Equals("Active", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        var accountClass = ReadRowText(row, "accountClass", "Detail Account");
-        return !accountClass.Contains("Header", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static string FormatChartAccountLabel(DataRow row)
-    {
-        var accountCode = ReadRowText(row, "accountCode");
-        var accountName = ReadRowText(row, "accountName");
-        return string.IsNullOrWhiteSpace(accountCode)
-            ? accountName
-            : $"{accountName} ({accountCode})";
-    }
+    private static string ResolveSettlementStatus(
+        decimal settledAmount,
+        decimal returnAmount,
+        decimal purchasePaidAmount) =>
+        PurchaseReturnBalanceService.ResolveSettlementStatus(settledAmount, returnAmount, purchasePaidAmount);
 
     private static void SelectComboByText(ComboBox comboBox, string value)
     {
@@ -488,6 +451,20 @@ public partial class PurchaseReturnWizardWindow : Window
             return;
         }
 
+        foreach (var line in selectedLines)
+        {
+            if (line.ReturnQty > line.RemainingQty + 0.0001m)
+            {
+                MessageBox.Show(
+                    this,
+                    $"Return quantity for '{line.ProductName}' cannot exceed available qty {line.RemainingQty:0.##}.",
+                    "Validation",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return;
+            }
+        }
+
         var returnAmount = selectedLines.Sum(line => line.ReturnQty * line.Rate);
         if (returnAmount <= 0)
         {
@@ -526,6 +503,30 @@ public partial class PurchaseReturnWizardWindow : Window
                 return;
             }
 
+            // Settlement is a cash refund against amounts already paid on the purchase.
+            var maxRefundable = Math.Max(selectedPurchase.PaidAmount, 0m);
+            if (maxRefundable <= 0.01m)
+            {
+                MessageBox.Show(
+                    this,
+                    "This purchase is unpaid, so there is no cash refund to settle. Save the return without settlement — it will clear the supplier payable for the returned amount.",
+                    "Validation",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return;
+            }
+
+            if (settlementAmountThisSave > maxRefundable + 0.01m)
+            {
+                MessageBox.Show(
+                    this,
+                    $"Settlement cannot exceed the paid amount on purchase {selectedPurchase.PurchaseNo} (Rs. {maxRefundable:0.00}).",
+                    "Validation",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                return;
+            }
+
             var settlementMethod = SettlementMethodComboBox.Text.Trim();
             if (string.IsNullOrWhiteSpace(settlementMethod) ||
                 settlementMethod.Equals("Select Payment Method", StringComparison.OrdinalIgnoreCase))
@@ -534,16 +535,16 @@ public partial class PurchaseReturnWizardWindow : Window
                 return;
             }
 
-            var settlementAccount = SettlementAccountComboBox.Text.Trim();
-            if (string.IsNullOrWhiteSpace(settlementAccount) ||
-                settlementAccount.StartsWith("-- Select", StringComparison.OrdinalIgnoreCase))
+            var settlementAccount = SettlementAccountComboBox.SelectedItem?.ToString()?.Trim()
+                ?? SettlementAccountComboBox.Text.Trim();
+            if (PaymentAccountLookupService.IsPlaceholderAccount(settlementAccount))
             {
                 MessageBox.Show(this, "Select a payment account.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
             Values["settlementMethod"] = settlementMethod;
-            Values["settlementAccount"] = settlementAccount;
+            Values["settlementAccount"] = PaymentAccountLookupService.ExtractAccountName(settlementAccount);
             Values["settlementReference"] = SettlementReferenceTextBox.Text.Trim();
             Values["lastSettlementDate"] = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         }
@@ -555,7 +556,10 @@ public partial class PurchaseReturnWizardWindow : Window
         }
 
         Values["settledAmount"] = totalSettledAmount.ToString("0.00", CultureInfo.InvariantCulture);
-        Values["settlementStatus"] = ResolveSettlementStatus(totalSettledAmount, returnAmount);
+        Values["settlementStatus"] = ResolveSettlementStatus(
+            totalSettledAmount,
+            returnAmount,
+            selectedPurchase.PaidAmount);
         Values["status"] = Values["settlementStatus"].Equals("Completed", StringComparison.OrdinalIgnoreCase)
             ? "Completed"
             : "Pending";
@@ -650,13 +654,35 @@ public partial class PurchaseReturnWizardWindow : Window
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
             }
+
+            try
+            {
+                new PurchaseReturnBalanceService(_recordStore, _schemaCatalog).ApplyReturnDelta(
+                    selectedPurchase.PurchaseNo,
+                    returnNo,
+                    returnBalanceDelta);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    this,
+                    $"Return saved, but purchase balance could not be updated: {ex.Message}",
+                    "Purchase Balance",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
         }
 
         _previousReturnAmount = returnAmount;
 
         if (settlementAmountThisSave > 0)
         {
-            ProcessPurchaseRefund(selectedPurchase.PurchaseNo, returnNo, settlementAmountThisSave);
+            ProcessPurchaseRefund(
+                selectedPurchase.PurchaseNo,
+                returnNo,
+                settlementAmountThisSave,
+                Values["settlementMethod"] ?? string.Empty,
+                Values["settlementAccount"] ?? string.Empty);
         }
 
         var message = settlementAmountThisSave > 0
@@ -668,7 +694,12 @@ public partial class PurchaseReturnWizardWindow : Window
         this.CloseWithResult(true);
     }
 
-    private void ProcessPurchaseRefund(string purchaseNo, string returnNo, decimal settlementAmount)
+    private void ProcessPurchaseRefund(
+        string purchaseNo,
+        string returnNo,
+        decimal settlementAmount,
+        string settlementMethod,
+        string paymentAccount)
     {
         var refundDelta = settlementAmount;
         if (refundDelta <= 0)
@@ -718,15 +749,34 @@ public partial class PurchaseReturnWizardWindow : Window
         if (purchaseRow.Table.Columns.Contains("notes"))
         {
             var existingNotes = ReadRowText(purchaseRow, "notes");
-            var refundNote = refundDelta >= 0
-                ? $"Refund {refundDelta:0.00} processed via purchase return {returnNo} on {DateTime.Today:yyyy-MM-dd}."
-                : $"Refund adjustment {Math.Abs(refundDelta):0.00} reversed via purchase return {returnNo} on {DateTime.Today:yyyy-MM-dd}.";
+            var refundNote =
+                $"Refund {refundDelta:0.00} via {settlementMethod} ({paymentAccount}) processed via purchase return {returnNo} on {DateTime.Today:yyyy-MM-dd}.";
             purchaseRow["notes"] = string.IsNullOrWhiteSpace(existingNotes)
                 ? refundNote
                 : $"{existingNotes}{Environment.NewLine}{refundNote}";
         }
 
         _recordStore.Save(_purchaseSchema, purchasesTable);
+
+        try
+        {
+            _workflowService.RecordPurchaseReturnRefund(
+                returnNo,
+                purchaseNo,
+                refundDelta,
+                DateTime.Today,
+                settlementMethod,
+                paymentAccount);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                this,
+                $"Return settlement saved, but cash/bank GL posting failed: {ex.Message}",
+                "Settlement Posting",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
     }
 
     private static string GetValue(IDictionary<string, string> values, string key, string fallback = "")
@@ -803,6 +853,7 @@ public partial class PurchaseReturnWizardWindow : Window
         public string Supplier { get; init; } = string.Empty;
         public DateTime? PurchaseDate { get; init; }
         public decimal GrandTotal { get; init; }
+        public decimal PaidAmount { get; init; }
         public string PaymentStatus { get; init; } = "Unpaid";
         public string Warehouse { get; init; } = "Main Warehouse";
 
@@ -823,6 +874,8 @@ public partial class PurchaseReturnWizardWindow : Window
         public string Sku { get; set; } = string.Empty;
         public string ProductName { get; set; } = string.Empty;
         public decimal PurchasedQty { get; set; }
+        public decimal AlreadyReturnedQty { get; set; }
+        public decimal RemainingQty { get; set; }
         public decimal ReturnQty { get; set; }
         public decimal Rate { get; set; }
     }

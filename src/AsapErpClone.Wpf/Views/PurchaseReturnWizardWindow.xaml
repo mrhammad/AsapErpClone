@@ -97,9 +97,11 @@
                                 <DataGridTextColumn Header="#" Binding="{Binding LineNo}" Width="54" IsReadOnly="True" />
                                 <DataGridTextColumn Header="Product" Binding="{Binding ProductName}" Width="2*" IsReadOnly="True" />
                                 <DataGridTextColumn Header="SKU" Binding="{Binding Sku}" Width="150" IsReadOnly="True" />
-                                <DataGridTextColumn Header="Purchased Qty" Binding="{Binding PurchasedQty, StringFormat={}{0:0.##}}" Width="130" IsReadOnly="True" />
-                                <DataGridTextColumn Header="Return Qty" Binding="{Binding ReturnQty, UpdateSourceTrigger=PropertyChanged}" Width="120" />
-                                <DataGridTextColumn Header="Rate" Binding="{Binding Rate, UpdateSourceTrigger=PropertyChanged}" Width="120" />
+                                <DataGridTextColumn Header="Purchased Qty" Binding="{Binding PurchasedQty, StringFormat={}{0:0.##}}" Width="100" IsReadOnly="True" />
+                                <DataGridTextColumn Header="Returned" Binding="{Binding AlreadyReturnedQty, StringFormat={}{0:0.##}}" Width="90" IsReadOnly="True" />
+                                <DataGridTextColumn Header="Available" Binding="{Binding RemainingQty, StringFormat={}{0:0.##}}" Width="90" IsReadOnly="True" />
+                                <DataGridTextColumn Header="Return Qty" Binding="{Binding ReturnQty, UpdateSourceTrigger=PropertyChanged}" Width="100" />
+                                <DataGridTextColumn Header="Rate" Binding="{Binding Rate, UpdateSourceTrigger=PropertyChanged}" Width="100" />
                                 <DataGridTemplateColumn Header="Total" Width="120" IsReadOnly="True">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
