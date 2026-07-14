@@ -49,23 +49,10 @@ public sealed class ChartOfAccountLedgerService
     private ChartOfAccountLedgerResult BuildFromLinkedPaymentAccounts(string chartAccountName, decimal openingBalance)
     {
         var lines = new List<ChartOfAccountLedgerLine>();
-        var runningBalance = openingBalance;
-
-        lines.Add(new ChartOfAccountLedgerLine
-        {
-            OccurredAt = DateTime.Today.AddYears(-10),
-            DateDisplay = TransactionDateTimeHelper.FormatDisplay(DateTime.Today.AddYears(-10)),
-            Type = "OPENING",
-            Counterparty = "Chart of Accounts",
-            Description = "Opening balance",
-            Debit = 0,
-            Credit = openingBalance,
-            RunningBalance = runningBalance
-        });
-
         var paymentSchema = _schemaCatalog.GetSchemaOrDefault("accounting-payment-accounts", "Payment Accounts");
         var paymentTable = _recordStore.Load(paymentSchema);
         var transactionLines = new List<(DateTime OccurredAt, string PaymentAccount, PaymentAccountLedgerLine Line)>();
+        var paymentOpeningTotal = 0m;
 
         foreach (DataRow paymentRow in paymentTable.Rows)
         {
@@ -75,6 +62,8 @@ public sealed class ChartOfAccountLedgerService
                 continue;
             }
 
+            paymentOpeningTotal += ReadDecimal(paymentRow, "openingBalance");
+
             var paymentValues = paymentSchema.Fields.ToDictionary(
                 field => field.Key,
                 field => ReadText(paymentRow, field.Key),
@@ -83,6 +72,8 @@ public sealed class ChartOfAccountLedgerService
             var paymentAccountName = ReadText(paymentRow, "accountName");
             foreach (var line in ledger.Lines)
             {
+                // Payment-account OPENING rows are consolidated into the chart OPENING
+                // line below (avoid double-counting).
                 if (line.Type.Equals("OPENING", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
@@ -91,6 +82,23 @@ public sealed class ChartOfAccountLedgerService
                 transactionLines.Add((line.OccurredAt, paymentAccountName, line));
             }
         }
+
+        // Prefer payment-account openings when present; otherwise keep the chart opening
+        // (must not be wiped when payment accounts were added with opening 0).
+        var effectiveOpening = paymentOpeningTotal != 0m ? paymentOpeningTotal : openingBalance;
+        var runningBalance = effectiveOpening;
+
+        lines.Add(new ChartOfAccountLedgerLine
+        {
+            OccurredAt = DateTime.Today.AddYears(-10),
+            DateDisplay = TransactionDateTimeHelper.FormatDisplay(DateTime.Today.AddYears(-10)),
+            Type = "OPENING",
+            Counterparty = "Chart of Accounts",
+            Description = "Opening balance",
+            Debit = 0,
+            Credit = effectiveOpening,
+            RunningBalance = runningBalance
+        });
 
         foreach (var entry in transactionLines.OrderBy(item => item.OccurredAt))
         {

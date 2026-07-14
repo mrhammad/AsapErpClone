@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     private static readonly CurrencyDisplayConverter CurrencyDisplayValueConverter = new();
     private static readonly TrueStringVisibilityConverter TrueStringVisibilityConverter = new();
     private static readonly PostedDocumentDeleteVisibilityConverter PostedDocumentDeleteVisibilityConverter = new();
+    private static readonly PurchaseReturnBadgeVisibilityConverter PurchaseReturnBadgeVisibilityConverter = new();
     private static readonly ContactPrefixSettings DefaultContactPrefixes = new("Cust", "Sup");
 
     private readonly ConfigurationService _configurationService;
@@ -413,7 +414,22 @@ public partial class MainWindow : Window
         window.Activate();
     }
 
-    private static bool? ShowAsModelessDialog(Window window) => ModelessDialogRunner.Show(window);
+    private bool? ShowAsModelessDialog(Window window)
+    {
+        var result = ModelessDialogRunner.Show(window);
+        if (IsVisible)
+        {
+            if (WindowState == WindowState.Minimized)
+            {
+                WindowState = WindowState.Normal;
+            }
+
+            Activate();
+            Focus();
+        }
+
+        return result;
+    }
 
     private void LoadNavigationTree(string? preferredModuleId = null)
     {
@@ -3421,7 +3437,16 @@ public partial class MainWindow : Window
                 continue;
             }
 
-            if (ReadDecimal(chartRow, "openingBalance", 0m) == linkedOpening)
+            var currentOpening = ReadDecimal(chartRow, "openingBalance", 0m);
+            // Payment accounts created for purchases/sales often start with opening 0.
+            // Never wipe an existing chart opening just because linked payment accounts
+            // have no opening of their own.
+            if (linkedOpening == 0m && currentOpening != 0m)
+            {
+                continue;
+            }
+
+            if (currentOpening == linkedOpening)
             {
                 continue;
             }
@@ -4639,22 +4664,24 @@ public partial class MainWindow : Window
             _selectedTable.Columns.Add("status", typeof(string));
         }
 
-        Dictionary<string, decimal> purchasePaidByNo;
+        Dictionary<string, (decimal Total, decimal Paid)> purchaseAmountsByNo;
         try
         {
             var purchasesSchema = _schemaCatalog.GetSchemaOrDefault("purchases-list", "Purchases");
             var purchasesTable = _recordStore.Load(purchasesSchema);
-            purchasePaidByNo = purchasesTable.Rows.Cast<DataRow>()
+            purchaseAmountsByNo = purchasesTable.Rows.Cast<DataRow>()
                 .Where(row => !string.IsNullOrWhiteSpace(ReadRowText(row, "purchaseNo")))
                 .GroupBy(row => ReadRowText(row, "purchaseNo"), StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(
                     group => group.Key,
-                    group => ReadDecimal(group.First(), "paymentAmount", 0),
+                    group => (
+                        Total: ReadDecimal(group.First(), "grandTotal", 0),
+                        Paid: ReadDecimal(group.First(), "paymentAmount", 0)),
                     StringComparer.OrdinalIgnoreCase);
         }
         catch
         {
-            purchasePaidByNo = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+            purchaseAmountsByNo = new Dictionary<string, (decimal Total, decimal Paid)>(StringComparer.OrdinalIgnoreCase);
         }
 
         var changed = false;
@@ -4663,12 +4690,13 @@ public partial class MainWindow : Window
             var returnAmount = ReadDecimal(row, "returnAmount", 0);
             var settledAmount = ReadDecimal(row, "settledAmount", 0);
             var purchaseNo = ReadRowText(row, "referenceBill");
-            purchasePaidByNo.TryGetValue(purchaseNo, out var paidAmount);
+            var amounts = purchaseAmountsByNo.GetValueOrDefault(purchaseNo);
 
             var settlementStatus = PurchaseReturnBalanceService.ResolveSettlementStatus(
                 settledAmount,
                 returnAmount,
-                paidAmount);
+                amounts.Total,
+                amounts.Paid);
 
             if (_selectedTable.Columns.Contains("settlementStatus") &&
                 !ReadRowText(row, "settlementStatus").Equals(settlementStatus, StringComparison.OrdinalIgnoreCase))
@@ -6819,9 +6847,37 @@ public partial class MainWindow : Window
 
     private static DataTemplate BuildPurchaseNumberTemplate()
     {
-        var stack = new FrameworkElementFactory(typeof(StackPanel));
-        stack.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
-        stack.SetValue(StackPanel.VerticalAlignmentProperty, VerticalAlignment.Bottom);
+        var root = new FrameworkElementFactory(typeof(StackPanel));
+        root.SetValue(StackPanel.OrientationProperty, Orientation.Vertical);
+        root.SetValue(StackPanel.VerticalAlignmentProperty, VerticalAlignment.Center);
+
+        var returnBadge = new FrameworkElementFactory(typeof(Border));
+        returnBadge.SetValue(Border.BackgroundProperty, new SolidColorBrush(Color.FromRgb(254, 226, 226)));
+        returnBadge.SetValue(Border.BorderBrushProperty, new SolidColorBrush(Color.FromRgb(248, 113, 113)));
+        returnBadge.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+        returnBadge.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
+        returnBadge.SetValue(Border.PaddingProperty, new Thickness(3, 0, 3, 0));
+        returnBadge.SetValue(Border.MarginProperty, new Thickness(0, 0, 0, 2));
+        returnBadge.SetValue(Border.HorizontalAlignmentProperty, HorizontalAlignment.Left);
+        returnBadge.SetValue(Border.ToolTipProperty, "Purchase return recorded");
+        returnBadge.SetBinding(
+            Border.VisibilityProperty,
+            new Binding(".")
+            {
+                Converter = PurchaseReturnBadgeVisibilityConverter
+            });
+
+        var returnBadgeText = new FrameworkElementFactory(typeof(TextBlock));
+        returnBadgeText.SetValue(TextBlock.TextProperty, "R");
+        returnBadgeText.SetValue(TextBlock.FontSizeProperty, 10.0);
+        returnBadgeText.SetValue(TextBlock.FontWeightProperty, FontWeights.Bold);
+        returnBadgeText.SetValue(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromRgb(185, 28, 28)));
+        returnBadgeText.SetValue(TextBlock.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+        returnBadge.AppendChild(returnBadgeText);
+
+        var row = new FrameworkElementFactory(typeof(StackPanel));
+        row.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
+        row.SetValue(StackPanel.VerticalAlignmentProperty, VerticalAlignment.Bottom);
 
         var purchaseNoText = new FrameworkElementFactory(typeof(TextBlock));
         purchaseNoText.SetBinding(TextBlock.TextProperty, new Binding("[purchaseNo]"));
@@ -6846,9 +6902,11 @@ public partial class MainWindow : Window
         poStyle.Triggers.Add(hideTrigger);
         poText.SetValue(TextBlock.StyleProperty, poStyle);
 
-        stack.AppendChild(purchaseNoText);
-        stack.AppendChild(poText);
-        return new DataTemplate { VisualTree = stack };
+        row.AppendChild(purchaseNoText);
+        row.AppendChild(poText);
+        root.AppendChild(returnBadge);
+        root.AppendChild(row);
+        return new DataTemplate { VisualTree = root };
     }
 
     private static Style CreateRightAlignedTextStyle()
@@ -7257,24 +7315,6 @@ public partial class MainWindow : Window
         panel.AppendChild(GridActionButtonFactory.CreateDeleteButton(
             new RoutedEventHandler(RowDeleteButton_OnClick),
             postedHideStyle));
-
-        var returnIndicator = GridActionButtonFactory.CreateIconButton(
-            "\uE72A",
-            "Purchase return recorded",
-            99, 102, 241,
-            79, 70, 229,
-            new RoutedEventHandler(RowViewPurchaseReturnsButton_OnClick));
-        var returnStyle = new Style(typeof(Button));
-        returnStyle.Setters.Add(new Setter(Button.VisibilityProperty, Visibility.Collapsed));
-        var returnVisibleTrigger = new DataTrigger
-        {
-            Binding = new Binding($"[{PurchaseReturnBalanceService.HasReturnFlagColumn}]"),
-            Value = "Yes"
-        };
-        returnVisibleTrigger.Setters.Add(new Setter(Button.VisibilityProperty, Visibility.Visible));
-        returnStyle.Triggers.Add(returnVisibleTrigger);
-        returnIndicator.SetValue(FrameworkElement.StyleProperty, returnStyle);
-        panel.AppendChild(returnIndicator);
 
         AppendPaymentActionButtons(panel, RowRecordPurchasePaymentButton_OnClick, RowApprovePaymentButton_OnClick, RowRejectPaymentButton_OnClick);
         return new DataTemplate { VisualTree = panel };

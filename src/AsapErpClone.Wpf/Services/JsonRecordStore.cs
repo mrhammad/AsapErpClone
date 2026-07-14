@@ -107,19 +107,49 @@ public sealed class JsonRecordStore : IModuleRecordStore
         command.CommandText = $"SELECT * FROM [dbo].[{tableName}] ORDER BY [Id]";
         {
             using var reader = command.ExecuteReader();
+
+            // Map schema fields to reader ordinals, then include every remaining SQL column
+            // as well. Callers sometimes load a module with a reduced ad-hoc schema (e.g.
+            // supplier dropdowns); because loaded tables are cached per storage file, a
+            // reduced load must never produce a table that is missing other fields —
+            // otherwise those fields resurface as empty strings and can be persisted back,
+            // wiping stored data (e.g. contact opening balances).
+            var mappedOrdinals = new HashSet<int>();
+            var columnByOrdinal = new List<(int Ordinal, string ColumnKey)>();
+            foreach (var field in schema.Fields)
+            {
+                var columnName = SqlPersistenceHelpers.ToSqlIdentifier(field.Key);
+                if (TryGetReaderOrdinal(reader, columnName, out var ordinal))
+                {
+                    mappedOrdinals.Add(ordinal);
+                    columnByOrdinal.Add((ordinal, field.Key));
+                }
+            }
+
+            for (var ordinal = 0; ordinal < reader.FieldCount; ordinal++)
+            {
+                if (mappedOrdinals.Contains(ordinal))
+                {
+                    continue;
+                }
+
+                var columnName = reader.GetName(ordinal);
+                if (columnName.Equals("Id", StringComparison.OrdinalIgnoreCase) ||
+                    table.Columns.Contains(columnName))
+                {
+                    continue;
+                }
+
+                table.Columns.Add(columnName, typeof(string));
+                columnByOrdinal.Add((ordinal, columnName));
+            }
+
             while (reader.Read())
             {
                 var row = table.NewRow();
-                foreach (var field in schema.Fields)
+                foreach (var (ordinal, columnKey) in columnByOrdinal)
                 {
-                    var columnName = SqlPersistenceHelpers.ToSqlIdentifier(field.Key);
-                    if (!TryGetReaderOrdinal(reader, columnName, out var ordinal))
-                    {
-                        row[field.Key] = string.Empty;
-                        continue;
-                    }
-
-                    row[field.Key] = reader.IsDBNull(ordinal)
+                    row[columnKey] = reader.IsDBNull(ordinal)
                         ? string.Empty
                         : Convert.ToString(reader.GetValue(ordinal), CultureInfo.InvariantCulture) ?? string.Empty;
                 }

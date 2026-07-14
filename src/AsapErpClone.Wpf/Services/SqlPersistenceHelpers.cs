@@ -315,12 +315,14 @@ END CATCH;";
                 continue;
             }
 
-            var businessKey = ModuleRowDeduplicator.GetBusinessKeyField(schema);
-            var businessKeySql = string.IsNullOrWhiteSpace(businessKey)
-                ? null
-                : $"[{ToSqlIdentifier(businessKey)}]";
-            var partitionSql = businessKeySql ?? "[Id]";
-            var duplicateGuard = businessKeySql is null
+            var businessKeys = ModuleRowDeduplicator.GetBusinessKeyFields(schema);
+            var businessKeyColumns = businessKeys
+                .Select(key => $"[{ToSqlIdentifier(key)}]")
+                .ToList();
+            var partitionSql = businessKeyColumns.Count == 0
+                ? "[Id]"
+                : string.Join(", ", businessKeyColumns);
+            var duplicateGuard = businessKeyColumns.Count == 0
                 ? $@"NOT EXISTS (
         SELECT 1
         FROM [dbo].[{targetTable}] AS target
@@ -328,9 +330,8 @@ END CATCH;";
                 : $@"NOT EXISTS (
         SELECT 1
         FROM [dbo].[{targetTable}] AS target
-        WHERE target.{businessKeySql} = source.{businessKeySql}
-          AND source.{businessKeySql} IS NOT NULL
-          AND LTRIM(RTRIM(source.{businessKeySql})) <> '')";
+        WHERE {string.Join(" AND ", businessKeyColumns.Select(column => $"ISNULL(target.{column}, '') = ISNULL(source.{column}, '')"))}
+          AND {string.Join(" + ", businessKeyColumns.Select(column => $"ISNULL(LTRIM(RTRIM(source.{column})), '')"))} <> '')";
 
             using var command = connection.CreateCommand();
             command.CommandText = $@"
@@ -371,24 +372,27 @@ WHERE source.[RowRank] = 1
 
     private static void DedupeSqlModuleTable(SqlConnection connection, ModuleSchema schema, string tableName)
     {
-        var businessKey = ModuleRowDeduplicator.GetBusinessKeyField(schema);
-        if (string.IsNullOrWhiteSpace(businessKey))
+        var businessKeys = ModuleRowDeduplicator.GetBusinessKeyFields(schema);
+        if (businessKeys.Count == 0)
         {
             return;
         }
 
-        var businessKeySql = ToSqlIdentifier(businessKey);
+        var businessKeyColumns = businessKeys
+            .Select(key => $"[{ToSqlIdentifier(key)}]")
+            .ToList();
+        var partitionSql = string.Join(", ", businessKeyColumns);
+        var nonEmptyKeySql = string.Join(" + ", businessKeyColumns.Select(column => $"ISNULL(LTRIM(RTRIM({column})), '')"));
         using var command = connection.CreateCommand();
         command.CommandText = $@"
 ;WITH ranked AS (
     SELECT
         [Id],
         ROW_NUMBER() OVER (
-            PARTITION BY [{businessKeySql}]
+            PARTITION BY {partitionSql}
             ORDER BY [Id] DESC) AS [RowRank]
     FROM [dbo].[{tableName}]
-    WHERE [{businessKeySql}] IS NOT NULL
-      AND LTRIM(RTRIM([{businessKeySql}])) <> ''
+    WHERE {nonEmptyKeySql} <> ''
 )
 DELETE target
 FROM [dbo].[{tableName}] AS target

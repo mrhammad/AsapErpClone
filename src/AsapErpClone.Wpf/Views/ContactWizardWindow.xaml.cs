@@ -30,7 +30,15 @@ public partial class ContactWizardWindow : Window
             LoadValues(initialValues);
         }
 
+        ApplyContactTypeLock();
         UpdateStepVisuals();
+    }
+
+    private void ApplyContactTypeLock()
+    {
+        // Once a contact has been saved with a type, keep Contact Type read-only on edit/open.
+        var hasSavedType = !string.IsNullOrWhiteSpace(GetComboValue(ContactTypeCombo));
+        ContactTypeCombo.IsEnabled = !(_isEditMode && hasSavedType);
     }
 
     public Dictionary<string, string?> Values { get; } = new(StringComparer.OrdinalIgnoreCase);

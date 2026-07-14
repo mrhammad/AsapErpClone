@@ -109,12 +109,13 @@ public sealed class PurchaseReturnBalanceService
     }
 
     /// <summary>
-    /// Cash refund is only due up to what was already paid on the purchase.
-    /// Unpaid (credit) purchases are settled by the return itself.
+    /// Standard AP flow: return amount first clears unpaid purchase payable, and only
+    /// the excess (if any) is a cash refund due from supplier.
     /// </summary>
     public static string ResolveSettlementStatus(
         decimal settledAmount,
         decimal returnAmount,
+        decimal purchaseTotalAmount,
         decimal purchasePaidAmount)
     {
         if (returnAmount <= 0)
@@ -122,7 +123,7 @@ public sealed class PurchaseReturnBalanceService
             return "Pending Settlement";
         }
 
-        var cashRefundDue = Math.Min(returnAmount, Math.Max(0m, purchasePaidAmount));
+        var cashRefundDue = GetCashRefundDue(returnAmount, purchaseTotalAmount, purchasePaidAmount);
         if (cashRefundDue <= 0.01m)
         {
             return "Completed";
@@ -136,8 +137,15 @@ public sealed class PurchaseReturnBalanceService
         return settledAmount > 0.01m ? "Partially Settled" : "Pending Settlement";
     }
 
-    public static decimal GetCashRefundDue(decimal returnAmount, decimal purchasePaidAmount) =>
-        Math.Min(Math.Max(0m, returnAmount), Math.Max(0m, purchasePaidAmount));
+    public static decimal GetCashRefundDue(decimal returnAmount, decimal purchaseTotalAmount, decimal purchasePaidAmount)
+    {
+        var normalizedReturn = Math.Max(0m, returnAmount);
+        var normalizedTotal = Math.Max(0m, purchaseTotalAmount);
+        var normalizedPaid = Math.Max(0m, purchasePaidAmount);
+        var unpaidOutstanding = Math.Max(normalizedTotal - normalizedPaid, 0m);
+        var refundableExcess = Math.Max(normalizedReturn - unpaidOutstanding, 0m);
+        return Math.Min(refundableExcess, normalizedPaid);
+    }
 
     private static void ApplyPaymentStatus(DataRow purchaseRow, decimal purchaseTotal, decimal paid, decimal returned)
     {

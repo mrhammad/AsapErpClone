@@ -18,7 +18,7 @@ public partial class PurchaseReturnWizardWindow : Window
     private readonly PaymentAccountLookupService _paymentAccountLookup;
     private readonly ModuleSchemaCatalog _schemaCatalog;
     private readonly PurchaseReturnQuantityService _returnQuantityService;
-    private readonly ModuleSchema _purchaseSchema = BuildPurchaseSchema();
+    private readonly ModuleSchema _purchaseSchema;
     private readonly List<PurchaseOption> _purchaseOptions = [];
     private readonly ObservableCollection<ReturnLineItem> _returnLines = [];
     private bool _isInitializing;
@@ -42,6 +42,7 @@ public partial class PurchaseReturnWizardWindow : Window
         _workflowService = workflowService;
         _recordStore = new JsonRecordStore("AsapErpClone");
         _schemaCatalog = new ConfigurationService(AppContext.BaseDirectory).LoadSchemaCatalog();
+        _purchaseSchema = _schemaCatalog.GetSchemaOrDefault("purchases-list", "Purchases");
         _returnPostingService = new ReturnPostingService(_recordStore, _schemaCatalog);
         _paymentAccountLookup = new PaymentAccountLookupService(_recordStore, _schemaCatalog);
         _returnQuantityService = new PurchaseReturnQuantityService(_recordStore, _lineStore, _schemaCatalog);
@@ -358,20 +359,18 @@ public partial class PurchaseReturnWizardWindow : Window
     private void UpdateSettlementUiState()
     {
         var returnAmount = CalculateReturnAmount();
-        var purchasePaid = (PurchaseComboBox.SelectedItem as PurchaseOption)?.PaidAmount ?? 0m;
-        var cashRefundDue = PurchaseReturnBalanceService.GetCashRefundDue(returnAmount, purchasePaid);
+        var selectedPurchase = PurchaseComboBox.SelectedItem as PurchaseOption;
+        var purchaseTotal = selectedPurchase?.GrandTotal ?? 0m;
+        var purchasePaid = selectedPurchase?.PaidAmount ?? 0m;
+        var cashRefundDue = PurchaseReturnBalanceService.GetCashRefundDue(returnAmount, purchaseTotal, purchasePaid);
         var pendingCash = Math.Max(cashRefundDue - _loadedSettledAmount, 0m);
         PendingBalanceText.Text = cashRefundDue <= 0.01m
             ? "No cash settlement needed (unpaid purchase — return clears the payable)."
             : $"Pending cash refund for this return: Rs. {pendingCash:0.00}";
 
-        var isFullySettled = returnAmount > 0 && pendingCash <= 0.01m;
-        RecordSettlementCheckBox.IsEnabled = !isFullySettled && cashRefundDue > 0.01m;
-        if (isFullySettled || cashRefundDue <= 0.01m)
-        {
-            RecordSettlementCheckBox.IsChecked = false;
-            SettlementPanel.IsEnabled = false;
-        }
+        // Keep settlement controls user-controllable; do not auto-lock/uncheck.
+        RecordSettlementCheckBox.IsEnabled = true;
+        SettlementPanel.IsEnabled = RecordSettlementCheckBox.IsChecked == true;
 
         if (RecordSettlementCheckBox.IsChecked == true &&
             string.IsNullOrWhiteSpace(SettlementAmountTextBox.Text))
@@ -381,7 +380,7 @@ public partial class PurchaseReturnWizardWindow : Window
 
         var status = _isEditMode && RecordSettlementCheckBox.IsChecked != true
             ? _loadedSettlementStatus
-            : ResolveSettlementStatus(_loadedSettledAmount, returnAmount, purchasePaid);
+            : ResolveSettlementStatus(_loadedSettledAmount, returnAmount, purchaseTotal, purchasePaid);
         PendingBalanceText.Text += $"  |  Status: {status}";
 
         SaveButton.Content = RecordSettlementCheckBox.IsChecked == true
@@ -393,13 +392,14 @@ public partial class PurchaseReturnWizardWindow : Window
         _returnLines.Where(line => line.ReturnQty > 0).Sum(line => line.ReturnQty * line.Rate);
 
     private static string ResolveSettlementStatus(decimal settledAmount, decimal returnAmount) =>
-        ResolveSettlementStatus(settledAmount, returnAmount, purchasePaidAmount: 0m);
+        ResolveSettlementStatus(settledAmount, returnAmount, purchaseTotalAmount: 0m, purchasePaidAmount: 0m);
 
     private static string ResolveSettlementStatus(
         decimal settledAmount,
         decimal returnAmount,
+        decimal purchaseTotalAmount,
         decimal purchasePaidAmount) =>
-        PurchaseReturnBalanceService.ResolveSettlementStatus(settledAmount, returnAmount, purchasePaidAmount);
+        PurchaseReturnBalanceService.ResolveSettlementStatus(settledAmount, returnAmount, purchaseTotalAmount, purchasePaidAmount);
 
     private static void SelectComboByText(ComboBox comboBox, string value)
     {
@@ -480,6 +480,10 @@ public partial class PurchaseReturnWizardWindow : Window
         Values["referenceBill"] = selectedPurchase.PurchaseNo;
         Values["returnAmount"] = returnAmount.ToString("0.00", CultureInfo.InvariantCulture);
         Values["reason"] = NotesTextBox.Text.Trim();
+        var cashRefundDue = PurchaseReturnBalanceService.GetCashRefundDue(
+            returnAmount,
+            selectedPurchase.GrandTotal,
+            selectedPurchase.PaidAmount);
 
         var settlementAmountThisSave = 0m;
         if (RecordSettlementCheckBox.IsChecked == true)
@@ -491,7 +495,7 @@ public partial class PurchaseReturnWizardWindow : Window
                 return;
             }
 
-            var pendingBeforeSettlement = Math.Max(returnAmount - _loadedSettledAmount, 0m);
+            var pendingBeforeSettlement = Math.Max(cashRefundDue - _loadedSettledAmount, 0m);
             if (settlementAmountThisSave > pendingBeforeSettlement + 0.01m)
             {
                 MessageBox.Show(
@@ -503,24 +507,11 @@ public partial class PurchaseReturnWizardWindow : Window
                 return;
             }
 
-            // Settlement is a cash refund against amounts already paid on the purchase.
-            var maxRefundable = Math.Max(selectedPurchase.PaidAmount, 0m);
-            if (maxRefundable <= 0.01m)
+            if (cashRefundDue <= 0.01m)
             {
                 MessageBox.Show(
                     this,
-                    "This purchase is unpaid, so there is no cash refund to settle. Save the return without settlement — it will clear the supplier payable for the returned amount.",
-                    "Validation",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Warning);
-                return;
-            }
-
-            if (settlementAmountThisSave > maxRefundable + 0.01m)
-            {
-                MessageBox.Show(
-                    this,
-                    $"Settlement cannot exceed the paid amount on purchase {selectedPurchase.PurchaseNo} (Rs. {maxRefundable:0.00}).",
+                    "No cash refund is due for this return because it only clears unpaid payable. Save without settlement.",
                     "Validation",
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning);
@@ -559,6 +550,7 @@ public partial class PurchaseReturnWizardWindow : Window
         Values["settlementStatus"] = ResolveSettlementStatus(
             totalSettledAmount,
             returnAmount,
+            selectedPurchase.GrandTotal,
             selectedPurchase.PaidAmount);
         Values["status"] = Values["settlementStatus"].Equals("Completed", StringComparison.OrdinalIgnoreCase)
             ? "Completed"
@@ -819,32 +811,6 @@ public partial class PurchaseReturnWizardWindow : Window
 
         var value = row[column]?.ToString()?.Trim();
         return string.IsNullOrWhiteSpace(value) ? fallback : value;
-    }
-
-    private static ModuleSchema BuildPurchaseSchema()
-    {
-        return new ModuleSchema
-        {
-            Id = "purchases-list",
-            Title = "Purchases",
-            StorageFile = "purchases.json",
-            Fields =
-            [
-                new FieldSchema { Key = "purchaseNo", Label = "Purchase No" },
-                new FieldSchema { Key = "purchaseDate", Label = "Date" },
-                new FieldSchema { Key = "supplier", Label = "Supplier" },
-                new FieldSchema { Key = "warehouse", Label = "Warehouse" },
-                new FieldSchema { Key = "sku", Label = "SKU" },
-                new FieldSchema { Key = "productName", Label = "Product Name" },
-                new FieldSchema { Key = "quantity", Label = "Quantity" },
-                new FieldSchema { Key = "unitCost", Label = "Unit Cost" },
-                new FieldSchema { Key = "grandTotal", Label = "Grand Total" },
-                new FieldSchema { Key = "paymentAmount", Label = "Payment Amount" },
-                new FieldSchema { Key = "paymentStatus", Label = "Payment Status" },
-                new FieldSchema { Key = "paymentReferenceNo", Label = "Payment Reference No" },
-                new FieldSchema { Key = "notes", Label = "Notes" }
-            ]
-        };
     }
 
     private sealed class PurchaseOption

@@ -65,7 +65,7 @@ public partial class PaymentAccountWizardWindow : Window
         AccountNumberTextBox.Text = GetValue(values, "accountNumber");
         BankNameTextBox.Text = GetValue(values, "bankName");
         BranchNameTextBox.Text = GetValue(values, "branchName");
-        OpeningBalanceTextBox.Text = GetValue(values, "openingBalance", GetValue(values, "balance", "0"));
+        OpeningBalanceTextBox.Text = GetValue(values, "openingBalance", "0");
         NotesTextBox.Text = GetValue(values, "notes");
         SelectComboByText(StatusComboBox, GetValue(values, "status", "Inactive"));
         SelectComboByText(LinkedAccountComboBox, GetValue(values, "linkedAccount"));

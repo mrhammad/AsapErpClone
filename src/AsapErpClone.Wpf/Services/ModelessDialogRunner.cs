@@ -26,16 +26,46 @@ internal static class ModelessDialogRunner
         var frame = new DispatcherFrame();
         EnableUnattendedClose(window);
 
+        if (window.Owner is Window owner)
+        {
+            if (owner.WindowState == WindowState.Minimized)
+            {
+                owner.WindowState = WindowState.Normal;
+            }
+
+            owner.Activate();
+        }
+
         void OnClosed(object? sender, EventArgs e)
         {
             window.Closed -= OnClosed;
             result = GetResult(window);
             window.ClearValue(IsModelessProperty);
+            if (window.Owner is Window owner)
+            {
+                owner.Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (!owner.IsVisible)
+                    {
+                        return;
+                    }
+
+                    if (owner.WindowState == WindowState.Minimized)
+                    {
+                        owner.WindowState = WindowState.Normal;
+                    }
+
+                    owner.Activate();
+                    owner.Focus();
+                }), DispatcherPriority.Background);
+            }
             frame.Continue = false;
         }
 
         window.Closed += OnClosed;
         window.Show();
+        window.Activate();
+        window.Focus();
         Dispatcher.PushFrame(frame);
         return result;
     }
