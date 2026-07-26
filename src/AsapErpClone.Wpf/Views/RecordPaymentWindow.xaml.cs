@@ -63,7 +63,7 @@ public partial class RecordPaymentWindow : Window
             PaymentAccountCombo,
             ReadRowText(invoiceRow, "paymentAccount"));
 
-        if (AppSession.IsSuperUser)
+        if (AppSession.BypassPaymentSupervision)
         {
             SupervisionNoticeBorder.Visibility = Visibility.Collapsed;
         }
@@ -149,6 +149,13 @@ public partial class RecordPaymentWindow : Window
             paymentMethod.Equals("Select Payment Method", StringComparison.OrdinalIgnoreCase))
         {
             MessageBox.Show(this, "Payment Method is required.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var walkInError = WalkInCustomerPaymentRules.TryValidate(CustomerValueText.Text, paymentMethod);
+        if (!string.IsNullOrWhiteSpace(walkInError))
+        {
+            MessageBox.Show(this, walkInError, "Walk-in Customer", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
 

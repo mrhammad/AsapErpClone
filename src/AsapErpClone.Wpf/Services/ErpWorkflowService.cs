@@ -318,6 +318,9 @@ public sealed class ErpWorkflowService
             throw new InvalidOperationException("Transfer number is required.");
         }
 
+        fromLocation = _locationLookup.CanonicalizeLocation(fromLocation);
+        toLocation = _locationLookup.CanonicalizeLocation(toLocation);
+
         if (string.IsNullOrWhiteSpace(fromLocation) || string.IsNullOrWhiteSpace(toLocation))
         {
             throw new InvalidOperationException("Both source and destination locations are required.");
@@ -345,6 +348,41 @@ public sealed class ErpWorkflowService
 
             ApplyStockChange(sku, productName, fromLocation, line.TransferQuantity, isInbound: false, transferDate);
             ApplyStockChange(sku, productName, toLocation, line.TransferQuantity, isInbound: true, transferDate);
+        }
+    }
+
+    /// <summary>
+    /// Reverses a previously applied stock transfer (destination → source) so deleting a
+    /// transfer document restores sender/receiver stock levels.
+    /// </summary>
+    public void ReverseStockTransfer(
+        string fromLocation,
+        string toLocation,
+        IReadOnlyList<StockTransferLine> lines,
+        DateTime? transferDate = null)
+    {
+        fromLocation = _locationLookup.CanonicalizeLocation(fromLocation);
+        toLocation = _locationLookup.CanonicalizeLocation(toLocation);
+
+        if (string.IsNullOrWhiteSpace(fromLocation) || string.IsNullOrWhiteSpace(toLocation) || lines.Count == 0)
+        {
+            return;
+        }
+
+        var when = transferDate ?? DateTime.Today;
+        foreach (var line in lines)
+        {
+            if (line.TransferQuantity <= 0)
+            {
+                continue;
+            }
+
+            var sku = string.IsNullOrWhiteSpace(line.Sku) ? line.ProductName : line.Sku;
+            var productName = string.IsNullOrWhiteSpace(line.ProductName) ? sku : line.ProductName;
+
+            // Undo: pull stock back from destination, restore sender.
+            ApplyStockChange(sku, productName, toLocation, line.TransferQuantity, isInbound: false, when);
+            ApplyStockChange(sku, productName, fromLocation, line.TransferQuantity, isInbound: true, when);
         }
     }
 
@@ -467,7 +505,7 @@ public sealed class ErpWorkflowService
 
         MarkAsPosted(sourceRow, voucherNo);
         MarkPurchaseReceived(sourceRow);
-        _recordStore.Save(sourceSchema, sourceTable);
+        SaveSourceDocument(sourceSchema, sourceTable, sourceRow, "purchaseNo");
 
         new JournalVoucherSyncService(_recordStore, _schemaCatalog)
             .MarkVouchersPostedForDocument(purchaseNo);
@@ -614,7 +652,7 @@ public sealed class ErpWorkflowService
         }
 
         MarkAsPosted(sourceRow, invoiceVoucherNo);
-        _recordStore.Save(sourceSchema, sourceTable);
+        SaveSourceDocument(sourceSchema, sourceTable, sourceRow, "invoiceNo");
 
         new JournalVoucherSyncService(_recordStore, _schemaCatalog)
             .MarkVouchersPostedForDocument(invoiceNo);
@@ -698,6 +736,8 @@ public sealed class ErpWorkflowService
             location = _locationLookup.ResolveDefaultLocation();
         }
 
+        location = _locationLookup.CanonicalizeLocation(location);
+
         if (!isInbound && !ShouldTrackStock(sku))
         {
             return $"{sku} at {location}: stock tracking skipped (service/non-stock item).";
@@ -707,10 +747,8 @@ public sealed class ErpWorkflowService
         var stockTable = _recordStore.Load(stockSchema);
         var product = ResolveProductSnapshot(sku, productName);
 
-        var row = FindRow(
-            stockTable,
-            ("sku", sku),
-            ("location", location));
+        // Merge duplicate sku+location rows first so qty updates and ledger STOCK badges stay aligned.
+        var row = ConsolidateStockRows(stockTable, sku, location, productName);
 
         if (row is null)
         {
@@ -1159,6 +1197,56 @@ public sealed class ErpWorkflowService
         }
     }
 
+    /// <summary>
+    /// Persists the posted document row without losing the post when the caller's in-memory
+    /// table is stale. Posting first writes stock, contact, and journal changes (each loaded
+    /// fresh), so if the final document save were rejected for optimistic-concurrency reasons
+    /// (another window/operation bumped the stored version), the document would be left
+    /// unmarked while stock and balances were already updated. Upserting this single row into
+    /// the freshest table — retrying on concurrent bumps — keeps the post consistent.
+    /// </summary>
+    private void SaveSourceDocument(ModuleSchema schema, DataTable sourceTable, DataRow sourceRow, string keyColumn)
+    {
+        var key = sourceTable.Columns.Contains(keyColumn)
+            ? sourceRow[keyColumn]?.ToString()?.Trim() ?? string.Empty
+            : string.Empty;
+
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            _recordStore.Save(schema, sourceTable);
+            return;
+        }
+
+        const int maxAttempts = 5;
+        for (var attempt = 1; ; attempt++)
+        {
+            var latest = _recordStore.Load(schema);
+            var target = FindRow(latest, (keyColumn, key));
+            if (target is null)
+            {
+                target = latest.NewRow();
+                latest.Rows.Add(target);
+            }
+
+            foreach (var field in schema.Fields)
+            {
+                target[field.Key] = sourceTable.Columns.Contains(field.Key)
+                    ? sourceRow[field.Key]?.ToString() ?? string.Empty
+                    : string.Empty;
+            }
+
+            try
+            {
+                _recordStore.Save(schema, latest);
+                return;
+            }
+            catch (InvalidOperationException) when (attempt < maxAttempts)
+            {
+                // Another window saved between our load and save; reload the latest rows and retry.
+            }
+        }
+    }
+
     private static void MarkAsPosted(DataRow row, string voucherNo)
     {
         if (row.Table.Columns.Contains("postingStatus"))
@@ -1211,6 +1299,48 @@ public sealed class ErpWorkflowService
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Collapses duplicate stock-level rows for the same SKU + location into one row
+    /// (summing quantities). Prevents transfers from updating only one duplicate while
+    /// the ledger STOCK badge still sums all of them.
+    /// </summary>
+    private DataRow? ConsolidateStockRows(
+        DataTable stockTable,
+        string sku,
+        string location,
+        string productName)
+    {
+        var matches = stockTable.Rows.Cast<DataRow>()
+            .Where(row =>
+                ReadValue(row, "sku").Equals(sku, StringComparison.OrdinalIgnoreCase) &&
+                _locationLookup.CanonicalizeLocation(ReadValue(row, "location"))
+                    .Equals(location, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        if (matches.Count == 0)
+        {
+            return null;
+        }
+
+        var keeper = matches[0];
+        var totalQty = matches.Sum(row => ReadDecimal(row, "quantity", 0));
+        keeper["sku"] = sku;
+        keeper["location"] = location;
+        if (!string.IsNullOrWhiteSpace(productName))
+        {
+            keeper["productName"] = productName;
+        }
+
+        keeper["quantity"] = totalQty.ToString("0.##", CultureInfo.InvariantCulture);
+
+        for (var index = 1; index < matches.Count; index++)
+        {
+            stockTable.Rows.Remove(matches[index]);
+        }
+
+        return keeper;
     }
 
     private static string ReadValue(DataRow row, string column, string fallback = "")

@@ -31,8 +31,14 @@ public partial class ProductStockMovementLedgerWindow : Window
 
     private void BindWarehouseOptions()
     {
+        var additional = string.IsNullOrWhiteSpace(_request.Location)
+            ? null
+            : new[] { _request.Location };
         var options = _locationLookup
-            .LoadFilterOptions(includeAllOption: true, allOptionLabel: "All Warehouses")
+            .LoadFilterOptions(
+                additionalValues: additional,
+                includeAllOption: true,
+                allOptionLabel: "All Warehouses")
             .ToList();
         WarehouseCombo.ItemsSource = options;
     }

@@ -9,9 +9,11 @@ namespace AsapErpClone.Wpf.Views;
 public partial class StockTransferWizardWindow : Window
 {
     private readonly bool _isEditMode;
+    private readonly bool _isViewOnly;
     private readonly StockMovementLineStore _lineStore;
     private readonly ErpWorkflowService _workflowService;
     private readonly JsonRecordStore _recordStore;
+    private readonly LocationLookupService _locationLookup;
 
     private readonly Dictionary<string, ProductCatalogItem> _productLookup = new(StringComparer.OrdinalIgnoreCase);
     private List<string> _productOptions = [];
@@ -22,16 +24,28 @@ public partial class StockTransferWizardWindow : Window
         bool isEditMode,
         StockMovementLineStore lineStore,
         ErpWorkflowService workflowService,
-        IDictionary<string, string>? initialValues = null)
+        IDictionary<string, string>? initialValues = null,
+        bool isViewOnly = false)
     {
         InitializeComponent();
         _isEditMode = isEditMode;
+        _isViewOnly = isViewOnly;
         _lineStore = lineStore;
         _workflowService = workflowService;
         _recordStore = new JsonRecordStore("AsapErpClone");
+        _locationLookup = new LocationLookupService(_recordStore);
 
-        HeaderTitleText.Text = isEditMode ? "Edit Stock Transfer" : "Create Stock Transfer";
-        SaveButton.Content = isEditMode ? "Update Transfer" : "Save Transfer";
+        HeaderTitleText.Text = isViewOnly
+            ? "View Stock Transfer"
+            : isEditMode
+                ? "Edit Stock Transfer"
+                : "Create Stock Transfer";
+        Title = HeaderTitleText.Text;
+        SaveButton.Content = isViewOnly
+            ? "Close"
+            : isEditMode
+                ? "Update Transfer"
+                : "Save Transfer";
 
         LoadLocationOptions();
         LoadProductOptions();
@@ -41,13 +55,18 @@ public partial class StockTransferWizardWindow : Window
             LoadValues(initialValues);
         }
 
-        if (_isEditMode)
+        if (_isEditMode || _isViewOnly)
         {
             LoadLinesForCurrentDocument();
         }
 
         RefreshGrid();
         UpdateLineSummary();
+
+        if (_isViewOnly)
+        {
+            ApplyViewOnlyMode();
+        }
     }
 
     public Dictionary<string, string?> Values { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -90,8 +109,7 @@ public partial class StockTransferWizardWindow : Window
 
     private void LoadLocationOptions()
     {
-        var lookup = new LocationLookupService(_recordStore);
-        var locations = lookup.LoadActiveLocationNames();
+        var locations = _locationLookup.LoadActiveLocationNames();
         FromLocationComboBox.ItemsSource = locations;
         ToLocationComboBox.ItemsSource = locations;
     }
@@ -309,9 +327,15 @@ public partial class StockTransferWizardWindow : Window
 
     private void SaveButton_OnClick(object sender, RoutedEventArgs e)
     {
+        if (_isViewOnly)
+        {
+            this.CloseWithResult(false);
+            return;
+        }
+
         var transferNo = TransferNoTextBox.Text.Trim();
-        var fromLocation = FromLocationComboBox.Text.Trim();
-        var toLocation = ToLocationComboBox.Text.Trim();
+        var fromLocation = _locationLookup.CanonicalizeLocation(FromLocationComboBox.Text.Trim());
+        var toLocation = _locationLookup.CanonicalizeLocation(ToLocationComboBox.Text.Trim());
         var shippingCharges = ParseDecimal(ShippingChargesTextBox.Text);
 
         if (string.IsNullOrWhiteSpace(transferNo))
@@ -402,6 +426,41 @@ public partial class StockTransferWizardWindow : Window
         this.CloseWithResult(true);
     }
 
+    private void ApplyViewOnlyMode()
+    {
+        SaveButton.Click -= SaveButton_OnClick;
+        SaveButton.Click += (_, _) => this.CloseWithResult(false);
+        CancelButton.Visibility = Visibility.Collapsed;
+
+        foreach (var child in EnumerateInputControls(this))
+        {
+            if (ReferenceEquals(child, SaveButton))
+            {
+                continue;
+            }
+
+            child.IsEnabled = false;
+        }
+    }
+
+    private static IEnumerable<System.Windows.Controls.Control> EnumerateInputControls(DependencyObject parent)
+    {
+        var count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent);
+        for (var i = 0; i < count; i++)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(parent, i);
+            if (child is System.Windows.Controls.Control control)
+            {
+                yield return control;
+            }
+
+            foreach (var nested in EnumerateInputControls(child))
+            {
+                yield return nested;
+            }
+        }
+    }
+
     private static ModuleSchema BuildProductsSchema() => new()
     {
         Id = "products-list",
@@ -453,7 +512,7 @@ public partial class StockTransferWizardWindow : Window
             return explicitLocation;
         }
 
-        return new LocationLookupService(_recordStore).ResolveDefaultLocation();
+        return _locationLookup.ResolveDefaultLocation();
     }
 
     private void CancelButton_OnClick(object sender, RoutedEventArgs e)

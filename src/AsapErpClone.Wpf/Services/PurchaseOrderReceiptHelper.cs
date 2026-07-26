@@ -16,7 +16,9 @@ public static class PurchaseOrderReceiptHelper
         PurchaseOrderFulfillmentService fulfillment,
         PurchaseRecordService purchaseRecord,
         out string savedPurchaseNo,
-        PurchaseAutoPostService? purchaseAutoPost = null)
+        PurchaseAutoPostService? purchaseAutoPost = null,
+        PaymentRecordingService? paymentRecording = null,
+        DocumentPaymentStore? documentPaymentStore = null)
     {
         savedPurchaseNo = string.Empty;
         if (string.IsNullOrWhiteSpace(poNo))
@@ -77,6 +79,16 @@ public static class PurchaseOrderReceiptHelper
         }
 
         savedPurchaseNo = purchaseRecord.SaveNewPurchaseHeader(wizard.Values, purchaseNo);
+
+        if (paymentRecording is not null && documentPaymentStore is not null)
+        {
+            purchaseRecord.TryRecordPendingPaymentOnSave(
+                paymentRecording,
+                documentPaymentStore,
+                wizard.Values,
+                savedPurchaseNo);
+        }
+
         fulfillment.SyncPurchaseOrderStatus(poNo, savedPurchaseNo);
 
         var postMessage = string.Empty;

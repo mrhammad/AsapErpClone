@@ -3,7 +3,9 @@ using System.Data;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using AsapErpClone.Wpf.Behaviors;
 using AsapErpClone.Wpf.Models;
 using AsapErpClone.Wpf.Services;
 
@@ -20,13 +22,14 @@ public partial class SalesWizardWindow : Window
     private readonly PaymentAccountLookupService _paymentAccountLookup;
     private readonly SalesPersonLookupService _salesPersonLookup;
     private readonly DeliveryStatusLookupService _deliveryStatusLookup;
-    private readonly LoadFormFeatureToggleService _loadFormFeatureToggle;
     private readonly bool _loadFormFeatureEnabled;
     private readonly SalesStockAvailabilityService _stockAvailability;
     private readonly SalesOrderFulfillmentService _salesOrderFulfillment;
     private readonly ProductUnitConversionService _unitConversion;
     private readonly ModuleSchemaCatalog _schemaCatalog;
     private readonly TaxScheduleService _taxScheduleService;
+    private readonly DocumentPaymentStore _paymentStore;
+    private readonly BatchExpiryLookupService _batchExpiryLookup;
     private readonly Dictionary<string, ProductCatalogItem> _productLookup = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DataRow> _productRowsByName = new(StringComparer.OrdinalIgnoreCase);
 
@@ -63,13 +66,16 @@ public partial class SalesWizardWindow : Window
         _locationLookup = new LocationLookupService(_recordStore);
         _salesPersonLookup = new SalesPersonLookupService(_recordStore);
         _deliveryStatusLookup = new DeliveryStatusLookupService(_recordStore, _schemaCatalog);
-        _loadFormFeatureToggle = new LoadFormFeatureToggleService(_recordStore, _schemaCatalog);
-        _loadFormFeatureEnabled = _loadFormFeatureToggle.IsEnabled();
+        // Resolve live from the user's role so Settings → Roles changes apply without re-login.
+        _loadFormFeatureEnabled = new RoleLookupService(_recordStore, _schemaCatalog)
+            .IsLoadFormEnabledForRole(AppSession.CurrentUser?.Role ?? string.Empty);
         _paymentAccountLookup = new PaymentAccountLookupService(_recordStore, _schemaCatalog);
         _stockAvailability = new SalesStockAvailabilityService(_recordStore, _schemaCatalog);
         _salesOrderFulfillment = new SalesOrderFulfillmentService(_recordStore, _lineStore, _schemaCatalog);
         _unitConversion = new ProductUnitConversionService(_recordStore, _schemaCatalog);
         _taxScheduleService = new TaxScheduleService(_recordStore, _schemaCatalog);
+        _paymentStore = new DocumentPaymentStore("AsapErpClone");
+        _batchExpiryLookup = new BatchExpiryLookupService(_recordStore, _lineStore, _schemaCatalog);
         UnitOptions = _unitConversion.GetSelectableUnitNames();
 
         HeaderTitleText.Text = isViewOnly
@@ -336,6 +342,7 @@ public partial class SalesWizardWindow : Window
                 [
                     new FieldSchema { Key = "contactType", Label = "Type" },
                     new FieldSchema { Key = "contactName", Label = "Name" },
+                    new FieldSchema { Key = "businessName", Label = "Business Name" },
                     new FieldSchema { Key = "firstName", Label = "First Name" },
                     new FieldSchema { Key = "lastName", Label = "Last Name" }
                 ]
@@ -669,7 +676,7 @@ public partial class SalesWizardWindow : Window
         return contactType.Contains("customer", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string ResolveContactName(DataRow row) => ContactPartyMatcher.ResolveDisplayName(row);
+    private static string ResolveContactName(DataRow row) => ContactPartyMatcher.ResolveBusinessDisplayName(row);
 
     private static string GetValue(IDictionary<string, string> values, string key, string fallback = "")
         => values.TryGetValue(key, out var value) ? value ?? fallback : fallback;
@@ -803,7 +810,7 @@ public partial class SalesWizardWindow : Window
     private void LocationComboBox_OnLostFocus(object sender, RoutedEventArgs e) =>
         UpdateAvailableQuantities();
 
-    private void UpdateAvailableQuantities()
+    private void UpdateAvailableQuantities(bool refreshGrid = true)
     {
         var location = LocationComboBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(location))
@@ -824,7 +831,7 @@ public partial class SalesWizardWindow : Window
                     line);
         }
 
-        if (IsInvoiceItemCellEditing())
+        if (!refreshGrid || IsInvoiceItemCellEditing())
         {
             return;
         }
@@ -908,28 +915,25 @@ public partial class SalesWizardWindow : Window
 
     private void InvoiceItemsGrid_OnPreviewMouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
-        if (FindVisualParent<System.Windows.Controls.ComboBox>(e.OriginalSource as DependencyObject) is not null)
+        // Header clicks often target a Run (not a Visual). Ignore non-cell clicks so
+        // sorting/resizing headers cannot crash while walking the visual tree.
+        if (VisualTreeUtilities.FindAncestor<DataGridColumnHeader>(e.OriginalSource as DependencyObject) is not null)
         {
             return;
         }
 
-        var cell = FindVisualParent<DataGridCell>(e.OriginalSource as DependencyObject);
+        if (VisualTreeUtilities.FindAncestor<System.Windows.Controls.ComboBox>(e.OriginalSource as DependencyObject) is not null)
+        {
+            return;
+        }
+
+        var cell = VisualTreeUtilities.FindAncestor<DataGridCell>(e.OriginalSource as DependencyObject);
         if (cell != null && !cell.IsEditing && !cell.IsReadOnly)
         {
             InvoiceItemsGrid.CurrentCell = new DataGridCellInfo(cell.DataContext, cell.Column);
             InvoiceItemsGrid.BeginEdit(e);
             e.Handled = true;
         }
-    }
-
-    private static T? FindVisualParent<T>(DependencyObject? child) where T : DependencyObject
-    {
-        while (child != null)
-        {
-            if (child is T t) return t;
-            child = System.Windows.Media.VisualTreeHelper.GetParent(child);
-        }
-        return null;
     }
 
     private void InvoiceItemsGrid_OnCellEditEnding(object sender, System.Windows.Controls.DataGridCellEditEndingEventArgs e)
@@ -947,6 +951,12 @@ public partial class SalesWizardWindow : Window
                 combo.GetBindingExpression(System.Windows.Controls.ComboBox.TextProperty)?.UpdateSource();
                 ApplyProductText(line, combo.Text);
             }
+            else if (string.Equals(header, "Batch", StringComparison.OrdinalIgnoreCase))
+            {
+                combo.GetBindingExpression(System.Windows.Controls.ComboBox.TextProperty)?.UpdateSource();
+                line.BatchNumber = combo.Text?.Trim();
+                _batchExpiryLookup.TryApplyExpiryFromBatch(line);
+            }
         }
 
         Dispatcher.BeginInvoke(new Action(() =>
@@ -959,9 +969,74 @@ public partial class SalesWizardWindow : Window
         }), System.Windows.Threading.DispatcherPriority.Background);
     }
 
+    private void BatchComboBox_OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.ComboBox combo || combo.DataContext is not DocumentLine line)
+        {
+            return;
+        }
+
+        PopulateBatchCombo(combo, line);
+    }
+
+    private void BatchComboBox_OnDropDownOpened(object sender, EventArgs e)
+    {
+        if (sender is not System.Windows.Controls.ComboBox combo || combo.DataContext is not DocumentLine line)
+        {
+            return;
+        }
+
+        PopulateBatchCombo(combo, line);
+    }
+
+    private void BatchComboBox_OnLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.ComboBox combo || combo.DataContext is not DocumentLine line)
+        {
+            return;
+        }
+
+        line.BatchNumber = combo.Text?.Trim();
+        if (_batchExpiryLookup.TryApplyExpiryFromBatch(line))
+        {
+            ScheduleInvoiceItemsGridRefresh();
+        }
+    }
+
+    private void BatchComboBox_OnSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.ComboBox combo ||
+            !combo.IsDropDownOpen ||
+            combo.DataContext is not DocumentLine line)
+        {
+            return;
+        }
+
+        line.BatchNumber = combo.SelectedItem?.ToString()?.Trim() ?? combo.Text?.Trim();
+        if (_batchExpiryLookup.TryApplyExpiryFromBatch(line))
+        {
+            ScheduleInvoiceItemsGridRefresh();
+        }
+    }
+
+    private void PopulateBatchCombo(System.Windows.Controls.ComboBox combo, DocumentLine line)
+    {
+        var batches = _batchExpiryLookup.GetBatchNumbers(line.Sku, line.ProductName);
+        var previous = combo.Text;
+        combo.ItemsSource = batches;
+        if (!string.IsNullOrWhiteSpace(previous))
+        {
+            combo.Text = previous;
+        }
+        else if (!string.IsNullOrWhiteSpace(line.BatchNumber))
+        {
+            combo.Text = line.BatchNumber;
+        }
+    }
+
     private void ProductComboBox_OnDropDownClosed(object sender, EventArgs e)
     {
-        ApplySelectedProduct(sender);
+        ApplySelectedProduct(sender, endEdit: true);
     }
 
     private void ProductComboBox_OnSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
@@ -971,7 +1046,8 @@ public partial class SalesWizardWindow : Window
             return;
         }
 
-        ApplySelectedProduct(combo);
+        // Populate line data while dropdown is open; commit/refresh after it closes.
+        ApplySelectedProduct(combo, endEdit: false);
     }
 
     private void ProductComboBox_OnLostFocus(object sender, RoutedEventArgs e)
@@ -988,11 +1064,11 @@ public partial class SalesWizardWindow : Window
                 return;
             }
 
-            ApplySelectedProduct(combo);
+            ApplySelectedProduct(combo, endEdit: true);
         }), System.Windows.Threading.DispatcherPriority.Input);
     }
 
-    private void ApplySelectedProduct(object sender)
+    private void ApplySelectedProduct(object sender, bool endEdit)
     {
         if (sender is not System.Windows.Controls.ComboBox combo || combo.DataContext is not DocumentLine line)
         {
@@ -1007,18 +1083,25 @@ public partial class SalesWizardWindow : Window
         combo.GetBindingExpression(System.Windows.Controls.ComboBox.TextProperty)?.UpdateSource();
         ApplyProductText(line, combo.Text);
         NormalizeLineNumbers();
-        UpdateAvailableQuantities();
+        UpdateAvailableQuantities(refreshGrid: false);
         UpdateLineSummary();
         RecalculateTotals();
-        if (!IsInvoiceItemCellEditing())
+
+        if (!endEdit)
         {
-            ScheduleInvoiceItemsGridRefresh();
+            return;
         }
+
+        // Exit product cell edit and refresh so Rate / GST / Amount Inc. GST show immediately.
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            DataGridRefreshHelper.CommitEditAndRefresh(InvoiceItemsGrid, _lines);
+        }), System.Windows.Threading.DispatcherPriority.Background);
     }
 
     private bool IsInvoiceItemCellEditing()
     {
-        return FindVisualParent<DataGridCell>(Keyboard.FocusedElement as DependencyObject)?.IsEditing == true;
+        return VisualTreeUtilities.FindAncestor<DataGridCell>(Keyboard.FocusedElement as DependencyObject)?.IsEditing == true;
     }
 
     private void UnitComboBox_OnDropDownOpened(object sender, EventArgs e)
@@ -1396,6 +1479,37 @@ public partial class SalesWizardWindow : Window
                 PaymentDatePicker.SelectedDate ?? InvoiceDatePicker.SelectedDate,
                 TransactionDateTimeHelper.TryParseNullable(GetValue(Values, "paymentDate")))
             : string.Empty;
+
+        if (addPayment)
+        {
+            var walkInError = WalkInCustomerPaymentRules.TryValidate(customer, paymentMethod);
+            if (!string.IsNullOrWhiteSpace(walkInError))
+            {
+                MessageBox.Show(this, walkInError, "Walk-in Customer", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+        }
+
+        if (addPayment &&
+            (DocumentPaymentStore.IsChequeMethod(paymentMethod) ||
+             DocumentPaymentStore.IsBankTransferMethod(paymentMethod)))
+        {
+            var chequeNumber = DocumentPaymentStore.IsChequeMethod(paymentMethod) ? paymentReferenceNo : null;
+            var duplicateError = PaymentInstrumentUniqueness.TryValidate(
+                _paymentStore,
+                _recordStore,
+                _schemaCatalog,
+                paymentMethod,
+                chequeNumber,
+                paymentReferenceNo,
+                excludeInvoiceNo: invoiceNo);
+            if (!string.IsNullOrWhiteSpace(duplicateError))
+            {
+                MessageBox.Show(this, duplicateError, "Duplicate Payment Reference", MessageBoxButton.OK, MessageBoxImage.Warning);
+                PaymentReferenceNoTextBox.Focus();
+                return;
+            }
+        }
 
         Values["addPayment"] = addPayment ? "true" : "false";
         Values["paymentAmount"] = paymentAmount.ToString("0.00", CultureInfo.InvariantCulture);

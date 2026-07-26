@@ -1,0 +1,7 @@
+{
+  "appName": "AsapErpClone",
+  "providerMode": "sql",
+  "sqlConnectionString": "Data Source=localhost;Initial Catalog=AsapErpClone;Persist Security Info=True;User ID=sa;Password=P@ssword883104;Pooling=True;MultipleActiveResultSets=False;Connect Timeout=30;Encrypt=False;TrustServerCertificate=False;Packet Size=4096",
+  "autoMigrateSchema": true,
+  "autoImportFromJsonOnFirstRun": false
+}

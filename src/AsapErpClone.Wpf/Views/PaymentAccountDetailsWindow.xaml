@@ -25,15 +25,15 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Grid Grid.Row="0" Margin="0,0,0,12">
+        <Grid Grid.Row="0" Margin="0,0,0,8">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock Text="&#xE7B3;"
                            FontFamily="Segoe MDL2 Assets"
-                           FontSize="20"
+                           FontSize="18"
                            VerticalAlignment="Center"
                            Margin="0,0,10,0" />
                 <TextBlock Text="Payment Account Details"
-                           FontSize="22"
+                           FontSize="19"
                            FontWeight="Bold"
                            VerticalAlignment="Center" />
             </StackPanel>
@@ -53,10 +53,11 @@
                 BorderThickness="1"
                 CornerRadius="8"
                 Background="White"
-                Padding="16"
-                Margin="0,0,0,12">
+                Padding="12,8"
+                Margin="0,0,0,8">
             <Grid>
                 <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
@@ -64,39 +65,37 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,12,10">
-                    <TextBlock Text="Account Name" Foreground="#64748B" FontSize="12" />
-                    <TextBlock x:Name="AccountNameText" FontWeight="SemiBold" FontSize="15" />
+                <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,12,6">
+                    <TextBlock Text="Account Name" Foreground="#64748B" FontSize="11" />
+                    <TextBlock x:Name="AccountNameText" FontWeight="SemiBold" FontSize="14" />
                 </StackPanel>
-                <StackPanel Grid.Row="0" Grid.Column="1" Margin="12,0,0,10">
-                    <TextBlock Text="Opening Balance" Foreground="#64748B" FontSize="12" />
+                <StackPanel Grid.Row="0" Grid.Column="1" Margin="6,0,6,6">
+                    <TextBlock Text="Opening Balance" Foreground="#64748B" FontSize="11" />
                     <TextBlock x:Name="OpeningBalanceText" FontWeight="SemiBold" />
                 </StackPanel>
-
-                <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,12,10">
-                    <TextBlock Text="Account Number" Foreground="#64748B" FontSize="12" />
-                    <TextBlock x:Name="AccountNumberText" />
-                </StackPanel>
-                <StackPanel Grid.Row="1" Grid.Column="1" Margin="12,0,0,10">
-                    <TextBlock Text="Current Balance" Foreground="#64748B" FontSize="12" />
+                <StackPanel Grid.Row="0" Grid.Column="2" Margin="12,0,0,6">
+                    <TextBlock Text="Current Balance" Foreground="#64748B" FontSize="11" />
                     <TextBlock x:Name="CurrentBalanceText"
                                FontWeight="Bold"
-                               FontSize="18"
+                               FontSize="17"
                                Foreground="#1D4ED8" />
                 </StackPanel>
 
-                <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,12,10">
-                    <TextBlock Text="Bank Name" Foreground="#64748B" FontSize="12" />
+                <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,12,6">
+                    <TextBlock Text="Account Number" Foreground="#64748B" FontSize="11" />
+                    <TextBlock x:Name="AccountNumberText" />
+                </StackPanel>
+                <StackPanel Grid.Row="1" Grid.Column="1" Margin="6,0,6,6">
+                    <TextBlock Text="Bank Name" Foreground="#64748B" FontSize="11" />
                     <TextBlock x:Name="BankNameText" />
                 </StackPanel>
-                <StackPanel Grid.Row="2" Grid.Column="1" Margin="12,0,0,10">
-                    <TextBlock Text="Status" Foreground="#64748B" FontSize="12" />
+                <StackPanel Grid.Row="1" Grid.Column="2" Margin="12,0,0,6">
+                    <TextBlock Text="Status" Foreground="#64748B" FontSize="11" />
                     <Border x:Name="StatusBadge"
-                            Margin="0,4,0,0"
-                            Padding="10,4"
+                            Margin="0,3,0,0"
+                            Padding="10,3"
                             CornerRadius="4"
                             HorizontalAlignment="Left"
                             Background="#DCFCE7"
@@ -108,17 +107,19 @@
                     </Border>
                 </StackPanel>
 
-                <StackPanel Grid.Row="3" Grid.Column="0" Margin="0,0,12,0">
-                    <TextBlock Text="Branch Name" Foreground="#64748B" FontSize="12" />
+                <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,12,0">
+                    <TextBlock Text="Branch Name" Foreground="#64748B" FontSize="11" />
                     <TextBlock x:Name="BranchNameText" />
-                    <TextBlock Text="Linked Account" Foreground="#64748B" FontSize="12" Margin="0,10,0,4" />
+                </StackPanel>
+                <StackPanel Grid.Row="2" Grid.Column="1" Margin="6,0,6,0">
+                    <TextBlock Text="Linked Account" Foreground="#64748B" FontSize="11" />
                     <TextBlock x:Name="LinkedAccountText"
                                Foreground="#1D4ED8"
                                FontWeight="SemiBold"
                                TextWrapping="Wrap" />
                 </StackPanel>
-                <StackPanel Grid.Row="3" Grid.Column="1" Margin="12,0,0,0">
-                    <TextBlock Text="Notes" Foreground="#64748B" FontSize="12" />
+                <StackPanel Grid.Row="2" Grid.Column="2" Margin="12,0,0,0">
+                    <TextBlock Text="Notes" Foreground="#64748B" FontSize="11" />
                     <TextBlock x:Name="NotesText"
                                TextWrapping="Wrap"
                                Foreground="#475569" />
@@ -128,18 +129,18 @@
 
         <StackPanel Grid.Row="2"
                     Orientation="Horizontal"
-                    Margin="0,0,0,10">
+                    Margin="0,0,0,8">
             <Button Content="View Ledger"
                     Margin="0,0,8,0"
-                    Padding="12,6"
+                    Padding="12,5"
                     Click="ViewLedgerButton_OnClick" />
             <Button Content="Record Deposit"
                     Margin="0,0,8,0"
-                    Padding="12,6"
+                    Padding="12,5"
                     Style="{StaticResource SuccessActionButtonStyle}"
                     Click="RecordDepositButton_OnClick" />
             <Button Content="Transfer Funds"
-                    Padding="12,6"
+                    Padding="12,5"
                     Click="TransferFundsButton_OnClick" />
         </StackPanel>
 
@@ -153,9 +154,9 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
-                <Grid Margin="12,10,12,8">
+                <Grid Margin="12,8,12,6">
                     <TextBlock Text="Recent Transactions"
-                               FontSize="16"
+                               FontSize="15"
                                FontWeight="Bold"
                                VerticalAlignment="Center" />
                     <TextBlock x:Name="TransactionCountText"

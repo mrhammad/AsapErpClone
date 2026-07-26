@@ -119,7 +119,7 @@
           "key": "paymentStatus",
           "label": "Payment Status",
           "type": "enum",
-          "options": ["Unpaid", "Partial", "Paid"],
+          "options": ["Unpaid", "Partial", "Paid", "Returned"],
           "defaultValue": "Unpaid"
         },
         {
@@ -185,7 +185,7 @@
           "key": "paymentStatus",
           "label": "Payment Status",
           "type": "enum",
-          "options": ["Unpaid", "Partial", "Paid"],
+          "options": ["Unpaid", "Partial", "Paid", "Returned"],
           "defaultValue": "Unpaid"
         },
         {
@@ -892,6 +892,7 @@
         { "key": "accountClass", "label": "Account Class", "type": "enum", "options": ["Header (Group)", "Detail Account"], "required": true, "defaultValue": "Detail Account" },
         { "key": "status", "label": "Status", "type": "enum", "options": ["Active", "Inactive"], "required": true, "defaultValue": "Active" },
         { "key": "openingBalance", "label": "Opening Balance", "type": "currency", "defaultValue": "0" },
+        { "key": "balance", "label": "Balance", "type": "currency", "defaultValue": "0" },
         { "key": "level", "label": "Level", "type": "number", "defaultValue": "0" },
         { "key": "description", "label": "Description", "type": "textarea" }
       ],
@@ -1227,16 +1228,18 @@
       ]
     },
     {
-      "id": "settings-load-form-control",
-      "title": "Load Form Controls",
-      "description": "Enable or disable Load Form workflow and invoice delivery status visibility.",
-      "storageFile": "settings-load-form-control.json",
+      "id": "settings-expiry-alerts",
+      "title": "Expiry Alert Settings",
+      "description": "Choose how many days before product expiry the dashboard should alert. Stored in SQL table mod_settings_expiry_alerts.",
+      "storageFile": "settings-expiry-alerts.json",
       "fields": [
         {
-          "key": "loadFormEnabled",
-          "label": "Enable Load Form and Invoice Delivery Status",
-          "type": "bool",
-          "defaultValue": "true"
+          "key": "warningDays",
+          "label": "Expiry Warning Period",
+          "type": "enum",
+          "options": ["15 days", "30 days", "45 days"],
+          "defaultValue": "30 days",
+          "required": true
         }
       ],
       "summaryMetrics": [
@@ -1290,14 +1293,15 @@
     {
       "id": "admin-roles",
       "title": "Roles",
-      "description": "Role definitions with permission sets.",
+      "description": "Role definitions and payment supervision policy.",
       "storageFile": "admin-roles.json",
       "fields": [
-        { "key": "roleCode", "label": "Role Code", "required": true },
         { "key": "roleName", "label": "Role Name", "required": true },
-        { "key": "permissionCount", "label": "Permission Count", "type": "number" },
-        { "key": "isSystemRole", "label": "System Role", "type": "bool", "defaultValue": "false" },
-        { "key": "description", "label": "Description", "type": "textarea" }
+        { "key": "paymentSupervision", "label": "Payment Supervision", "type": "bool", "defaultValue": "true" },
+        { "key": "loadFormEnabled", "label": "Load Form", "type": "bool", "defaultValue": "true" },
+        { "key": "status", "label": "Status", "type": "enum", "options": ["Active", "Inactive"], "defaultValue": "Active" },
+        { "key": "description", "label": "Description", "type": "textarea" },
+        { "key": "isSystemRole", "label": "System Role", "type": "bool", "defaultValue": "false" }
       ]
     },
     {

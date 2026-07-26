@@ -22,7 +22,8 @@ public partial class RecordContactOpeningPaymentWindow : Window
         DataRow contactRow,
         decimal openingBalance,
         decimal alreadyPaid,
-        decimal outstanding)
+        decimal outstanding,
+        bool isSupplier = false)
     {
         InitializeComponent();
 
@@ -33,6 +34,15 @@ public partial class RecordContactOpeningPaymentWindow : Window
         _openingBalance = openingBalance;
         _alreadyPaid = alreadyPaid;
         _outstanding = outstanding;
+
+        if (isSupplier)
+        {
+            Title = "Pay Opening Balance";
+            HeaderText.Text = "Pay Opening Balance";
+            PartyLabelText.Text = "Supplier:";
+            PaidAmountLabelText.Text = "Already Paid:";
+            RecordPaymentButton.Content = "Pay Opening Balance";
+        }
 
         CustomerValueText.Text = ReadRowText(contactRow, "contactName", ReadRowText(contactRow, "businessName"));
         ContactCodeValueText.Text = string.IsNullOrWhiteSpace(ReadRowText(contactRow, "contactCode"))

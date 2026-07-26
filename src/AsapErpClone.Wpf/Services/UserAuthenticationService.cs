@@ -70,10 +70,27 @@ public sealed class UserAuthenticationService
             Email = ReadRowText(row, "email"),
             Role = ReadRowText(row, "role", "User"),
             IsSuperUser = ReadRowText(row, "username").Equals(SystemSuperAdminDefaults.Username, StringComparison.OrdinalIgnoreCase) ||
-                          ReadRowText(row, "isSystemUser").Equals("true", StringComparison.OrdinalIgnoreCase)
+                          ReadRowText(row, "isSystemUser").Equals("true", StringComparison.OrdinalIgnoreCase),
+            PaymentSupervisionEnabled = ResolvePaymentSupervisionEnabled(ReadRowText(row, "role")),
+            LoadFormEnabled = ResolveLoadFormEnabled(ReadRowText(row, "role"))
         };
 
         return true;
+    }
+
+    private bool ResolvePaymentSupervisionEnabled(string roleName)
+    {
+        // Payment supervision policy is defined per role (see the Roles settings module).
+        // Unknown/blank roles default to supervised.
+        var roleLookup = new RoleLookupService(_recordStore, _schemaCatalog);
+        return roleLookup.IsPaymentSupervisionEnabledForRole(roleName);
+    }
+
+    private bool ResolveLoadFormEnabled(string roleName)
+    {
+        // Load Form availability is defined per role. Unknown/blank roles default to enabled.
+        var roleLookup = new RoleLookupService(_recordStore, _schemaCatalog);
+        return roleLookup.IsLoadFormEnabledForRole(roleName);
     }
 
     private static string ReadRowText(DataRow row, string column, string fallback = "")

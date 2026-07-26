@@ -51,6 +51,19 @@ public sealed class ContactOpeningBalanceService
         return contactType.Contains("Customer", StringComparison.OrdinalIgnoreCase);
     }
 
+    public static bool IsSupplierContact(string? contactType)
+    {
+        if (string.IsNullOrWhiteSpace(contactType))
+        {
+            return false;
+        }
+
+        return contactType.Contains("Supplier", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool SupportsOpeningPayment(string? contactType) =>
+        IsCustomerContact(contactType) || IsSupplierContact(contactType);
+
     public static decimal GetReceivableOpening(IDictionary<string, string?> values) =>
         Math.Max(0m, ReadDecimal(values, "opening"));
 
@@ -82,7 +95,7 @@ public sealed class ContactOpeningBalanceService
 
     public bool ShouldShowOpeningPaymentButton(IDictionary<string, string?> values)
     {
-        if (!IsCustomerContact(ReadValue(values, "contactType")))
+        if (!SupportsOpeningPayment(ReadValue(values, "contactType")))
         {
             return false;
         }

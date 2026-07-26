@@ -83,6 +83,7 @@ public partial class ContactWizardWindow : Window
         IsTaxFilerCheckBox.IsChecked = ParseBool(GetValue(values, "isTaxFiler"), true);
 
         OpeningBalanceTextBox.Text = GetValue(values, "opening", "0.00");
+        UpdateOutstandingOpeningHint(values);
         PaymentTermTextBox.Text = GetValue(values, "paymentTermDays", "0");
         CreditLimitTextBox.Text = GetValue(values, "creditLimit", "0.00");
         DiscountTextBox.Text = GetValue(values, "discountPercent", "0.00");
@@ -90,6 +91,35 @@ public partial class ContactWizardWindow : Window
 
         NotesTextBox.Text = GetValue(values, "notes");
         SelectComboValue(StatusCombo, GetValue(values, "status", "Active"));
+    }
+
+    private void UpdateOutstandingOpeningHint(IDictionary<string, string> values)
+    {
+        if (!_isEditMode ||
+            !ContactOpeningBalanceService.SupportsOpeningPayment(GetValue(values, "contactType")))
+        {
+            OutstandingOpeningText.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var paymentStore = new DocumentPaymentStore();
+        var openingService = new ContactOpeningBalanceService(paymentStore);
+        var nullableValues = values.ToDictionary(
+            pair => pair.Key,
+            pair => (string?)pair.Value,
+            StringComparer.OrdinalIgnoreCase);
+        var original = ContactOpeningBalanceService.GetReceivableOpening(nullableValues);
+        var outstanding = openingService.GetOutstandingOpening(nullableValues);
+        if (original <= 0 || outstanding >= original)
+        {
+            OutstandingOpeningText.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        OutstandingOpeningText.Text = outstanding <= 0
+            ? "Outstanding opening: 0.00 (fully received)"
+            : $"Outstanding opening: {outstanding:0.00}";
+        OutstandingOpeningText.Visibility = Visibility.Visible;
     }
 
     private static string GetValue(IDictionary<string, string> values, string key, string fallback = "")

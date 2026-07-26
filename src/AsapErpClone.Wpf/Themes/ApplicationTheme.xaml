@@ -12,6 +12,17 @@
     <SolidColorBrush x:Key="BrandOrangeDarkBrush" Color="#C2410C" />
     <SolidColorBrush x:Key="BrandBlueDeepBrush" Color="#1E3A8A" />
 
+    <!-- Right-click "Copy" menu for data grids; routes to the grid's built-in Copy command
+         (also available via Ctrl+C) and includes column headers.
+         x:Shared="False" gives each grid its own instance to avoid parenting conflicts.
+         Plain TextBlock copy is registered in code (CopyTextMenuRegistration) so DataGrid
+         headers are not given a ContextMenu that breaks header clicks. -->
+    <ContextMenu x:Key="GridCopyContextMenu" x:Shared="False">
+        <MenuItem Header="Copy"
+                  Command="ApplicationCommands.Copy"
+                  CommandTarget="{Binding PlacementTarget, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+    </ContextMenu>
+
     <Style TargetType="Window">
         <Setter Property="Background" Value="{StaticResource AppBackgroundBrush}" />
         <Setter Property="FontFamily" Value="Segoe UI" />
@@ -205,12 +216,28 @@
         <Setter Property="HorizontalScrollBarVisibility" Value="Auto" />
         <Setter Property="ColumnWidth" Value="Auto" />
         <Setter Property="CanUserResizeColumns" Value="True" />
+        <Setter Property="ClipboardCopyMode" Value="IncludeHeader" />
+        <Setter Property="ContextMenu" Value="{DynamicResource GridCopyContextMenu}" />
+        <Style.Resources>
+            <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#2563EB" />
+            <SolidColorBrush x:Key="{x:Static SystemColors.HighlightTextBrushKey}" Color="White" />
+            <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightBrushKey}" Color="#3B82F6" />
+            <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightTextBrushKey}" Color="White" />
+        </Style.Resources>
     </Style>
 
     <Style TargetType="DataGridCell">
         <Setter Property="Padding" Value="8,6" />
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Foreground" Value="#0F172A" />
+        <Style.Triggers>
+            <Trigger Property="IsSelected" Value="True">
+                <Setter Property="Background" Value="#2563EB" />
+                <Setter Property="Foreground" Value="White" />
+                <Setter Property="BorderBrush" Value="#2563EB" />
+            </Trigger>
+        </Style.Triggers>
     </Style>
 
     <Style TargetType="DataGridRow">
@@ -218,8 +245,8 @@
         <Setter Property="Foreground" Value="#0F172A" />
         <Style.Triggers>
             <Trigger Property="IsSelected" Value="True">
-                <Setter Property="Background" Value="#DBEAFE" />
-                <Setter Property="Foreground" Value="#0F172A" />
+                <Setter Property="Background" Value="#2563EB" />
+                <Setter Property="Foreground" Value="White" />
             </Trigger>
         </Style.Triggers>
     </Style>
@@ -240,6 +267,13 @@
         <Setter Property="BorderThickness" Value="0,0,0,1" />
         <Setter Property="HorizontalContentAlignment" Value="Left" />
         <Setter Property="TextBlock.TextTrimming" Value="None" />
+        <Setter Property="ContextMenu" Value="{x:Null}" />
+        <Style.Resources>
+            <!-- Ensure header label TextBlocks never keep a Copy ContextMenu. -->
+            <Style TargetType="TextBlock">
+                <Setter Property="ContextMenu" Value="{x:Null}" />
+            </Style>
+        </Style.Resources>
     </Style>
 
     <Style x:Key="GridRowViewIconButtonStyle" TargetType="Button">

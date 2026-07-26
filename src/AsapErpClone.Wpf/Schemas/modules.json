@@ -1228,23 +1228,6 @@
       ]
     },
     {
-      "id": "settings-load-form-control",
-      "title": "Load Form Controls",
-      "description": "Enable or disable Load Form workflow and invoice delivery status visibility.",
-      "storageFile": "settings-load-form-control.json",
-      "fields": [
-        {
-          "key": "loadFormEnabled",
-          "label": "Enable Load Form and Invoice Delivery Status",
-          "type": "bool",
-          "defaultValue": "true"
-        }
-      ],
-      "summaryMetrics": [
-        { "key": "total", "label": "Total", "type": "count" }
-      ]
-    },
-    {
       "id": "settings-expiry-alerts",
       "title": "Expiry Alert Settings",
       "description": "Choose how many days before product expiry the dashboard should alert. Stored in SQL table mod_settings_expiry_alerts.",
@@ -1310,14 +1293,15 @@
     {
       "id": "admin-roles",
       "title": "Roles",
-      "description": "Role definitions with permission sets.",
+      "description": "Role definitions and payment supervision policy.",
       "storageFile": "admin-roles.json",
       "fields": [
-        { "key": "roleCode", "label": "Role Code", "required": true },
         { "key": "roleName", "label": "Role Name", "required": true },
-        { "key": "permissionCount", "label": "Permission Count", "type": "number" },
-        { "key": "isSystemRole", "label": "System Role", "type": "bool", "defaultValue": "false" },
-        { "key": "description", "label": "Description", "type": "textarea" }
+        { "key": "paymentSupervision", "label": "Payment Supervision", "type": "bool", "defaultValue": "true" },
+        { "key": "loadFormEnabled", "label": "Load Form", "type": "bool", "defaultValue": "true" },
+        { "key": "status", "label": "Status", "type": "enum", "options": ["Active", "Inactive"], "defaultValue": "Active" },
+        { "key": "description", "label": "Description", "type": "textarea" },
+        { "key": "isSystemRole", "label": "System Role", "type": "bool", "defaultValue": "false" }
       ]
     },
     {

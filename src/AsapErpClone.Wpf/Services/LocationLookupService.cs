@@ -81,6 +81,9 @@ public sealed class LocationLookupService
 
         if (includeAllOption)
         {
+            // Drop any value that duplicates the "all" placeholder (e.g. a caller passing the
+            // current filter, which may itself be "All Warehouses") before inserting it once.
+            values.RemoveAll(value => value.Equals(allOptionLabel, StringComparison.OrdinalIgnoreCase));
             values.Insert(0, allOptionLabel);
         }
 

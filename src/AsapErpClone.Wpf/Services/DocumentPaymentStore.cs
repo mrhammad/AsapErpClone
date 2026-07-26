@@ -190,6 +190,8 @@ public sealed class DocumentPaymentStore : IDocumentPaymentRepository
 
     {
 
+        EnsureNoDuplicateChequeOrBankTransfer(payment);
+
         var all = LoadAll().ToList();
 
         if (string.IsNullOrWhiteSpace(payment.PaymentId))
@@ -220,6 +222,8 @@ public sealed class DocumentPaymentStore : IDocumentPaymentRepository
 
     {
 
+        EnsureNoDuplicateChequeOrBankTransfer(payment);
+
         var all = LoadAll().ToList();
 
         if (string.IsNullOrWhiteSpace(payment.PaymentId))
@@ -237,7 +241,6 @@ public sealed class DocumentPaymentStore : IDocumentPaymentRepository
         payment.ApprovedAt = DateTime.Now;
 
         payment.Status = "Approved";
-
         all.Add(payment);
 
         SaveAll(all);
@@ -340,15 +343,131 @@ public sealed class DocumentPaymentStore : IDocumentPaymentRepository
 
             item.IsCheque &&
 
-            !string.IsNullOrWhiteSpace(item.ChequeNumber) &&
-
-            item.ChequeNumber.Trim().Equals(normalized, StringComparison.OrdinalIgnoreCase) &&
-
             !item.Status.Equals("Rejected", StringComparison.OrdinalIgnoreCase) &&
+
+            MatchesInstrument(item.ChequeNumber, item.ReferenceNo, normalized) &&
 
             (excludePaymentId is null ||
 
              !item.PaymentId.Equals(excludePaymentId, StringComparison.OrdinalIgnoreCase)));
+
+    }
+
+
+
+    public DocumentPaymentRecord? FindBankTransferPayment(string referenceNo, string? excludePaymentId = null)
+
+    {
+
+        if (string.IsNullOrWhiteSpace(referenceNo))
+
+        {
+
+            return null;
+
+        }
+
+
+
+        var normalized = referenceNo.Trim();
+
+        return LoadAll().FirstOrDefault(item =>
+
+            IsBankTransferMethod(item.PaymentMethod) &&
+
+            !item.Status.Equals("Rejected", StringComparison.OrdinalIgnoreCase) &&
+
+            !string.IsNullOrWhiteSpace(item.ReferenceNo) &&
+
+            item.ReferenceNo.Trim().Equals(normalized, StringComparison.OrdinalIgnoreCase) &&
+
+            (excludePaymentId is null ||
+
+             !item.PaymentId.Equals(excludePaymentId, StringComparison.OrdinalIgnoreCase)));
+
+    }
+
+
+
+    public DocumentPaymentRecord? FindDuplicateChequeOrBankTransfer(
+
+        string paymentMethod,
+
+        string? chequeNumber,
+
+        string? referenceNo,
+
+        string? excludePaymentId = null)
+
+    {
+
+        if (IsChequeMethod(paymentMethod))
+
+        {
+
+            var instrument = FirstNonEmpty(chequeNumber, referenceNo);
+
+            return FindChequePayment(instrument, excludePaymentId);
+
+        }
+
+
+
+        if (IsBankTransferMethod(paymentMethod))
+
+        {
+
+            return FindBankTransferPayment(referenceNo, excludePaymentId);
+
+        }
+
+
+
+        return null;
+
+    }
+
+
+
+    public void EnsureNoDuplicateChequeOrBankTransfer(DocumentPaymentRecord payment)
+
+    {
+
+        var duplicate = FindDuplicateChequeOrBankTransfer(
+
+            payment.PaymentMethod,
+
+            payment.ChequeNumber,
+
+            payment.ReferenceNo,
+
+            payment.PaymentId);
+
+        if (duplicate is null)
+
+        {
+
+            return;
+
+        }
+
+
+
+        if (IsChequeMethod(payment.PaymentMethod))
+
+        {
+
+            var instrument = FirstNonEmpty(payment.ChequeNumber, payment.ReferenceNo);
+
+            throw new InvalidOperationException(FormatChequeDuplicateMessage(instrument, duplicate));
+
+        }
+
+
+
+        throw new InvalidOperationException(
+
+            FormatBankTransferDuplicateMessage(payment.ReferenceNo, duplicate));
 
     }
 
@@ -360,12 +479,53 @@ public sealed class DocumentPaymentStore : IDocumentPaymentRepository
 
 
 
+    public static bool IsChequeMethod(string? paymentMethod) =>
+
+        !string.IsNullOrWhiteSpace(paymentMethod) &&
+
+        paymentMethod.Contains("cheque", StringComparison.OrdinalIgnoreCase);
+
+
+
+    public static bool IsBankTransferMethod(string? paymentMethod) =>
+
+        !string.IsNullOrWhiteSpace(paymentMethod) &&
+
+        paymentMethod.Contains("bank transfer", StringComparison.OrdinalIgnoreCase);
+
+
+
     public static string FormatChequeDuplicateMessage(string chequeNumber, DocumentPaymentRecord existingPayment) =>
 
         $"Cheque number \"{chequeNumber.Trim()}\" is already recorded on payment {existingPayment.PaymentId} " +
 
         $"({existingPayment.DocumentType} {existingPayment.DocumentNo}, {existingPayment.Status}).";
 
+
+
+    public static string FormatBankTransferDuplicateMessage(string referenceNo, DocumentPaymentRecord existingPayment) =>
+
+        $"Bank transfer reference \"{referenceNo.Trim()}\" is already recorded on payment {existingPayment.PaymentId} " +
+
+        $"({existingPayment.DocumentType} {existingPayment.DocumentNo}, {existingPayment.Status}).";
+
+
+
+    private static bool MatchesInstrument(string chequeNumber, string referenceNo, string normalized) =>
+
+        (!string.IsNullOrWhiteSpace(chequeNumber) &&
+
+         chequeNumber.Trim().Equals(normalized, StringComparison.OrdinalIgnoreCase)) ||
+
+        (!string.IsNullOrWhiteSpace(referenceNo) &&
+
+         referenceNo.Trim().Equals(normalized, StringComparison.OrdinalIgnoreCase));
+
+
+
+    private static string FirstNonEmpty(params string?[] values) =>
+
+        values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim() ?? string.Empty;
 
 
     public decimal SumApprovedAmount(string documentType, string documentNo) =>

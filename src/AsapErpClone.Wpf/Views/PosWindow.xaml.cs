@@ -8,6 +8,7 @@ using System.Printing;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using AsapErpClone.Wpf.Behaviors;
 using AsapErpClone.Wpf.Models;
 using AsapErpClone.Wpf.Services;
 
@@ -23,6 +24,8 @@ public partial class PosWindow : Window
     private readonly PosHeldSaleStore _heldSaleStore;
     private readonly SalesStockAvailabilityService _stockAvailability;
     private readonly TaxScheduleService _taxScheduleService;
+    private readonly PaymentAccountLookupService _paymentAccountLookup;
+    private readonly BatchExpiryLookupService _batchExpiryLookup;
 
     private readonly ObservableCollection<DocumentLine> _cartLines = [];
     private readonly Dictionary<string, ProductCatalogItem> _lookupByBarcode = new(StringComparer.OrdinalIgnoreCase);
@@ -68,6 +71,8 @@ public partial class PosWindow : Window
         _heldSaleStore = new PosHeldSaleStore("AsapErpClone");
         _stockAvailability = new SalesStockAvailabilityService(recordStore, schemaCatalog);
         _taxScheduleService = new TaxScheduleService(recordStore, schemaCatalog);
+        _paymentAccountLookup = new PaymentAccountLookupService(recordStore, schemaCatalog);
+        _batchExpiryLookup = new BatchExpiryLookupService(recordStore, lineStore, schemaCatalog);
         _openingCashInHand = openingCashInHand;
 
         CartGrid.ItemsSource = _cartLines;
@@ -86,6 +91,7 @@ public partial class PosWindow : Window
         _isInitializing = false;
         ShortcutsLegendTextBlock.Text = PosShortcutDefinitions.BuildLegendText();
         RecalculateCartTotals();
+        DataChangeBus.Changed += DataChangeBus_OnChanged;
     }
 
     private void Window_OnLoaded(object sender, RoutedEventArgs e)
@@ -95,8 +101,80 @@ public partial class PosWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        DataChangeBus.Changed -= DataChangeBus_OnChanged;
         _clockTimer?.Stop();
         base.OnClosed(e);
+    }
+
+    private void DataChangeBus_OnChanged(string scope)
+    {
+        if (IsPurchaseBatchScope(scope))
+        {
+            _batchExpiryLookup.Invalidate();
+        }
+
+        if (!IsPosInventoryChangeScope(scope))
+        {
+            return;
+        }
+
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!IsLoaded)
+            {
+                return;
+            }
+
+            RefreshLiveInventoryUi();
+        });
+    }
+
+    private static bool IsPurchaseBatchScope(string scope)
+    {
+        if (string.IsNullOrWhiteSpace(scope))
+        {
+            return false;
+        }
+
+        return scope.Contains("purchase", StringComparison.OrdinalIgnoreCase) ||
+               scope.Contains("document-lines:purchase-lines", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsPosInventoryChangeScope(string scope)
+    {
+        if (string.IsNullOrWhiteSpace(scope))
+        {
+            return false;
+        }
+
+        var normalized = scope.Trim();
+        if (normalized.StartsWith("module-file:", StringComparison.OrdinalIgnoreCase))
+        {
+            normalized = normalized["module-file:".Length..];
+        }
+        else if (normalized.StartsWith("module:", StringComparison.OrdinalIgnoreCase))
+        {
+            normalized = normalized["module:".Length..];
+        }
+
+        if (normalized.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+        {
+            normalized = normalized[..^5];
+        }
+
+        return normalized.Equals("stock-levels", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("stock-transfers", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("stock-adjustments", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("products", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("products-list", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("product-variants", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("purchases", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("purchases-list", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("sales", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("sales-list", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("sales-returns", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("purchase-returns", StringComparison.OrdinalIgnoreCase) ||
+               normalized.Equals("document-payments", StringComparison.OrdinalIgnoreCase);
     }
 
     private void StartClock()
@@ -249,20 +327,8 @@ public partial class PosWindow : Window
         return true;
     }
 
-    private static bool IsWithinCartGrid(DependencyObject element)
-    {
-        while (element is not null)
-        {
-            if (element is DataGrid { Name: "CartGrid" })
-            {
-                return true;
-            }
-
-            element = VisualTreeHelper.GetParent(element);
-        }
-
-        return false;
-    }
+    private static bool IsWithinCartGrid(DependencyObject element) =>
+        VisualTreeUtilities.FindAncestor<DataGrid>(element) is { Name: "CartGrid" };
 
     private void ProductSearchTextBox_OnKeyDown(object sender, KeyEventArgs e)
     {
@@ -368,12 +434,12 @@ public partial class PosWindow : Window
 
     private void BeginMultipleCheckout()
     {
-        if (!TryGetTotalPayable(out var total))
+        if (!EnsureCartStockValid() || !TryGetTotalPayable(out var total))
         {
             return;
         }
 
-        var paymentWindow = new PosMultiplePaymentWindow(total) { Owner = this };
+        var paymentWindow = new PosMultiplePaymentWindow(total, ResolveCustomerName()) { Owner = this };
         if (ModelessDialogRunner.Show(paymentWindow) != true)
         {
             return;
@@ -382,17 +448,22 @@ public partial class PosWindow : Window
         CheckoutAndCompleteSale(
             paymentMethod: "Multiple",
             amountReceived: total,
+            paymentAccount: ResolveDefaultCashAccountName(),
             paymentDetailNote: paymentWindow.PaymentSummary);
     }
 
     private void BeginPayCheckout()
     {
-        if (!TryGetTotalPayable(out var total))
+        if (!EnsureCartStockValid() || !TryGetTotalPayable(out var total))
         {
             return;
         }
 
-        var paymentWindow = new PosPayAllWindow(total) { Owner = this };
+        var paymentWindow = new PosPayAllWindow(
+            total,
+            _paymentAccountLookup.LoadPaymentAccountOptions(includePlaceholder: false),
+            ResolveDefaultCashAccountName(),
+            ResolveCustomerName()) { Owner = this };
         if (ModelessDialogRunner.Show(paymentWindow) != true)
         {
             return;
@@ -400,16 +471,26 @@ public partial class PosWindow : Window
 
         if (paymentWindow.SelectedPaymentMethod.Equals("Cash", StringComparison.OrdinalIgnoreCase))
         {
-            CompleteCashCheckout(total);
+            CompleteCashCheckout(total, paymentWindow.SelectedPaymentAccount);
             return;
         }
 
         CheckoutAndCompleteSale(
             paymentMethod: paymentWindow.SelectedPaymentMethod,
-            amountReceived: total);
+            amountReceived: total,
+            paymentAccount: paymentWindow.SelectedPaymentAccount,
+            chequeNumber: paymentWindow.ChequeNumber,
+            chequeBankName: paymentWindow.ChequeBankName,
+            chequeDate: paymentWindow.ChequeDate,
+            chequeCreditDate: paymentWindow.ChequeExpectedCreditDate,
+            chequeNote: paymentWindow.ChequeNote,
+            transferBankName: paymentWindow.BankTransferBankName,
+            transferReferenceNo: paymentWindow.BankTransferReferenceNo,
+            transferDate: paymentWindow.BankTransferDate,
+            transferNote: paymentWindow.BankTransferNote);
     }
 
-    private void CompleteCashCheckout(decimal total)
+    private void CompleteCashCheckout(decimal total, string? paymentAccount = null)
     {
         var cashWindow = new PosCashPaymentWindow(total) { Owner = this };
         if (ModelessDialogRunner.Show(cashWindow) != true)
@@ -420,9 +501,85 @@ public partial class PosWindow : Window
         CheckoutAndCompleteSale(
             paymentMethod: "Cash",
             amountReceived: cashWindow.AmountTendered,
+            paymentAccount: string.IsNullOrWhiteSpace(paymentAccount) ? ResolveDefaultCashAccountName() : paymentAccount,
             paymentDetailNote: cashWindow.Change > 0
                 ? $"Tendered {cashWindow.AmountTendered:0.00}, Change {cashWindow.Change:0.00}"
                 : null);
+    }
+
+    /// <summary>
+    /// Resolves the default "cash in hand" payment account so cash sales land in a real
+    /// account. Falls back to the first available account, then a sensible default name.
+    /// </summary>
+    private string ResolveDefaultCashAccountName()
+    {
+        var accounts = _paymentAccountLookup.LoadPaymentAccountOptions(includePlaceholder: false)
+            .Select(PaymentAccountLookupService.ExtractAccountName)
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .ToList();
+
+        var cashInHand = accounts.FirstOrDefault(name =>
+            name.Contains("cash in hand", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("cash", StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(cashInHand))
+        {
+            return cashInHand;
+        }
+
+        var cash = accounts.FirstOrDefault(name => name.Contains("cash", StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(cash))
+        {
+            return cash;
+        }
+
+        return accounts.FirstOrDefault() ?? "Cash In Hand";
+    }
+
+    private string ResolveCheckoutPaymentAccount(string paymentMethod, string? selectedAccount)
+    {
+        var extracted = PaymentAccountLookupService.ExtractAccountName(selectedAccount);
+        var isCash = paymentMethod.Contains("cash", StringComparison.OrdinalIgnoreCase);
+        var isCheque = paymentMethod.Contains("cheque", StringComparison.OrdinalIgnoreCase);
+
+        if (isCash)
+        {
+            // Cash sales always land in Cash In Hand unless the cashier explicitly chose
+            // another known cash/till account.
+            if (!string.IsNullOrWhiteSpace(extracted) &&
+                extracted.Contains("cash", StringComparison.OrdinalIgnoreCase))
+            {
+                return extracted;
+            }
+
+            return ResolveDefaultCashAccountName();
+        }
+
+        if (!string.IsNullOrWhiteSpace(extracted))
+        {
+            return extracted;
+        }
+
+        // Cheque/card/bank transfer without a selection: do not silently fall back to cash
+        // for cheques (must pick a bank). Other methods may use the first available account.
+        return isCheque ? string.Empty : ResolveDefaultCashAccountName();
+    }
+
+    private void TrySyncPaymentAccountBalances()
+    {
+        try
+        {
+            var schema = _schemaCatalog.GetSchemaOrDefault("accounting-payment-accounts", "Payment Accounts");
+            var table = _recordStore.Load(schema);
+            var ledger = new PaymentAccountLedgerService(_recordStore, _schemaCatalog);
+            if (ledger.SyncStoredBalances(schema, table))
+            {
+                _recordStore.Save(schema, table);
+            }
+        }
+        catch
+        {
+            // Balance sync is best-effort; the ledger rebuilds from DocumentPayments on open.
+        }
     }
 
     private bool TryGetTotalPayable(out decimal total)
@@ -519,6 +676,8 @@ public partial class PosWindow : Window
             WarehouseComboBox.Text = hold.Warehouse;
         }
 
+        RefreshStockForSelectedLocation();
+        SyncCartAvailableQuantities();
         _heldSaleStore.Delete(hold.HoldId);
         NormalizeLineNumbers();
         DataGridRefreshHelper.RefreshItems(CartGrid, _cartLines);
@@ -551,7 +710,7 @@ public partial class PosWindow : Window
                 return;
             }
 
-            _cartLines.Add(new DocumentLine
+            var line = new DocumentLine
             {
                 DocumentNo = string.Empty,
                 LineNo = _cartLines.Count + 1,
@@ -563,10 +722,13 @@ public partial class PosWindow : Window
                 GstRate = product.TaxRate,
                 AdtRate = product.AdtRate,
                 UnitName = product.Unit,
-                Warehouse = ResolveWarehouse()
-            });
+                Warehouse = warehouse
+            };
+            line.AvailableQuantity = _stockAvailability.GetAvailableQuantity(line.Sku, warehouse, line.ProductName);
+            _cartLines.Add(line);
         }
 
+        SyncCartAvailableQuantities();
         NormalizeLineNumbers();
         DataGridRefreshHelper.RefreshItems(CartGrid, _cartLines);
         RecalculateCartTotals();
@@ -574,10 +736,12 @@ public partial class PosWindow : Window
 
     private DocumentLine? FindExistingCartLine(ProductCatalogItem product)
     {
+        // Merge only lines that share SKU/name and the same batch (empty batch matches empty).
         if (!string.IsNullOrWhiteSpace(product.Sku))
         {
             var bySku = _cartLines.FirstOrDefault(line =>
-                line.Sku.Equals(product.Sku, StringComparison.OrdinalIgnoreCase));
+                line.Sku.Equals(product.Sku, StringComparison.OrdinalIgnoreCase) &&
+                string.IsNullOrWhiteSpace(line.BatchNumber));
             if (bySku is not null)
             {
                 return bySku;
@@ -585,13 +749,76 @@ public partial class PosWindow : Window
         }
 
         return _cartLines.FirstOrDefault(line =>
-            line.ProductName.Equals(product.Name, StringComparison.OrdinalIgnoreCase));
+            line.ProductName.Equals(product.Name, StringComparison.OrdinalIgnoreCase) &&
+            string.IsNullOrWhiteSpace(line.BatchNumber));
     }
 
     private void CartGrid_OnCellEditEnding(object sender, DataGridCellEditEndingEventArgs e)
     {
+        if (e.EditAction == DataGridEditAction.Cancel || e.Row.Item is not DocumentLine line)
+        {
+            return;
+        }
+
+        var header = e.Column?.Header?.ToString() ?? string.Empty;
+        if (header.Equals("Batch #", StringComparison.OrdinalIgnoreCase) ||
+            header.Equals("Batch", StringComparison.OrdinalIgnoreCase))
+        {
+            if (e.EditingElement is ComboBox batchCombo)
+            {
+                line.BatchNumber = batchCombo.Text?.Trim();
+            }
+            else if (e.EditingElement is TextBox batchText)
+            {
+                line.BatchNumber = batchText.Text?.Trim();
+            }
+
+            _batchExpiryLookup.TryApplyExpiryFromBatch(line);
+        }
+
+        if (header.Equals("Qty", StringComparison.OrdinalIgnoreCase))
+        {
+            RefreshLineAvailableQuantity(line);
+            var enteredQty = line.Quantity;
+            if (e.EditingElement is TextBox editor &&
+                decimal.TryParse(editor.Text, NumberStyles.Any, CultureInfo.InvariantCulture, out var parsed))
+            {
+                enteredQty = parsed;
+            }
+
+            if (enteredQty <= 0)
+            {
+                MessageBox.Show(this, "Quantity must be greater than zero.", "Quantity", MessageBoxButton.OK, MessageBoxImage.Warning);
+                e.Cancel = true;
+                return;
+            }
+
+            if (enteredQty > line.AvailableQuantity)
+            {
+                MessageBox.Show(
+                    this,
+                    line.AvailableQuantity <= 0
+                        ? $"{line.ProductName} is out of stock at {ResolveWarehouse()}. Enter a correct quantity."
+                        : $"{line.ProductName}: only {line.AvailableQuantity:0.##} available. Enter a correct quantity.",
+                    "Insufficient Stock",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+                line.Quantity = enteredQty;
+                e.Cancel = false;
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    DataGridRefreshHelper.RefreshItems(CartGrid, _cartLines);
+                    RecalculateCartTotals();
+                }), System.Windows.Threading.DispatcherPriority.Background);
+                return;
+            }
+
+            line.Quantity = enteredQty;
+        }
+
         Dispatcher.BeginInvoke(new Action(() =>
         {
+            SyncCartAvailableQuantities();
             NormalizeLineNumbers();
             DataGridRefreshHelper.RefreshItems(CartGrid, _cartLines);
             RecalculateCartTotals();
@@ -602,10 +829,122 @@ public partial class PosWindow : Window
     {
         Dispatcher.BeginInvoke(new Action(() =>
         {
+            SyncCartAvailableQuantities();
             NormalizeLineNumbers();
             DataGridRefreshHelper.ScheduleRefresh(CartGrid, _cartLines, Dispatcher);
             RecalculateCartTotals();
         }), System.Windows.Threading.DispatcherPriority.Background);
+    }
+
+    private void SyncCartAvailableQuantities()
+    {
+        var warehouse = ResolveWarehouse();
+        foreach (var line in _cartLines)
+        {
+            line.Warehouse = warehouse;
+            RefreshLineAvailableQuantity(line);
+        }
+    }
+
+    private void RefreshLineAvailableQuantity(DocumentLine line)
+    {
+        var warehouse = string.IsNullOrWhiteSpace(line.Warehouse) ? ResolveWarehouse() : line.Warehouse!;
+        line.AvailableQuantity = _stockAvailability.GetAvailableQuantity(line.Sku, warehouse, line.ProductName);
+    }
+
+    private void BatchComboBox_OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ComboBox combo || combo.DataContext is not DocumentLine line)
+        {
+            return;
+        }
+
+        PopulateBatchCombo(combo, line);
+    }
+
+    private void BatchComboBox_OnDropDownOpened(object sender, EventArgs e)
+    {
+        if (sender is not ComboBox combo || combo.DataContext is not DocumentLine line)
+        {
+            return;
+        }
+
+        PopulateBatchCombo(combo, line);
+    }
+
+    private void BatchComboBox_OnLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ComboBox combo || combo.DataContext is not DocumentLine line)
+        {
+            return;
+        }
+
+        line.BatchNumber = combo.Text?.Trim();
+        if (_batchExpiryLookup.TryApplyExpiryFromBatch(line))
+        {
+            DataGridRefreshHelper.RefreshItems(CartGrid, _cartLines);
+        }
+    }
+
+    private void BatchComboBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (sender is not ComboBox combo || !combo.IsDropDownOpen || combo.DataContext is not DocumentLine line)
+        {
+            return;
+        }
+
+        line.BatchNumber = combo.SelectedItem?.ToString()?.Trim() ?? combo.Text?.Trim();
+        if (_batchExpiryLookup.TryApplyExpiryFromBatch(line))
+        {
+            DataGridRefreshHelper.RefreshItems(CartGrid, _cartLines);
+        }
+    }
+
+    private void PopulateBatchCombo(ComboBox combo, DocumentLine line)
+    {
+        var batches = _batchExpiryLookup.GetBatchNumbers(line.Sku, line.ProductName);
+        var previous = combo.Text;
+        combo.ItemsSource = batches;
+        if (!string.IsNullOrWhiteSpace(previous))
+        {
+            combo.Text = previous;
+        }
+        else if (!string.IsNullOrWhiteSpace(line.BatchNumber))
+        {
+            combo.Text = line.BatchNumber;
+        }
+    }
+
+    private bool EnsureCartStockValid()
+    {
+        SyncCartAvailableQuantities();
+        DataGridRefreshHelper.RefreshItems(CartGrid, _cartLines);
+
+        var invalid = _cartLines
+            .Where(line => line.Quantity > 0 && line.Quantity > line.AvailableQuantity)
+            .ToList();
+        if (invalid.Count == 0)
+        {
+            var stockError = _stockAvailability.ValidateSaleLines(_cartLines, ResolveWarehouse());
+            if (!string.IsNullOrWhiteSpace(stockError))
+            {
+                MessageBox.Show(this, stockError, "Insufficient Stock", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+
+            return true;
+        }
+
+        var first = invalid[0];
+        MessageBox.Show(
+            this,
+            first.AvailableQuantity <= 0
+                ? $"{first.ProductName} is out of stock. Enter a correct quantity (highlighted in red)."
+                : $"{first.ProductName}: only {first.AvailableQuantity:0.##} available, but {first.Quantity:0.##} entered. Correct the red quantity field(s).",
+            "Insufficient Stock",
+            MessageBoxButton.OK,
+            MessageBoxImage.Warning);
+        return false;
     }
 
     private void TotalsInput_OnTextChanged(object sender, TextChangedEventArgs e)
@@ -639,7 +978,17 @@ public partial class PosWindow : Window
     private void CheckoutAndCompleteSale(
         string paymentMethod = "Cash",
         decimal? amountReceived = null,
-        string? paymentDetailNote = null)
+        string? paymentDetailNote = null,
+        string? paymentAccount = null,
+        string? chequeNumber = null,
+        string? chequeBankName = null,
+        DateTime? chequeDate = null,
+        DateTime? chequeCreditDate = null,
+        string? chequeNote = null,
+        string? transferBankName = null,
+        string? transferReferenceNo = null,
+        DateTime? transferDate = null,
+        string? transferNote = null)
     {
         if (_cartLines.Count == 0)
         {
@@ -665,10 +1014,54 @@ public partial class PosWindow : Window
         var discount = ReadDecimal(DiscountTextBox?.Text);
         var shipping = ReadDecimal(ShippingTextBox?.Text);
 
+        var walkInError = WalkInCustomerPaymentRules.TryValidate(customer, paymentMethod);
+        if (!string.IsNullOrWhiteSpace(walkInError))
+        {
+            MessageBox.Show(this, walkInError, "Walk-in Customer", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
         NormalizeLineNumbers(invoiceNo, warehouse);
         var totals = CalculateTotals();
         var received = amountReceived ?? totals.Total;
-        var recordedPayment = received > totals.Total ? totals.Total : received;
+        var tenderedPayment = received > totals.Total ? totals.Total : received;
+
+        // Cheques must clear before they affect the account balance, so they are held as a
+        // pending payment for supervision. Cash/card/bank-transfer apply immediately.
+        var requiresSupervision = paymentMethod.Contains("cheque", StringComparison.OrdinalIgnoreCase);
+        var isBankTransfer = paymentMethod.Contains("bank transfer", StringComparison.OrdinalIgnoreCase);
+        if (requiresSupervision || isBankTransfer)
+        {
+            var duplicateError = PaymentInstrumentUniqueness.TryValidate(
+                _paymentStore,
+                _recordStore,
+                _schemaCatalog,
+                paymentMethod,
+                chequeNumber,
+                requiresSupervision ? chequeNumber : transferReferenceNo);
+            if (!string.IsNullOrWhiteSpace(duplicateError))
+            {
+                MessageBox.Show(this, duplicateError, "Duplicate Payment Reference", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+        }
+
+        var accountName = ResolveCheckoutPaymentAccount(paymentMethod, paymentAccount);
+        if (string.IsNullOrWhiteSpace(accountName))
+        {
+            MessageBox.Show(
+                this,
+                requiresSupervision
+                    ? "Select the bank account where the cheque will be deposited."
+                    : "No payment account is available. Add a Cash In Hand account under Payment Accounts.",
+                "POS Payment",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return;
+        }
+
+        // Amount reflected on the invoice immediately (0 for a cheque awaiting clearance).
+        var recordedPayment = requiresSupervision ? 0m : tenderedPayment;
         var paymentStatus = recordedPayment >= totals.Total
             ? "Paid"
             : recordedPayment > 0
@@ -697,10 +1090,29 @@ public partial class PosWindow : Window
         row["addPayment"] = "true";
         row["paymentAmount"] = recordedPayment.ToString("0.00", CultureInfo.InvariantCulture);
         row["paymentMethod"] = paymentMethod;
-        row["paymentAccount"] = "POS";
+        row["paymentAccount"] = accountName;
         row["salesRep"] = string.IsNullOrWhiteSpace(salesPerson) ? "POS Terminal" : salesPerson;
-        row["paymentReferenceNo"] = invoiceNo;
-        row["paymentDate"] = TransactionDateTimeHelper.ToStorage(invoiceDate);
+        var paymentDate = requiresSupervision
+            ? (chequeDate ?? invoiceDate)
+            : isBankTransfer
+                ? (transferDate ?? invoiceDate)
+                : invoiceDate;
+        // Keep time-of-day from checkout when the popup date is today.
+        if (paymentDate.Date == invoiceDate.Date)
+        {
+            paymentDate = invoiceDate;
+        }
+        else
+        {
+            paymentDate = paymentDate.Date;
+        }
+
+        row["paymentReferenceNo"] = requiresSupervision && !string.IsNullOrWhiteSpace(chequeNumber)
+            ? chequeNumber
+            : isBankTransfer && !string.IsNullOrWhiteSpace(transferReferenceNo)
+                ? transferReferenceNo
+                : invoiceNo;
+        row["paymentDate"] = TransactionDateTimeHelper.ToStorage(paymentDate);
         row["paymentStatus"] = paymentStatus;
         SetIfColumnExists(row, "status", "Draft");
         row["postingStatus"] = "Draft";
@@ -708,6 +1120,22 @@ public partial class PosWindow : Window
         if (!string.IsNullOrWhiteSpace(paymentDetailNote))
         {
             notes += $" | {paymentDetailNote}";
+        }
+
+        if (isBankTransfer && !string.IsNullOrWhiteSpace(transferBankName))
+        {
+            notes += $" | Bank: {transferBankName.Trim()}";
+        }
+
+        if (isBankTransfer && !string.IsNullOrWhiteSpace(transferReferenceNo))
+        {
+            notes += $" | Ref: {transferReferenceNo.Trim()}";
+        }
+
+        var methodNote = requiresSupervision ? chequeNote : isBankTransfer ? transferNote : null;
+        if (!string.IsNullOrWhiteSpace(methodNote))
+        {
+            notes += $" | Note: {methodNote.Trim()}";
         }
 
         SetIfColumnExists(row, "notes", notes);
@@ -746,21 +1174,106 @@ public partial class PosWindow : Window
             finalStatusMessage = $"{invoiceNo} saved successfully.";
         }
 
-        if (recordedPayment > 0 && (postedSuccessfully || AutoPostCheckBox.IsChecked != true))
+        if (requiresSupervision && tenderedPayment > 0)
         {
-            _paymentStore.AddApprovedPayment(new DocumentPaymentRecord
+            // Cheque: deposit to the selected bank account and hold for payment supervision.
+            // Receivable stays open until the cheque is approved.
+            try
             {
-                DocumentType = DocumentPaymentStore.SaleDocumentType,
-                DocumentNo = invoiceNo,
-                PartyName = customer,
-                Amount = recordedPayment,
-                PaymentDate = invoiceDate,
-                PaymentMethod = paymentMethod,
-                PaymentAccount = "POS",
-                ReferenceNo = invoiceNo,
-                Notes = "POS checkout"
-            });
+                var chequePaymentNotes = "POS cheque payment";
+                if (!string.IsNullOrWhiteSpace(chequeNote))
+                {
+                    chequePaymentNotes = $"POS cheque payment · {chequeNote.Trim()}";
+                }
+
+                _paymentStore.Add(new DocumentPaymentRecord
+                {
+                    DocumentType = DocumentPaymentStore.SaleDocumentType,
+                    DocumentNo = invoiceNo,
+                    PartyName = customer,
+                    ContactRole = "Customer",
+                    Amount = tenderedPayment,
+                    PaymentDate = paymentDate,
+                    PaymentMethod = paymentMethod,
+                    PaymentAccount = accountName,
+                    ReferenceNo = string.IsNullOrWhiteSpace(chequeNumber) ? invoiceNo : chequeNumber,
+                    Notes = chequePaymentNotes,
+                    ChequeNumber = chequeNumber ?? string.Empty,
+                    ChequeBankName = chequeBankName ?? string.Empty,
+                    ChequeExpectedCreditDate = chequeCreditDate
+                });
+                finalStatusMessage += $" Cheque deposited to '{accountName}' and submitted for payment supervision.";
+            }
+            catch (Exception ex)
+            {
+                finalStatusMessage += $" Cheque payment could not be queued: {ex.Message}";
+                MessageBox.Show(this, ex.Message, "POS Payment", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
+        else if (recordedPayment > 0)
+        {
+            // Immediate payment (cash/card/bank transfer): always write an approved DocumentPayment
+            // so Payment Accounts / Cash In Hand update even if auto-post had issues.
+            try
+            {
+                var paymentReference = isBankTransfer && !string.IsNullOrWhiteSpace(transferReferenceNo)
+                    ? transferReferenceNo.Trim()
+                    : invoiceNo;
+                var paymentNotes = "POS checkout";
+                if (isBankTransfer && !string.IsNullOrWhiteSpace(transferBankName))
+                {
+                    paymentNotes = $"POS bank transfer · {transferBankName.Trim()}";
+                }
+
+                if (isBankTransfer && !string.IsNullOrWhiteSpace(transferNote))
+                {
+                    paymentNotes += $" · {transferNote.Trim()}";
+                }
+
+                _paymentStore.AddApprovedPayment(new DocumentPaymentRecord
+                {
+                    DocumentType = DocumentPaymentStore.SaleDocumentType,
+                    DocumentNo = invoiceNo,
+                    PartyName = customer,
+                    ContactRole = "Customer",
+                    Amount = recordedPayment,
+                    PaymentDate = paymentDate,
+                    PaymentMethod = paymentMethod,
+                    PaymentAccount = accountName,
+                    ReferenceNo = paymentReference,
+                    Notes = paymentNotes,
+                    ChequeBankName = isBankTransfer ? transferBankName?.Trim() ?? string.Empty : string.Empty
+                });
+                finalStatusMessage += $" Payment recorded to '{accountName}'.";
+            }
+            catch (Exception ex)
+            {
+                finalStatusMessage += $" Payment account update failed: {ex.Message}";
+                MessageBox.Show(this, ex.Message, "POS Payment", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+
+            // GL cash voucher when the invoice is posted. Post() may already create one from
+            // invoice payment fields; a second attempt is harmless when the journal skips dupes.
+            if (postedSuccessfully)
+            {
+                try
+                {
+                    _workflowService.RecordSalePayment(
+                        row,
+                        salesSchema,
+                        recordedPayment,
+                        invoiceDate,
+                        paymentMethod,
+                        accountName);
+                }
+                catch (Exception ex)
+                {
+                    finalStatusMessage += $" GL payment voucher skipped: {ex.Message}";
+                }
+            }
+        }
+
+        TrySyncPaymentAccountBalances();
 
         try
         {
@@ -794,6 +1307,50 @@ public partial class PosWindow : Window
         StatusTextBlock.Text = finalStatusMessage;
         PrintPosReceiptAfterCheckout();
         StartNewCart();
+        // Reload location stock + product tiles so sold qty updates without reopening POS.
+        RefreshLiveInventoryUi();
+    }
+
+    private void RefreshLiveInventoryUi()
+    {
+        if (_isInitializing)
+        {
+            return;
+        }
+
+        RefreshStockForSelectedLocation();
+        RefreshCashInHandDisplay();
+    }
+
+    private void RefreshCashInHandDisplay()
+    {
+        try
+        {
+            var cashAccount = ResolveDefaultCashAccountName();
+            if (string.IsNullOrWhiteSpace(cashAccount) || OpeningCashTextBlock is null)
+            {
+                return;
+            }
+
+            TrySyncPaymentAccountBalances();
+            var schema = _schemaCatalog.GetSchemaOrDefault("accounting-payment-accounts", "Payment Accounts");
+            var table = _recordStore.Load(schema);
+            foreach (DataRow row in table.Rows)
+            {
+                if (!ReadRowText(row, "accountName").Equals(cashAccount, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                var balance = ReadDecimal(row, "balance");
+                OpeningCashTextBlock.Text = $"Cash in hand: {balance:0.00}";
+                return;
+            }
+        }
+        catch
+        {
+            // Cash display refresh is best-effort.
+        }
     }
 
     private void PrintPosReceiptAfterCheckout()
@@ -1074,12 +1631,23 @@ public partial class PosWindow : Window
         _stockBySku.Clear();
         try
         {
+            var selectedLocation = ResolveWarehouse();
+            var locationLookup = new LocationLookupService(_recordStore, _schemaCatalog);
+            var canonicalLocation = locationLookup.CanonicalizeLocation(selectedLocation);
+
             var stockSchema = _schemaCatalog.GetSchemaOrDefault("stock-levels", "Stock Levels");
             var stockTable = _recordStore.Load(stockSchema);
             foreach (DataRow row in stockTable.Rows)
             {
                 var sku = ReadRowText(row, "sku");
                 if (string.IsNullOrWhiteSpace(sku))
+                {
+                    continue;
+                }
+
+                var rowLocation = locationLookup.CanonicalizeLocation(ReadRowText(row, "location"));
+                if (!string.IsNullOrWhiteSpace(canonicalLocation) &&
+                    !rowLocation.Equals(canonicalLocation, StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }
@@ -1092,6 +1660,36 @@ public partial class PosWindow : Window
         {
             // Stock display is optional when stock levels are unavailable.
         }
+    }
+
+    private void WarehouseComboBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isInitializing)
+        {
+            return;
+        }
+
+        RefreshStockForSelectedLocation();
+    }
+
+    private void WarehouseComboBox_OnLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (_isInitializing)
+        {
+            return;
+        }
+
+        RefreshStockForSelectedLocation();
+    }
+
+    private void RefreshStockForSelectedLocation()
+    {
+        LoadStockLevels();
+        LoadProductCatalog();
+        BindProductTiles();
+        SyncCartAvailableQuantities();
+        DataGridRefreshHelper.RefreshItems(CartGrid, _cartLines);
+        RecalculateCartTotals();
     }
 
     private void RefreshProductFilterOptions()

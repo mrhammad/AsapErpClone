@@ -10,6 +10,7 @@ public interface IStockMovementLineRepository
     void SaveAdjustmentLines(string adjustmentNo, IReadOnlyList<StockAdjustmentLine> lines);
     List<StockTransferLine> LoadTransferLines(string transferNo);
     void SaveTransferLines(string transferNo, IReadOnlyList<StockTransferLine> lines);
+    void DeleteTransferLines(string transferNo);
 }
 
 public sealed class StockMovementLineStore : IStockMovementLineRepository
@@ -39,6 +40,9 @@ public sealed class StockMovementLineStore : IStockMovementLineRepository
 
     public void SaveTransferLines(string transferNo, IReadOnlyList<StockTransferLine> lines) =>
         Save("stock-transfer-lines.json", transferNo, lines, item => item.DocumentNo);
+
+    public void DeleteTransferLines(string transferNo) =>
+        Save("stock-transfer-lines.json", transferNo, Array.Empty<StockTransferLine>(), _ => transferNo);
 
     private List<T> Load<T>(string storageFile, string documentNo, Func<T, string> documentSelector)
     {

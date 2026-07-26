@@ -75,7 +75,21 @@ public sealed class JsonRecordStore : IModuleRecordStore
     {
         EnsureSqlAvailable();
         EnsureTableColumns(table, schema);
-        SaveToSql(schema, table);
+        try
+        {
+            SaveToSql(schema, table);
+        }
+        catch (StaleModuleTableException)
+        {
+            // Drop the stale cache and notify open views so they reload the
+            // latest rows instead of keeping (and later re-saving) old data.
+            ModuleTableCache.TryRemove(ModuleStorageScope.GetCacheKey(schema), out _);
+            DataChangeBus.Publish(ModuleStorageScope.GetChangeScopeKey(schema));
+            throw new InvalidOperationException(
+                $"'{schema.Title}' was modified in another window or session. " +
+                "The view has been refreshed with the latest data — please repeat your change.");
+        }
+
         DataChangeBus.Publish(ModuleStorageScope.GetChangeScopeKey(schema));
         ModuleTableCache.TryRemove(ModuleStorageScope.GetCacheKey(schema), out _);
     }
@@ -186,6 +200,16 @@ WHERE [ScopeKey] = @scopeKey";
         SqlPersistenceHelpers.AcquireAppLock(connection, transaction, scopeKey);
         var currentVersion = SqlPersistenceHelpers.ReadDataVersion(connection, transaction, scopeKey, lockForUpdate: true);
 
+        // Saving replaces the whole module table (delete + insert), so writing a
+        // table that was loaded before another window/session saved would silently
+        // wipe those newer records. Reject stale writes instead.
+        if (table.ExtendedProperties[SqlVersionPropertyKey] is long loadedVersion &&
+            loadedVersion != currentVersion)
+        {
+            transaction.Rollback();
+            throw new StaleModuleTableException();
+        }
+
         using (var deleteCommand = connection.CreateCommand())
         {
             deleteCommand.Transaction = transaction;
@@ -279,4 +303,6 @@ WHERE [ScopeKey] = @scopeKey";
             return false;
         }
     }
+
+    private sealed class StaleModuleTableException : Exception;
 }

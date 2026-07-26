@@ -116,36 +116,29 @@ public sealed class InvoiceReturnBalanceService
     }
 
     /// <summary>
-    /// Cash refund is only due up to what was already paid on the invoice.
-    /// Unpaid invoices are settled by the credit note itself.
+    /// A sale return is settled the moment it is posted: stock is returned to inventory
+    /// and the customer receivable is reduced by the credit note. A cash refund is a
+    /// separate, explicit action. Therefore the return status reflects settlement:
+    ///  - a cash refund that has actually been processed -> Processed (REFUNDED)
+    ///  - otherwise the return is settled by the credit note -> Adjusted (COMPLETED)
+    /// The return is never left in a misleading "Pending" state once it is saved,
+    /// because the ledgers (stock + receivable) are already updated at save time.
     /// </summary>
     public static string ResolveRefundStatus(
         decimal refundAmount,
         decimal returnAmount,
         decimal invoicePaidAmount)
     {
+        _ = invoicePaidAmount;
+
         if (returnAmount <= 0)
         {
             return SalesReturnRefundStatus.Pending;
         }
 
-        var cashRefundDue = Math.Min(returnAmount, Math.Max(0m, invoicePaidAmount));
-        if (cashRefundDue <= 0.01m)
-        {
-            return SalesReturnRefundStatus.Adjusted;
-        }
-
-        if (refundAmount + 0.01m >= cashRefundDue)
-        {
-            return SalesReturnRefundStatus.Processed;
-        }
-
-        if (refundAmount > 0.01m)
-        {
-            return SalesReturnRefundStatus.Processed;
-        }
-
-        return SalesReturnRefundStatus.Pending;
+        return refundAmount > 0.01m
+            ? SalesReturnRefundStatus.Processed
+            : SalesReturnRefundStatus.Adjusted;
     }
 
     public static decimal GetCashRefundDue(decimal returnAmount, decimal invoicePaidAmount) =>

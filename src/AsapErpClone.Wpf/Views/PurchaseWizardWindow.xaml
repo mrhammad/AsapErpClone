@@ -5,9 +5,9 @@
         xmlns:controls="clr-namespace:AsapErpClone.Wpf.Views.Controls"
         Title="Create Purchase"
         Width="1180"
-        Height="800"
+        Height="860"
         MinWidth="720"
-        MinHeight="700"
+        MinHeight="640"
         WindowStartupLocation="CenterScreen">
     <Window.Resources>
         <converters:LineAmountConverter x:Key="LineAmountConverter" />
@@ -44,396 +44,485 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
+        <Style x:Key="CompactFieldLabelStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Foreground" Value="#475569" />
+            <Setter Property="Margin" Value="0,0,0,1" />
+        </Style>
     </Window.Resources>
-    <Grid Margin="12">
+    <Grid Margin="10">
         <Grid.RowDefinitions>
-            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" MinHeight="220" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <ScrollViewer VerticalScrollBarVisibility="Auto">
-            <StackPanel>
-                <Grid Margin="0,0,0,12">
+        <Grid Grid.Row="0" Margin="0,0,0,6">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="HeaderTitleText"
+                       Grid.Column="0"
+                       FontSize="18"
+                       FontWeight="Bold"
+                       VerticalAlignment="Center"
+                       Text="Purchases Create" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <Button x:Name="PrintDocumentButton"
+                        Content="Print"
+                        Margin="0,0,8,0"
+                        Click="PrintDocumentButton_OnClick" />
+                <Button x:Name="SavePdfButton"
+                        Content="Save PDF"
+                        Click="SavePdfButton_OnClick" />
+            </StackPanel>
+        </Grid>
+
+        <!-- Compact purchase details (no section title) -->
+        <Border Grid.Row="1"
+                BorderBrush="#D6DCE2"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="8,6"
+                Margin="0,0,0,6">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.2*" />
+                    <ColumnDefinition Width="1.1*" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="130" />
+                    <ColumnDefinition Width="140" />
+                    <ColumnDefinition Width="70" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="100" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Margin="0,0,6,0">
+                    <TextBlock Text="Supplier *" Style="{StaticResource CompactFieldLabelStyle}" />
+                    <ComboBox x:Name="SupplierComboBox"
+                              MinHeight="30"
+                              IsEditable="True"
+                              IsTextSearchEnabled="True"
+                              SelectionChanged="SupplierComboBox_OnSelectionChanged"
+                              LostFocus="SupplierComboBox_OnLostFocus" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Margin="6,0,6,0">
+                    <TextBlock Text="Purchase Order" Style="{StaticResource CompactFieldLabelStyle}" />
+                    <ComboBox x:Name="PurchaseOrderComboBox"
+                              MinHeight="30"
+                              DisplayMemberPath="DisplayText"
+                              SelectedValuePath="PoNo"
+                              SelectionChanged="PurchaseOrderComboBox_OnSelectionChanged"
+                              IsEditable="False" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Margin="6,0,6,0">
+                    <TextBlock Text="Reference / Invoice No" Style="{StaticResource CompactFieldLabelStyle}" />
+                    <TextBox x:Name="ReferenceInvoiceTextBox" MinHeight="30" />
+                </StackPanel>
+                <StackPanel Grid.Column="3" Margin="6,0,6,0">
+                    <TextBlock Text="Purchase No *" Style="{StaticResource CompactFieldLabelStyle}" />
+                    <TextBox x:Name="PurchaseNoTextBox"
+                             MinHeight="30"
+                             TextChanged="PurchaseNoTextBox_OnTextChanged" />
+                </StackPanel>
+                <StackPanel Grid.Column="4" Margin="6,0,6,0">
+                    <TextBlock Text="Purchase Date *" Style="{StaticResource CompactFieldLabelStyle}" />
+                    <DatePicker x:Name="PurchaseDatePicker"
+                                SelectedDateChanged="PurchaseDatePicker_OnSelectedDateChanged" />
+                </StackPanel>
+                <StackPanel Grid.Column="5" Margin="6,0,6,0">
+                    <TextBlock Text="Terms" Style="{StaticResource CompactFieldLabelStyle}" />
+                    <TextBox x:Name="TermDaysTextBox" MinHeight="30" />
+                </StackPanel>
+                <StackPanel Grid.Column="6" Margin="6,0,6,0">
+                    <TextBlock Text="Location *" Style="{StaticResource CompactFieldLabelStyle}" />
+                    <ComboBox x:Name="LocationComboBox"
+                              MinHeight="30"
+                              IsEditable="True" />
+                </StackPanel>
+                <StackPanel Grid.Column="7" Margin="6,0,0,0">
+                    <TextBlock Text="Status" Style="{StaticResource CompactFieldLabelStyle}" />
+                    <ComboBox x:Name="StatusCombo" MinHeight="30">
+                        <ComboBoxItem Content="Draft" />
+                        <ComboBoxItem Content="Posted" />
+                        <ComboBoxItem Content="Received" />
+                    </ComboBox>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Items grid fills remaining height -->
+        <Border Grid.Row="2"
+                BorderBrush="#D6DCE2"
+                BorderThickness="1"
+                CornerRadius="6"
+                Padding="6">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <DockPanel Grid.Row="0" Margin="0,0,0,4">
+                    <Button Content="Add Item"
+                            Click="AddItemButton_OnClick"
+                            DockPanel.Dock="Right"
+                            Margin="8,0,0,0"
+                            Padding="12,4" />
+                    <TextBlock x:Name="LineSummaryText"
+                               DockPanel.Dock="Right"
+                               Foreground="#64748B"
+                               FontSize="12"
+                               VerticalAlignment="Center"
+                               Margin="0,0,12,0"
+                               Text="No items added." />
+                    <TextBlock Text="Purchase Items"
+                               FontWeight="SemiBold"
+                               FontSize="13"
+                               VerticalAlignment="Center" />
+                </DockPanel>
+
+                <DataGrid Grid.Row="1"
+                          x:Name="PurchaseItemsGrid"
+                          AutoGenerateColumns="False"
+                          CanUserAddRows="False"
+                          HeadersVisibility="Column"
+                          ColumnHeaderStyle="{StaticResource InlineItemsHeaderStyle}"
+                          CellStyle="{StaticResource InlineItemsCellStyle}"
+                          RowStyle="{StaticResource InlineItemsRowStyle}"
+                          AlternatingRowBackground="#F8FAFC"
+                          AlternationCount="2"
+                          GotKeyboardFocus="PurchaseItemsGrid_OnGotKeyboardFocus"
+                          PreviewMouseLeftButtonDown="PurchaseItemsGrid_OnPreviewMouseLeftButtonDown"
+                          CellEditEnding="PurchaseItemsGrid_OnCellEditEnding">
+                    <DataGrid.Columns>
+                        <DataGridTemplateColumn Header="#" Width="56">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Border Background="#DBEAFE"
+                                            BorderBrush="#93C5FD"
+                                            BorderThickness="1"
+                                            CornerRadius="10"
+                                            Padding="8,2"
+                                            HorizontalAlignment="Center">
+                                        <TextBlock Text="{Binding LineNo}"
+                                                   Foreground="#1D4ED8"
+                                                   FontWeight="Bold" />
+                                    </Border>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTemplateColumn Header="Product" Width="2*">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding ProductName}" />
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                            <DataGridTemplateColumn.CellEditingTemplate>
+                                <DataTemplate>
+                                    <ComboBox IsEditable="True"
+                                              IsTextSearchEnabled="True"
+                                              StaysOpenOnEdit="True"
+                                              ItemsSource="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=ProductOptions}"
+                                              Text="{Binding ProductName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                              DropDownClosed="ProductComboBox_OnDropDownClosed"
+                                              SelectionChanged="ProductComboBox_OnSelectionChanged"
+                                              LostFocus="ProductComboBox_OnLostFocus" />
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellEditingTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTextColumn Header="HS Code" Binding="{Binding HsCode, UpdateSourceTrigger=PropertyChanged}" Width="100" />
+                        <DataGridTextColumn Header="Unit" Binding="{Binding UnitName, UpdateSourceTrigger=PropertyChanged}" Width="80" />
+                        <DataGridTextColumn Header="Qty" Binding="{Binding Quantity, UpdateSourceTrigger=PropertyChanged}" Width="80" />
+                        <DataGridTextColumn Header="Rate" Binding="{Binding UnitPrice, UpdateSourceTrigger=PropertyChanged}" Width="110" />
+                        <DataGridTemplateColumn Header="Total" IsReadOnly="True" Width="120">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Border Background="#DBEAFE"
+                                            BorderBrush="#93C5FD"
+                                            BorderThickness="1"
+                                            CornerRadius="4"
+                                            Padding="6,2">
+                                        <TextBlock HorizontalAlignment="Right"
+                                                   Foreground="#1D4ED8"
+                                                   FontWeight="Bold">
+                                            <TextBlock.Text>
+                                                <MultiBinding Converter="{StaticResource LineAmountConverter}" StringFormat="{}{0:0.00}">
+                                                    <Binding Path="Quantity" />
+                                                    <Binding Path="UnitPrice" />
+                                                </MultiBinding>
+                                            </TextBlock.Text>
+                                        </TextBlock>
+                                    </Border>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTextColumn Header="GST %" Binding="{Binding GstRate, UpdateSourceTrigger=PropertyChanged}" Width="80" />
+                        <DataGridTextColumn Header="Batch" Binding="{Binding BatchNumber, UpdateSourceTrigger=PropertyChanged}" Width="100" />
+                        <DataGridTemplateColumn Header="Expiry" Width="130">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding ExpiryDate}" />
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                            <DataGridTemplateColumn.CellEditingTemplate>
+                                <DataTemplate>
+                                    <DatePicker Loaded="ExpiryDatePicker_OnLoaded"
+                                                SelectedDateChanged="ExpiryDatePicker_OnSelectedDateChanged" />
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellEditingTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTemplateColumn Header="Action" Width="80" IsReadOnly="True">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Button Style="{StaticResource GridRowDeleteIconButtonStyle}"
+                                            Tag="{Binding LineNo}"
+                                            Click="RemovePurchaseItemButton_OnClick" />
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </Grid>
+        </Border>
+
+        <!-- Dense summary (left) + Notes (right, narrower) -->
+        <Grid Grid.Row="3" Margin="0,6,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="2*" MinWidth="420" />
+                <ColumnDefinition Width="*" MaxWidth="260" />
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0"
+                    BorderBrush="#D6DCE2"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="8,6"
+                    Margin="0,0,6,0"
+                    Background="#F8FAFC">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="HeaderTitleText"
-                               Grid.Column="0"
-                               FontSize="22"
-                               FontWeight="Bold"
-                               VerticalAlignment="Center"
-                               Text="Purchases Create" />
-                    <StackPanel Grid.Column="1" Orientation="Horizontal">
-                        <Button x:Name="PrintDocumentButton"
-                                Content="Print"
-                                Margin="0,0,8,0"
-                                Click="PrintDocumentButton_OnClick" />
-                        <Button x:Name="SavePdfButton"
-                                Content="Save PDF"
-                                Click="SavePdfButton_OnClick" />
+
+                    <StackPanel Grid.Row="0"
+                                Grid.ColumnSpan="5"
+                                Orientation="Horizontal"
+                                Margin="0,0,0,4">
+                        <TextBlock Text="Summary"
+                                   FontWeight="SemiBold"
+                                   FontSize="12"
+                                   Foreground="#334155"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,16,0" />
+                        <TextBlock Text="SubTotal"
+                                   FontSize="11"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,6,0" />
+                        <TextBlock x:Name="SubtotalAmountText"
+                                   Text="0.00"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,14,0" />
+                        <TextBlock Text="Tax"
+                                   FontSize="11"
+                                   VerticalAlignment="Center"
+                                   Margin="0,0,6,0" />
+                        <TextBlock x:Name="TaxAmountText"
+                                   Text="0.00"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,4,4">
+                        <TextBlock Text="Shipping" Style="{StaticResource CompactFieldLabelStyle}" />
+                        <TextBox x:Name="ShippingChargesTextBox"
+                                 MinHeight="28"
+                                 TextChanged="ChargeInputs_OnTextChanged" />
+                    </StackPanel>
+                    <StackPanel Grid.Row="1" Grid.Column="1" Margin="4,0,4,4">
+                        <TextBlock Text="Discount" Style="{StaticResource CompactFieldLabelStyle}" />
+                        <TextBox x:Name="DiscountTextBox"
+                                 MinHeight="28"
+                                 TextChanged="ChargeInputs_OnTextChanged" />
+                    </StackPanel>
+                    <StackPanel Grid.Row="1" Grid.Column="2" Margin="4,0,4,4">
+                        <TextBlock Text="Custom Duty" Style="{StaticResource CompactFieldLabelStyle}" />
+                        <TextBox x:Name="CustomDutyTextBox"
+                                 MinHeight="28"
+                                 TextChanged="ChargeInputs_OnTextChanged" />
+                    </StackPanel>
+                    <StackPanel Grid.Row="1" Grid.Column="3" Margin="4,0,4,4">
+                        <TextBlock Text="Add. Custom Duty" Style="{StaticResource CompactFieldLabelStyle}" />
+                        <TextBox x:Name="AdditionalCustomDutyTextBox"
+                                 MinHeight="28"
+                                 TextChanged="ChargeInputs_OnTextChanged" />
+                    </StackPanel>
+                    <StackPanel Grid.Row="1" Grid.Column="4" Margin="4,0,0,4">
+                        <TextBlock Text="Regulatory Duty" Style="{StaticResource CompactFieldLabelStyle}" />
+                        <TextBox x:Name="RegulatoryDutyTextBox"
+                                 MinHeight="28"
+                                 TextChanged="ChargeInputs_OnTextChanged" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,4,0">
+                        <TextBlock Text="Sales Tax" Style="{StaticResource CompactFieldLabelStyle}" />
+                        <TextBox x:Name="SalesTaxTextBox"
+                                 MinHeight="28"
+                                 TextChanged="ChargeInputs_OnTextChanged" />
+                    </StackPanel>
+                    <StackPanel Grid.Row="2" Grid.Column="1" Margin="4,0,4,0">
+                        <TextBlock Text="Add. Sales Tax" Style="{StaticResource CompactFieldLabelStyle}" />
+                        <TextBox x:Name="AdditionalSalesTaxTextBox"
+                                 MinHeight="28"
+                                 TextChanged="ChargeInputs_OnTextChanged" />
+                    </StackPanel>
+                    <StackPanel Grid.Row="2" Grid.Column="2" Margin="4,0,4,0">
+                        <TextBlock Text="Income Tax" Style="{StaticResource CompactFieldLabelStyle}" />
+                        <TextBox x:Name="IncomeTaxTextBox"
+                                 MinHeight="28"
+                                 TextChanged="ChargeInputs_OnTextChanged" />
                     </StackPanel>
                 </Grid>
+            </Border>
 
-                <Border BorderBrush="#D6DCE2"
-                        BorderThickness="1"
-                        CornerRadius="8"
-                        Padding="10"
-                        Margin="0,0,0,10">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
+            <Border Grid.Column="1"
+                    BorderBrush="#D6DCE2"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="6">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0"
+                               Text="Notes"
+                               FontWeight="SemiBold"
+                               FontSize="11"
+                               Margin="0,0,0,2" />
+                    <TextBox x:Name="NotesTextBox"
+                             Grid.Row="1"
+                             MinHeight="56"
+                             Height="56"
+                             AcceptsReturn="True"
+                             TextWrapping="Wrap"
+                             VerticalScrollBarVisibility="Auto"
+                             VerticalContentAlignment="Top" />
+                </Grid>
+            </Border>
+        </Grid>
 
-                        <TextBlock Grid.Row="0"
-                                   Grid.ColumnSpan="3"
-                                   Text="Basic Purchase Information"
-                                   FontWeight="Bold"
-                                   FontSize="16"
-                                   Margin="0,0,0,8" />
+        <StackPanel Grid.Row="4" Margin="0,6,0,0">
+            <controls:ChequeDetailsDisplayPanel x:Name="ChequeDetailsPanel" />
 
-                        <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,8,8">
-                            <TextBlock Text="Supplier *" Margin="0,0,0,4" />
-                            <ComboBox x:Name="SupplierComboBox"
-                                      IsEditable="True"
-                                      IsTextSearchEnabled="True"
-                                      SelectionChanged="SupplierComboBox_OnSelectionChanged"
-                                      LostFocus="SupplierComboBox_OnLostFocus" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="1" Grid.Column="1" Margin="8,0,8,8">
-                            <TextBlock Text="Purchase Order" Margin="0,0,0,4" />
-                            <ComboBox x:Name="PurchaseOrderComboBox"
-                                      DisplayMemberPath="DisplayText"
-                                      SelectedValuePath="PoNo"
-                                      SelectionChanged="PurchaseOrderComboBox_OnSelectionChanged"
-                                      IsEditable="False" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="1" Grid.Column="2" Margin="8,0,0,8">
-                            <TextBlock Text="Reference / Invoice No" Margin="0,0,0,4" />
-                            <TextBox x:Name="ReferenceInvoiceTextBox" />
-                        </StackPanel>
+            <Border x:Name="PaymentInformationBorder"
+                    BorderBrush="#D6DCE2"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    Padding="8,6">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
 
-                        <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,8,8">
-                            <TextBlock Text="Purchase No *" Margin="0,0,0,4" />
-                            <TextBox x:Name="PurchaseNoTextBox"
-                                     TextChanged="PurchaseNoTextBox_OnTextChanged" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="2" Grid.Column="1" Margin="8,0,8,8">
-                            <TextBlock Text="Purchase Date *" Margin="0,0,0,4" />
-                            <DatePicker x:Name="PurchaseDatePicker"
-                                        SelectedDateChanged="PurchaseDatePicker_OnSelectedDateChanged" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="2" Grid.Column="2" Margin="8,0,0,8">
-                            <TextBlock Text="Terms (Days)" Margin="0,0,0,4" />
-                            <TextBox x:Name="TermDaysTextBox" />
-                        </StackPanel>
+                    <StackPanel Grid.Column="0"
+                                VerticalAlignment="Center"
+                                Margin="0,0,10,0">
+                        <CheckBox x:Name="AddPaymentCheckBox"
+                                  Content="Record payment"
+                                  VerticalAlignment="Center"
+                                  Checked="PaymentToggle_OnChanged"
+                                  Unchecked="PaymentToggle_OnChanged" />
+                        <TextBlock x:Name="PaymentLockedHintText"
+                                   Margin="0,2,0,0"
+                                   Foreground="#B45309"
+                                   FontSize="11"
+                                   Text="Payment locked (fully paid)."
+                                   Visibility="Collapsed"
+                                   TextWrapping="Wrap"
+                                   MaxWidth="120" />
+                    </StackPanel>
 
-                        <StackPanel Grid.Row="3" Grid.Column="0" Margin="0,0,8,8">
-                            <TextBlock Text="Location *" Margin="0,0,0,4" />
-                            <ComboBox x:Name="LocationComboBox"
-                                      IsEditable="True" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="3" Grid.Column="1" Margin="8,0,8,8">
-                            <TextBlock Text="Status" Margin="0,0,0,4" />
-                            <ComboBox x:Name="StatusCombo">
-                                <ComboBoxItem Content="Draft" />
-                                <ComboBoxItem Content="Posted" />
-                                <ComboBoxItem Content="Received" />
-                            </ComboBox>
-                        </StackPanel>
-                    </Grid>
-                </Border>
+                    <StackPanel Grid.Column="1" Margin="0,0,6,0">
+                        <TextBlock Text="Amount" Style="{StaticResource CompactFieldLabelStyle}" />
+                        <TextBox x:Name="PaymentAmountTextBox"
+                                 MinHeight="30"
+                                 TextChanged="PaymentAmountTextBox_OnTextChanged" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Margin="6,0,6,0">
+                        <TextBlock Text="Method" Style="{StaticResource CompactFieldLabelStyle}" />
+                        <ComboBox x:Name="PaymentMethodComboBox"
+                                  MinHeight="30"
+                                  IsEditable="True">
+                            <ComboBoxItem Content="Cash" />
+                            <ComboBoxItem Content="Bank Transfer" />
+                            <ComboBoxItem Content="Cheque" />
+                            <ComboBoxItem Content="Card" />
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Grid.Column="3" Margin="6,0,6,0">
+                        <TextBlock Text="Date" Style="{StaticResource CompactFieldLabelStyle}" />
+                        <DatePicker x:Name="PaymentDatePicker" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="4" Margin="6,0,6,0">
+                        <TextBlock Text="Account" Style="{StaticResource CompactFieldLabelStyle}" />
+                        <ComboBox x:Name="PaymentAccountComboBox"
+                                  MinHeight="30"
+                                  IsEditable="False" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="5" Margin="6,0,0,0">
+                        <TextBlock Text="Reference No" Style="{StaticResource CompactFieldLabelStyle}" />
+                        <TextBox x:Name="PaymentReferenceNoTextBox" MinHeight="30" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </StackPanel>
 
-                <Border BorderBrush="#D6DCE2"
-                        BorderThickness="1"
-                        CornerRadius="8"
-                        Padding="10"
-                        Margin="0,0,0,10">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-
-                        <StackPanel Grid.Row="0" Grid.ColumnSpan="4" Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="Line Items" FontWeight="Bold" FontSize="16" Margin="0,0,12,0" />
-                            <Button Content="Add Item"
-                                    Click="AddItemButton_OnClick"
-                                    Margin="0,0,8,0" />
-                            <TextBlock x:Name="LineSummaryText"
-                                       VerticalAlignment="Center"
-                                       Foreground="#334155"
-                                       Text="No items added." />
-                        </StackPanel>
-
-                        <DataGrid Grid.Row="1"
-                                  Grid.ColumnSpan="4"
-                                  x:Name="PurchaseItemsGrid"
-                                  AutoGenerateColumns="False"
-                                  CanUserAddRows="False"
-                                  HeadersVisibility="Column"
-                                  ColumnHeaderStyle="{StaticResource InlineItemsHeaderStyle}"
-                                  CellStyle="{StaticResource InlineItemsCellStyle}"
-                                  RowStyle="{StaticResource InlineItemsRowStyle}"
-                                  AlternatingRowBackground="#F8FAFC"
-                                  AlternationCount="2"
-                                  MinHeight="170"
-                                  CellEditEnding="PurchaseItemsGrid_OnCellEditEnding"
-                                  Margin="0,8,0,8">
-                            <DataGrid.Columns>
-                                <DataGridTemplateColumn Header="#" Width="56">
-                                    <DataGridTemplateColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <Border Background="#DBEAFE"
-                                                    BorderBrush="#93C5FD"
-                                                    BorderThickness="1"
-                                                    CornerRadius="10"
-                                                    Padding="8,2"
-                                                    HorizontalAlignment="Center">
-                                                <TextBlock Text="{Binding LineNo}"
-                                                           Foreground="#1D4ED8"
-                                                           FontWeight="Bold" />
-                                            </Border>
-                                        </DataTemplate>
-                                    </DataGridTemplateColumn.CellTemplate>
-                                </DataGridTemplateColumn>
-                                <DataGridTemplateColumn Header="Product" Width="2*">
-                                    <DataGridTemplateColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <TextBlock Text="{Binding ProductName}" />
-                                        </DataTemplate>
-                                    </DataGridTemplateColumn.CellTemplate>
-                                    <DataGridTemplateColumn.CellEditingTemplate>
-                                        <DataTemplate>
-                                            <ComboBox IsEditable="True"
-                                                      IsTextSearchEnabled="True"
-                                                      StaysOpenOnEdit="True"
-                                                      ItemsSource="{Binding RelativeSource={RelativeSource AncestorType=Window}, Path=ProductOptions}"
-                                                      Text="{Binding ProductName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                      SelectionChanged="ProductComboBox_OnSelectionChanged"
-                                                      LostFocus="ProductComboBox_OnLostFocus" />
-                                        </DataTemplate>
-                                    </DataGridTemplateColumn.CellEditingTemplate>
-                                </DataGridTemplateColumn>
-                                <DataGridTextColumn Header="HS Code" Binding="{Binding HsCode, UpdateSourceTrigger=PropertyChanged}" Width="100" />
-                                <DataGridTextColumn Header="Unit" Binding="{Binding UnitName, UpdateSourceTrigger=PropertyChanged}" Width="80" />
-                                <DataGridTextColumn Header="Qty" Binding="{Binding Quantity, UpdateSourceTrigger=PropertyChanged}" Width="80" />
-                                <DataGridTextColumn Header="Rate" Binding="{Binding UnitPrice, UpdateSourceTrigger=PropertyChanged}" Width="110" />
-                                <DataGridTemplateColumn Header="Total" IsReadOnly="True" Width="120">
-                                    <DataGridTemplateColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <Border Background="#DBEAFE"
-                                                    BorderBrush="#93C5FD"
-                                                    BorderThickness="1"
-                                                    CornerRadius="4"
-                                                    Padding="6,2">
-                                                <TextBlock HorizontalAlignment="Right"
-                                                           Foreground="#1D4ED8"
-                                                           FontWeight="Bold">
-                                                    <TextBlock.Text>
-                                                        <MultiBinding Converter="{StaticResource LineAmountConverter}" StringFormat="{}{0:0.00}">
-                                                            <Binding Path="Quantity" />
-                                                            <Binding Path="UnitPrice" />
-                                                        </MultiBinding>
-                                                    </TextBlock.Text>
-                                                </TextBlock>
-                                            </Border>
-                                        </DataTemplate>
-                                    </DataGridTemplateColumn.CellTemplate>
-                                </DataGridTemplateColumn>
-                                <DataGridTextColumn Header="GST %" Binding="{Binding GstRate, UpdateSourceTrigger=PropertyChanged}" Width="80" />
-                                <DataGridTextColumn Header="Batch" Binding="{Binding BatchNumber, UpdateSourceTrigger=PropertyChanged}" Width="100" />
-                                <DataGridTemplateColumn Header="Expiry" Width="130">
-                                    <DataGridTemplateColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <TextBlock Text="{Binding ExpiryDate}" />
-                                        </DataTemplate>
-                                    </DataGridTemplateColumn.CellTemplate>
-                                    <DataGridTemplateColumn.CellEditingTemplate>
-                                        <DataTemplate>
-                                            <DatePicker Loaded="ExpiryDatePicker_OnLoaded"
-                                                        SelectedDateChanged="ExpiryDatePicker_OnSelectedDateChanged" />
-                                        </DataTemplate>
-                                    </DataGridTemplateColumn.CellEditingTemplate>
-                                </DataGridTemplateColumn>
-                                <DataGridTemplateColumn Header="Action" Width="80">
-                                    <DataGridTemplateColumn.CellTemplate>
-                                        <DataTemplate>
-                                            <Button Style="{StaticResource GridRowDeleteIconButtonStyle}"
-                                                    Tag="{Binding LineNo}"
-                                                    Click="RemovePurchaseItemButton_OnClick" />
-                                        </DataTemplate>
-                                    </DataGridTemplateColumn.CellTemplate>
-                                </DataGridTemplateColumn>
-                            </DataGrid.Columns>
-                        </DataGrid>
-
-                        <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,8,8,8">
-                            <TextBlock Text="Discount" Margin="0,0,0,4" />
-                            <TextBox x:Name="DiscountTextBox"
-                                     TextChanged="ChargeInputs_OnTextChanged" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="2" Grid.Column="1" Margin="8,8,8,8">
-                            <TextBlock Text="Shipping Charges" Margin="0,0,0,4" />
-                            <TextBox x:Name="ShippingChargesTextBox"
-                                     TextChanged="ChargeInputs_OnTextChanged" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="2" Grid.Column="2" Margin="8,8,8,8">
-                            <TextBlock Text="Custom Duty" Margin="0,0,0,4" />
-                            <TextBox x:Name="CustomDutyTextBox"
-                                     TextChanged="ChargeInputs_OnTextChanged" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="2" Grid.Column="3" Margin="8,8,0,8">
-                            <TextBlock Text="Additional Custom Duty" Margin="0,0,0,4" />
-                            <TextBox x:Name="AdditionalCustomDutyTextBox"
-                                     TextChanged="ChargeInputs_OnTextChanged" />
-                        </StackPanel>
-
-                        <StackPanel Grid.Row="3" Grid.Column="0" Margin="0,0,8,8">
-                            <TextBlock Text="Regulatory Duty" Margin="0,0,0,4" />
-                            <TextBox x:Name="RegulatoryDutyTextBox"
-                                     TextChanged="ChargeInputs_OnTextChanged" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="3" Grid.Column="1" Margin="8,0,8,8">
-                            <TextBlock Text="Sales Tax" Margin="0,0,0,4" />
-                            <TextBox x:Name="SalesTaxTextBox"
-                                     TextChanged="ChargeInputs_OnTextChanged" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="3" Grid.Column="2" Margin="8,0,8,8">
-                            <TextBlock Text="Additional Sales Tax" Margin="0,0,0,4" />
-                            <TextBox x:Name="AdditionalSalesTaxTextBox"
-                                     TextChanged="ChargeInputs_OnTextChanged" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="3" Grid.Column="3" Margin="8,0,0,8">
-                            <TextBlock Text="Income Tax" Margin="0,0,0,4" />
-                            <TextBox x:Name="IncomeTaxTextBox"
-                                     TextChanged="ChargeInputs_OnTextChanged" />
-                        </StackPanel>
-                    </Grid>
-                </Border>
-
-                <Border BorderBrush="#D6DCE2"
-                        BorderThickness="1"
-                        CornerRadius="8"
-                        Padding="10"
-                        Margin="0,0,0,10">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-
-                        <StackPanel Grid.Row="0" Margin="0,0,0,8">
-                            <TextBlock Text="Additional Notes / Remarks" Margin="0,0,0,4" />
-                            <TextBox x:Name="NotesTextBox"
-                                     Height="90"
-                                     AcceptsReturn="True"
-                                     TextWrapping="Wrap"
-                                     VerticalScrollBarVisibility="Auto" />
-                        </StackPanel>
-                    </Grid>
-                </Border>
-
-                <controls:ChequeDetailsDisplayPanel x:Name="ChequeDetailsPanel" />
-
-                <Border x:Name="PaymentInformationBorder"
-                        BorderBrush="#D6DCE2"
-                        BorderThickness="1"
-                        CornerRadius="8"
-                        Padding="10">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                        </Grid.RowDefinitions>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-
-                        <StackPanel Grid.Row="0" Grid.ColumnSpan="3" Margin="0,0,0,8">
-                            <TextBlock Text="Payment Information"
-                                       FontWeight="Bold"
-                                       FontSize="16" />
-                            <CheckBox x:Name="AddPaymentCheckBox"
-                                      Margin="0,6,0,0"
-                                      Content="Record payment with purchase"
-                                      Checked="PaymentToggle_OnChanged"
-                                      Unchecked="PaymentToggle_OnChanged" />
-                            <TextBlock x:Name="PaymentLockedHintText"
-                                       Margin="0,6,0,0"
-                                       Foreground="#B45309"
-                                       FontSize="12"
-                                       Text="Payment is locked because this purchase is fully paid."
-                                       Visibility="Collapsed"
-                                       TextWrapping="Wrap" />
-                        </StackPanel>
-
-                        <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,8,8">
-                            <TextBlock Text="Payment Amount" Margin="0,0,0,4" />
-                            <TextBox x:Name="PaymentAmountTextBox"
-                                     TextChanged="PaymentAmountTextBox_OnTextChanged" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="1" Grid.Column="1" Margin="8,0,8,8">
-                            <TextBlock Text="Payment Method" Margin="0,0,0,4" />
-                            <ComboBox x:Name="PaymentMethodComboBox"
-                                      IsEditable="True">
-                                <ComboBoxItem Content="Cash" />
-                                <ComboBoxItem Content="Bank Transfer" />
-                                <ComboBoxItem Content="Cheque" />
-                                <ComboBoxItem Content="Card" />
-                            </ComboBox>
-                        </StackPanel>
-                        <StackPanel Grid.Row="1" Grid.Column="2" Margin="8,0,0,8">
-                            <TextBlock Text="Payment Date" Margin="0,0,0,4" />
-                            <DatePicker x:Name="PaymentDatePicker" />
-                        </StackPanel>
-
-                        <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,8,0">
-                            <TextBlock Text="Payment Account" Margin="0,0,0,4" />
-                            <ComboBox x:Name="PaymentAccountComboBox"
-                                      MinHeight="32"
-                                      IsEditable="False" />
-                        </StackPanel>
-                        <StackPanel Grid.Row="2" Grid.Column="1" Margin="8,0,8,0">
-                            <TextBlock Text="Payment Reference No" Margin="0,0,0,4" />
-                            <TextBox x:Name="PaymentReferenceNoTextBox" />
-                        </StackPanel>
-                    </Grid>
-                </Border>
-            </StackPanel>
-        </ScrollViewer>
-
-        <StackPanel Grid.Row="1"
-                    Orientation="Horizontal"
-                    HorizontalAlignment="Right"
-                    Margin="0,12,0,0">
+        <Grid Grid.Row="5" Margin="0,8,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
             <Button x:Name="SaveButton"
                     Content="Create Purchase"
+                    Grid.Column="0"
                     Style="{StaticResource PrimaryActionButtonStyle}"
                     Margin="0,0,8,0"
                     Click="SaveButton_OnClick" />
+            <TextBlock Grid.Column="1"
+                       x:Name="TotalAmountText"
+                       Text="Total Amount: 0.00"
+                       VerticalAlignment="Center"
+                       FontWeight="Bold"
+                       Foreground="#1D4ED8"
+                       Margin="8,0" />
             <Button x:Name="CancelButton"
                     Content="Cancel"
+                    Grid.Column="2"
                     Width="100"
                     Click="CancelButton_OnClick" />
-        </StackPanel>
+        </Grid>
     </Grid>
 </Window>

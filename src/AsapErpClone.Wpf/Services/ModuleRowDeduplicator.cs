@@ -1,4 +1,5 @@
 using System.Data;
+using System.Globalization;
 using AsapErpClone.Wpf.Models;
 
 namespace AsapErpClone.Wpf.Services;
@@ -49,6 +50,14 @@ internal static class ModuleRowDeduplicator
             return;
         }
 
+        var storageKey = ModuleStorageScope.GetStorageFileKey(schema);
+        if (storageKey is not null &&
+            storageKey.Equals("stock-levels.json", StringComparison.OrdinalIgnoreCase))
+        {
+            DeduplicateStockLevelsSummingQuantities(table, businessKeys);
+            return;
+        }
+
         var keepIndexes = new HashSet<int>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (var index = table.Rows.Count - 1; index >= 0; index--)
@@ -84,5 +93,95 @@ internal static class ModuleRowDeduplicator
         }
 
         table.AcceptChanges();
+    }
+
+    /// <summary>
+    /// Collapses duplicate sku+location rows by summing quantities instead of
+    /// silently discarding units (which caused Stock Levels &lt; product ledger).
+    /// </summary>
+    private static void DeduplicateStockLevelsSummingQuantities(
+        DataTable table,
+        IReadOnlyList<string> businessKeys)
+    {
+        var groups = new Dictionary<string, List<DataRow>>(StringComparer.OrdinalIgnoreCase);
+        foreach (DataRow row in table.Rows)
+        {
+            if (row.RowState == DataRowState.Deleted)
+            {
+                continue;
+            }
+
+            var keyParts = businessKeys
+                .Select(key => row[key]?.ToString()?.Trim() ?? string.Empty)
+                .ToList();
+            if (keyParts.All(string.IsNullOrWhiteSpace))
+            {
+                continue;
+            }
+
+            var key = string.Join("\u001F", keyParts.Select(part => part.ToLowerInvariant()));
+            if (!groups.TryGetValue(key, out var rows))
+            {
+                rows = [];
+                groups[key] = rows;
+            }
+
+            rows.Add(row);
+        }
+
+        var changed = false;
+        foreach (var rows in groups.Values)
+        {
+            if (rows.Count < 2)
+            {
+                continue;
+            }
+
+            var keeper = rows[0];
+            var totalQty = rows.Sum(ReadQuantity);
+            if (table.Columns.Contains("quantity"))
+            {
+                keeper["quantity"] = totalQty.ToString("0.##", CultureInfo.InvariantCulture);
+            }
+
+            if (table.Columns.Contains("value") && table.Columns.Contains("costPrice"))
+            {
+                var cost = ReadDecimal(keeper, "costPrice");
+                keeper["value"] = (totalQty * cost).ToString("0.00", CultureInfo.InvariantCulture);
+            }
+
+            for (var index = 1; index < rows.Count; index++)
+            {
+                rows[index].Delete();
+            }
+
+            changed = true;
+        }
+
+        if (changed)
+        {
+            table.AcceptChanges();
+        }
+    }
+
+    private static decimal ReadQuantity(DataRow row) => ReadDecimal(row, "quantity");
+
+    private static decimal ReadDecimal(DataRow row, string column)
+    {
+        if (!row.Table.Columns.Contains(column))
+        {
+            return 0m;
+        }
+
+        var text = row[column]?.ToString()?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return 0m;
+        }
+
+        var normalized = text.Replace(",", string.Empty, StringComparison.Ordinal);
+        return decimal.TryParse(normalized, NumberStyles.Any, CultureInfo.InvariantCulture, out var value)
+            ? value
+            : 0m;
     }
 }

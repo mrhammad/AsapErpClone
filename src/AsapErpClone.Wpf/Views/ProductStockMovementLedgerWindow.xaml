@@ -29,7 +29,6 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <Grid Grid.Row="0" Margin="0,0,0,12">
@@ -306,42 +305,53 @@
             </DockPanel>
         </Border>
 
-        <TextBlock Grid.Row="3"
-                   Margin="0,12,0,8"
-                   FontWeight="Bold"
-                   Text="Movement Breakdown by Type" />
-
-        <ItemsControl Grid.Row="4"
-                      x:Name="SummaryItemsControl">
-            <ItemsControl.ItemsPanel>
-                <ItemsPanelTemplate>
-                    <UniformGrid Columns="3" />
-                </ItemsPanelTemplate>
-            </ItemsControl.ItemsPanel>
-            <ItemsControl.ItemTemplate>
-                <DataTemplate>
-                    <Border Margin="0,0,8,0"
-                            Padding="12"
-                            CornerRadius="8"
-                            BorderBrush="#E2E8F0"
-                            BorderThickness="1"
-                            Background="White">
-                        <StackPanel>
-                            <TextBlock Text="{Binding Label}"
-                                       FontWeight="Bold"
-                                       Foreground="#64748B" />
-                            <TextBlock Text="{Binding NetDisplay}"
-                                       FontSize="22"
-                                       FontWeight="Bold"
-                                       Margin="0,4,0,0" />
-                            <TextBlock Margin="0,2,0,0"
-                                       Foreground="#94A3B8"
-                                       FontSize="12"
-                                       Text="{Binding TransactionCount, StringFormat={}{0} transaction(s)}" />
-                        </StackPanel>
-                    </Border>
-                </DataTemplate>
-            </ItemsControl.ItemTemplate>
-        </ItemsControl>
+        <DockPanel Grid.Row="3"
+                   Margin="0,8,0,0"
+                   LastChildFill="True">
+            <TextBlock DockPanel.Dock="Left"
+                       Margin="0,0,12,0"
+                       VerticalAlignment="Center"
+                       FontWeight="SemiBold"
+                       FontSize="12"
+                       Foreground="#64748B"
+                       Text="Breakdown" />
+            <ItemsControl x:Name="SummaryItemsControl"
+                          VerticalAlignment="Center">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <UniformGrid Rows="1" Columns="4" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Margin="0,0,6,0"
+                                Padding="8,4"
+                                CornerRadius="6"
+                                BorderBrush="#E2E8F0"
+                                BorderThickness="1"
+                                Background="White">
+                            <StackPanel Orientation="Horizontal"
+                                        VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Label}"
+                                           FontWeight="SemiBold"
+                                           FontSize="11"
+                                           Foreground="#64748B"
+                                           VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding NetDisplay}"
+                                           FontSize="14"
+                                           FontWeight="Bold"
+                                           Margin="8,0,0,0"
+                                           VerticalAlignment="Center" />
+                                <TextBlock Margin="6,0,0,0"
+                                           Foreground="#94A3B8"
+                                           FontSize="11"
+                                           VerticalAlignment="Center"
+                                           Text="{Binding TransactionCount, StringFormat={}({0})}" />
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </DockPanel>
     </Grid>
 </Window>

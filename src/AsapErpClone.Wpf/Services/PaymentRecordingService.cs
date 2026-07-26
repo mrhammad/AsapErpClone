@@ -29,28 +29,43 @@ public sealed class PaymentRecordingService
         string? chequeBankName,
         DateTime? chequeExpectedCreditDate)
     {
-        if (!string.IsNullOrWhiteSpace(chequeNumber))
+        var partyName = ReadText(documentRow, partyColumn);
+        var walkInError = WalkInCustomerPaymentRules.TryValidate(partyName, paymentMethod);
+        if (!string.IsNullOrWhiteSpace(walkInError))
         {
-            var duplicate = _paymentStore.FindChequePayment(chequeNumber);
-            if (duplicate is not null)
-            {
-                throw new InvalidOperationException(
-                    DocumentPaymentStore.FormatChequeDuplicateMessage(chequeNumber, duplicate));
-            }
+            throw new InvalidOperationException(walkInError);
+        }
+
+        var resolvedChequeNumber = DocumentPaymentStore.IsChequeMethod(paymentMethod)
+            ? FirstNonEmpty(chequeNumber, referenceNo)
+            : chequeNumber ?? string.Empty;
+
+        var duplicate = _paymentStore.FindDuplicateChequeOrBankTransfer(
+            paymentMethod,
+            resolvedChequeNumber,
+            referenceNo);
+        if (duplicate is not null)
+        {
+            throw new InvalidOperationException(
+                DocumentPaymentStore.IsChequeMethod(paymentMethod)
+                    ? DocumentPaymentStore.FormatChequeDuplicateMessage(
+                        FirstNonEmpty(resolvedChequeNumber, referenceNo),
+                        duplicate)
+                    : DocumentPaymentStore.FormatBankTransferDuplicateMessage(referenceNo, duplicate));
         }
 
         var payment = new DocumentPaymentRecord
         {
             DocumentType = documentType,
             DocumentNo = ReadText(documentRow, documentNoColumn),
-            PartyName = ReadText(documentRow, partyColumn),
+            PartyName = partyName,
             Amount = amount,
             PaymentDate = paymentDate,
             PaymentMethod = paymentMethod,
             PaymentAccount = paymentAccount,
             ReferenceNo = referenceNo,
             Notes = notes,
-            ChequeNumber = chequeNumber ?? string.Empty,
+            ChequeNumber = resolvedChequeNumber,
             ChequeBankName = chequeBankName ?? string.Empty,
             ChequeExpectedCreditDate = chequeExpectedCreditDate
         };
@@ -74,16 +89,25 @@ public sealed class PaymentRecordingService
         string notes,
         string? chequeNumber,
         string? chequeBankName,
-        DateTime? chequeExpectedCreditDate)
+        DateTime? chequeExpectedCreditDate,
+        string contactRole = "")
     {
-        if (!string.IsNullOrWhiteSpace(chequeNumber))
+        var resolvedChequeNumber = DocumentPaymentStore.IsChequeMethod(paymentMethod)
+            ? FirstNonEmpty(chequeNumber, referenceNo)
+            : chequeNumber ?? string.Empty;
+
+        var duplicate = _paymentStore.FindDuplicateChequeOrBankTransfer(
+            paymentMethod,
+            resolvedChequeNumber,
+            referenceNo);
+        if (duplicate is not null)
         {
-            var duplicate = _paymentStore.FindChequePayment(chequeNumber);
-            if (duplicate is not null)
-            {
-                throw new InvalidOperationException(
-                    DocumentPaymentStore.FormatChequeDuplicateMessage(chequeNumber, duplicate));
-            }
+            throw new InvalidOperationException(
+                DocumentPaymentStore.IsChequeMethod(paymentMethod)
+                    ? DocumentPaymentStore.FormatChequeDuplicateMessage(
+                        FirstNonEmpty(resolvedChequeNumber, referenceNo),
+                        duplicate)
+                    : DocumentPaymentStore.FormatBankTransferDuplicateMessage(referenceNo, duplicate));
         }
 
         var payment = new DocumentPaymentRecord
@@ -91,13 +115,14 @@ public sealed class PaymentRecordingService
             DocumentType = DocumentPaymentStore.ContactOpeningDocumentType,
             DocumentNo = documentKey,
             PartyName = partyName,
+            ContactRole = contactRole,
             Amount = amount,
             PaymentDate = paymentDate,
             PaymentMethod = paymentMethod,
             PaymentAccount = paymentAccount,
             ReferenceNo = referenceNo,
             Notes = notes,
-            ChequeNumber = chequeNumber ?? string.Empty,
+            ChequeNumber = resolvedChequeNumber,
             ChequeBankName = chequeBankName ?? string.Empty,
             ChequeExpectedCreditDate = chequeExpectedCreditDate
         };
@@ -332,4 +357,7 @@ public sealed class PaymentRecordingService
             ? value
             : fallback;
     }
+
+    private static string FirstNonEmpty(params string?[] values) =>
+        values.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim() ?? string.Empty;
 }

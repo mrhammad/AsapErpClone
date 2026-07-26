@@ -10,6 +10,8 @@ public sealed class DocumentPaymentRecord
 
     public string PartyName { get; set; } = string.Empty;
 
+    public string ContactRole { get; set; } = string.Empty;
+
     public decimal Amount { get; set; }
 
     public DateTime PaymentDate { get; set; }
@@ -49,6 +51,9 @@ public sealed class DocumentPaymentRecord
     public bool IsCheque =>
         !string.IsNullOrWhiteSpace(PaymentMethod) &&
         PaymentMethod.Contains("cheque", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsSupplierContact =>
+        ContactRole.Equals("Supplier", StringComparison.OrdinalIgnoreCase);
 
     public decimal TotalDeductions => Wht + AdvanceTax + BankCharges + OtherDeduction;
 

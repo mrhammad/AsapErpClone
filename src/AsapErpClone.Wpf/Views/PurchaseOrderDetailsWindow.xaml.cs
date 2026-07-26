@@ -15,6 +15,8 @@ public partial class PurchaseOrderDetailsWindow : Window
     private readonly PurchaseRecordService _purchaseRecord;
     private readonly ModuleSchemaCatalog _schemaCatalog;
     private readonly PurchaseAutoPostService? _purchaseAutoPost;
+    private readonly PaymentRecordingService? _paymentRecording;
+    private readonly DocumentPaymentStore? _documentPaymentStore;
 
     public PurchaseOrderDetailsWindow(
         IDictionary<string, string> poValues,
@@ -23,7 +25,9 @@ public partial class PurchaseOrderDetailsWindow : Window
         PurchaseOrderFulfillmentService fulfillment,
         PurchaseRecordService purchaseRecord,
         ModuleSchemaCatalog schemaCatalog,
-        PurchaseAutoPostService? purchaseAutoPost = null)
+        PurchaseAutoPostService? purchaseAutoPost = null,
+        PaymentRecordingService? paymentRecording = null,
+        DocumentPaymentStore? documentPaymentStore = null)
     {
         InitializeComponent();
         _poValues = new Dictionary<string, string>(poValues, StringComparer.OrdinalIgnoreCase);
@@ -33,6 +37,8 @@ public partial class PurchaseOrderDetailsWindow : Window
         _purchaseRecord = purchaseRecord;
         _schemaCatalog = schemaCatalog;
         _purchaseAutoPost = purchaseAutoPost;
+        _paymentRecording = paymentRecording;
+        _documentPaymentStore = documentPaymentStore;
         RenderDetails();
     }
 
@@ -87,7 +93,9 @@ public partial class PurchaseOrderDetailsWindow : Window
                 _fulfillment,
                 _purchaseRecord,
                 out _,
-                _purchaseAutoPost))
+                _purchaseAutoPost,
+                _paymentRecording,
+                _documentPaymentStore))
         {
             DataChanged = true;
             RefreshPoValuesFromStore();

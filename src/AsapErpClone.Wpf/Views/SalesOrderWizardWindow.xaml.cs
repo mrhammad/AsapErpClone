@@ -3,6 +3,9 @@ using System.Data;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using AsapErpClone.Wpf.Behaviors;
 using AsapErpClone.Wpf.Models;
 using AsapErpClone.Wpf.Services;
 
@@ -364,13 +367,48 @@ public partial class SalesOrderWizardWindow : Window
     private void ScheduleSalesOrderItemsGridRefresh() =>
         DataGridRefreshHelper.ScheduleRefresh(SalesOrderItemsGrid, _lines, Dispatcher);
 
-    private void SalesOrderItemsGrid_OnCellEditEnding(object sender, System.Windows.Controls.DataGridCellEditEndingEventArgs e)
+    private void SalesOrderItemsGrid_OnGotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
-        if (e.EditingElement is System.Windows.Controls.ComboBox combo)
+        if (e.NewFocus is DataGridCell cell && !cell.IsEditing && !cell.IsReadOnly)
         {
-            combo.GetBindingExpression(System.Windows.Controls.ComboBox.TextProperty)?.UpdateSource();
-            if (e.Row.Item is DocumentLine line)
+            SalesOrderItemsGrid.BeginEdit(e);
+        }
+    }
+
+    private void SalesOrderItemsGrid_OnPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (VisualTreeUtilities.FindAncestor<DataGridColumnHeader>(e.OriginalSource as DependencyObject) is not null)
+        {
+            return;
+        }
+
+        if (VisualTreeUtilities.FindAncestor<ComboBox>(e.OriginalSource as DependencyObject) is not null)
+        {
+            return;
+        }
+
+        var cell = VisualTreeUtilities.FindAncestor<DataGridCell>(e.OriginalSource as DependencyObject);
+        if (cell != null && !cell.IsEditing && !cell.IsReadOnly)
+        {
+            SalesOrderItemsGrid.CurrentCell = new DataGridCellInfo(cell.DataContext, cell.Column);
+            SalesOrderItemsGrid.BeginEdit(e);
+            e.Handled = true;
+        }
+    }
+
+    private void SalesOrderItemsGrid_OnCellEditEnding(object sender, DataGridCellEditEndingEventArgs e)
+    {
+        if (e.EditAction == DataGridEditAction.Cancel)
+        {
+            return;
+        }
+
+        if (e.EditingElement is ComboBox combo && e.Row.Item is DocumentLine line)
+        {
+            var header = e.Column.Header?.ToString();
+            if (string.Equals(header, "Product", StringComparison.OrdinalIgnoreCase))
             {
+                combo.GetBindingExpression(ComboBox.TextProperty)?.UpdateSource();
                 ApplyProductText(line, combo.Text);
             }
         }
@@ -378,20 +416,23 @@ public partial class SalesOrderWizardWindow : Window
         Dispatcher.BeginInvoke(new Action(() =>
         {
             NormalizeLineNumbers();
-            UpdateAvailableQuantities();
+            UpdateAvailableQuantities(commitEdit: false);
             UpdateLineSummary();
             RecalculateTotals();
-            ScheduleSalesOrderItemsGridRefresh();
+            if (!IsSalesOrderItemCellEditing())
+            {
+                ScheduleSalesOrderItemsGridRefresh();
+            }
         }), System.Windows.Threading.DispatcherPriority.Background);
     }
 
     private void LocationComboBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e) =>
-        UpdateAvailableQuantities();
+        UpdateAvailableQuantities(commitEdit: false);
 
     private void LocationComboBox_OnLostFocus(object sender, RoutedEventArgs e) =>
-        UpdateAvailableQuantities();
+        UpdateAvailableQuantities(commitEdit: false);
 
-    private void UpdateAvailableQuantities()
+    private void UpdateAvailableQuantities(bool commitEdit = true)
     {
         var location = LocationComboBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(location))
@@ -412,33 +453,80 @@ public partial class SalesOrderWizardWindow : Window
                     line);
         }
 
-        DataGridRefreshHelper.CommitEditAndRefresh(SalesOrderItemsGrid, _lines);
+        if (commitEdit && !IsSalesOrderItemCellEditing())
+        {
+            DataGridRefreshHelper.CommitEditAndRefresh(SalesOrderItemsGrid, _lines);
+        }
     }
 
-    private void ProductComboBox_OnSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    private void ProductComboBox_OnDropDownClosed(object sender, EventArgs e)
     {
-        ApplySelectedProduct(sender);
+        ApplySelectedProduct(sender, endEdit: true);
     }
 
-    private void ProductComboBox_OnLostFocus(object sender, RoutedEventArgs e)
+    private void ProductComboBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        ApplySelectedProduct(sender);
-    }
-
-    private void ApplySelectedProduct(object sender)
-    {
-        if (sender is not System.Windows.Controls.ComboBox combo || combo.DataContext is not DocumentLine line)
+        if (sender is not ComboBox combo || !combo.IsDropDownOpen)
         {
             return;
         }
 
-        combo.GetBindingExpression(System.Windows.Controls.ComboBox.TextProperty)?.UpdateSource();
+        ApplySelectedProduct(combo, endEdit: false);
+    }
+
+    private void ProductComboBox_OnLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ComboBox combo)
+        {
+            return;
+        }
+
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (combo.IsDropDownOpen || combo.IsKeyboardFocusWithin)
+            {
+                return;
+            }
+
+            ApplySelectedProduct(combo, endEdit: true);
+        }), System.Windows.Threading.DispatcherPriority.Input);
+    }
+
+    private void ApplySelectedProduct(object sender, bool endEdit)
+    {
+        if (sender is not ComboBox combo || combo.DataContext is not DocumentLine line)
+        {
+            return;
+        }
+
+        if (combo.SelectedItem is null && string.IsNullOrWhiteSpace(combo.Text))
+        {
+            return;
+        }
+
+        combo.GetBindingExpression(ComboBox.TextProperty)?.UpdateSource();
         ApplyProductText(line, combo.Text);
         NormalizeLineNumbers();
-        UpdateAvailableQuantities();
+        UpdateAvailableQuantities(commitEdit: false);
         UpdateLineSummary();
         RecalculateTotals();
-        ScheduleSalesOrderItemsGridRefresh();
+
+        if (!endEdit)
+        {
+            return;
+        }
+
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            DataGridRefreshHelper.CommitEditAndRefresh(SalesOrderItemsGrid, _lines);
+        }), System.Windows.Threading.DispatcherPriority.Background);
+    }
+
+    private bool IsSalesOrderItemCellEditing()
+    {
+        return VisualTreeUtilities.FindAncestor<DataGridCell>(Keyboard.FocusedElement as DependencyObject)?.IsEditing == true
+               || SalesOrderItemsGrid.CurrentCell.IsValid &&
+                  VisualTreeUtilities.FindAncestor<ComboBox>(Keyboard.FocusedElement as DependencyObject) is not null;
     }
 
     private void ApplyProductText(DocumentLine line, string? text)

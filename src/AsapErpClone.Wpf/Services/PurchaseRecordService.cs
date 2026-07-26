@@ -108,6 +108,80 @@ public sealed class PurchaseRecordService
         return purchaseNo;
     }
 
+    /// <summary>
+    /// Records a pending payment when a purchase is saved with addPayment=true outside MainWindow
+    /// (e.g. PO conversion). Mirrors MainWindow.RecordDocumentPaymentOnSave for purchases.
+    /// </summary>
+    public bool TryRecordPendingPaymentOnSave(
+        PaymentRecordingService paymentRecording,
+        DocumentPaymentStore paymentStore,
+        IDictionary<string, string?> values,
+        string purchaseNo)
+    {
+        var addPayment = ReadValue(values, "addPayment").Equals("true", StringComparison.OrdinalIgnoreCase);
+        if (!addPayment)
+        {
+            return false;
+        }
+
+        var paymentAmount = ParseDecimal(ReadValue(values, "paymentAmount", "0"));
+        if (paymentAmount <= 0m || string.IsNullOrWhiteSpace(purchaseNo))
+        {
+            return false;
+        }
+
+        var documentType = DocumentPaymentStore.PurchaseDocumentType;
+        if (paymentStore.SumApprovedAmount(documentType, purchaseNo) > 0m ||
+            paymentStore.GetLatestPending(documentType, purchaseNo) is not null)
+        {
+            return false;
+        }
+
+        var purchasesTable = _recordStore.Load(PurchasesSchema);
+        var row = FindPurchaseRow(purchasesTable, purchaseNo);
+        if (row is null)
+        {
+            return false;
+        }
+
+        var paymentMethod = ReadValue(values, "paymentMethod", "Cash");
+        var paymentAccount = PaymentAccountLookupService.ExtractAccountName(ReadValue(values, "paymentAccount"));
+        if (PaymentAccountLookupService.IsPlaceholderAccount(paymentAccount))
+        {
+            paymentAccount = string.Empty;
+        }
+
+        var referenceNo = ReadValue(values, "paymentReferenceNo", purchaseNo);
+        var paymentDate = TransactionDateTimeHelper.TryParseNullable(ReadValue(values, "paymentDate"))
+            ?? TransactionDateTimeHelper.TryParseNullable(ReadValue(values, "purchaseDate"))
+            ?? DateTime.Today;
+
+        paymentRecording.RecordPendingPayment(
+            documentType,
+            row,
+            "purchaseNo",
+            "supplier",
+            "grandTotal",
+            paymentAmount,
+            paymentDate,
+            paymentMethod,
+            paymentAccount,
+            referenceNo,
+            "Recorded with document creation",
+            chequeNumber: null,
+            chequeBankName: null,
+            chequeExpectedCreditDate: null);
+
+        _recordStore.Save(PurchasesSchema, purchasesTable);
+        return true;
+    }
+
+    private static string ReadValue(IDictionary<string, string?> values, string key, string fallback = "") =>
+        values.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value) ? value.Trim() : fallback;
+
+    private static decimal ParseDecimal(string text) =>
+        decimal.TryParse(text, NumberStyles.Any, CultureInfo.InvariantCulture, out var value) ? value : 0m;
+
     private void SyncLinkedPurchaseOrder(IDictionary<string, string?> values, string purchaseNo)
     {
         if (_lineStore is null)

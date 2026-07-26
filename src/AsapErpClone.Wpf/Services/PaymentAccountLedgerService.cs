@@ -251,8 +251,11 @@ public sealed class PaymentAccountLedgerService
         var occurredAt = TransactionDateTimeHelper.ResolveDocumentPaymentLedgerDate(payment, fallback);
         var approved = payment.Status.Equals("Approved", StringComparison.OrdinalIgnoreCase);
         var affectsBalance = approved;
-        var isReceipt = payment.DocumentType.Equals(DocumentPaymentStore.SaleDocumentType, StringComparison.OrdinalIgnoreCase) ||
-                        payment.DocumentType.Equals(DocumentPaymentStore.ContactOpeningDocumentType, StringComparison.OrdinalIgnoreCase);
+        var isSupplierOpening = payment.DocumentType.Equals(DocumentPaymentStore.ContactOpeningDocumentType, StringComparison.OrdinalIgnoreCase) &&
+                                payment.IsSupplierContact;
+        var isReceipt = !isSupplierOpening &&
+                        (payment.DocumentType.Equals(DocumentPaymentStore.SaleDocumentType, StringComparison.OrdinalIgnoreCase) ||
+                         payment.DocumentType.Equals(DocumentPaymentStore.ContactOpeningDocumentType, StringComparison.OrdinalIgnoreCase));
         var type = approved
             ? isReceipt
                 ? "RECEIPT"
@@ -299,7 +302,9 @@ public sealed class PaymentAccountLedgerService
             var cheque = payment.IsCheque && !string.IsNullOrWhiteSpace(payment.ChequeNumber)
                 ? $" via Cheque #{payment.ChequeNumber}"
                 : $" via {payment.PaymentMethod}";
-            return $"Opening balance payment from {payment.PartyName}{cheque}{statusSuffix}";
+            return payment.IsSupplierContact
+                ? $"Opening balance payment to {payment.PartyName}{cheque}{statusSuffix}"
+                : $"Opening balance payment from {payment.PartyName}{cheque}{statusSuffix}";
         }
 
         var purchaseCheque = payment.IsCheque && !string.IsNullOrWhiteSpace(payment.ChequeNumber)

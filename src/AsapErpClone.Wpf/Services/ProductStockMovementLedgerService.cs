@@ -10,6 +10,7 @@ public sealed class ProductStockMovementLedgerService
     private readonly DocumentLineStore _documentLineStore;
     private readonly StockMovementLineStore _stockMovementLineStore;
     private readonly ModuleSchemaCatalog _schemaCatalog;
+    private readonly LocationLookupService _locationLookup;
 
     public ProductStockMovementLedgerService(
         JsonRecordStore recordStore,
@@ -21,6 +22,7 @@ public sealed class ProductStockMovementLedgerService
         _documentLineStore = documentLineStore;
         _stockMovementLineStore = stockMovementLineStore;
         _schemaCatalog = schemaCatalog;
+        _locationLookup = new LocationLookupService(recordStore, schemaCatalog);
     }
 
     public StockMovementLedgerResult Build(StockMovementLedgerRequest request)
@@ -115,7 +117,7 @@ public sealed class ProductStockMovementLedgerService
             }
 
             if (!string.IsNullOrWhiteSpace(normalizedLocation) &&
-                !ReadText(row, "location").Equals(normalizedLocation, StringComparison.OrdinalIgnoreCase))
+                !MatchesLocation(ReadText(row, "location"), normalizedLocation))
             {
                 continue;
             }
@@ -335,38 +337,118 @@ public sealed class ProductStockMovementLedgerService
             var createdBy = BuildCreatedBy(row, occurredAt);
             var warehouse = ResolveInvoiceWarehouse(invoiceNo);
 
-            foreach (var line in _documentLineStore.Load("sales-return-lines.json", returnNo)
-                         .Where(line => SkuMatches(line.Sku, sku)))
+            var returnLines = _documentLineStore.Load("sales-return-lines.json", returnNo);
+            if (returnLines.Count > 0)
             {
-                var location = string.IsNullOrWhiteSpace(line.Warehouse) ? warehouse : line.Warehouse!;
-                if (!MatchesLocation(location, locationFilter))
+                foreach (var line in returnLines.Where(line => SkuMatches(line.Sku, sku)))
                 {
-                    continue;
+                    var location = string.IsNullOrWhiteSpace(line.Warehouse) ? warehouse : line.Warehouse!;
+                    if (!MatchesLocation(location, locationFilter))
+                    {
+                        continue;
+                    }
+
+                    if (line.Quantity <= 0)
+                    {
+                        continue;
+                    }
+
+                    var baseQty = DocumentLineQuantityHelper.GetBaseQuantity(line);
+                    if (baseQty <= 0)
+                    {
+                        continue;
+                    }
+
+                    yield return new MovementEntry(
+                        occurredAt,
+                        3,
+                        "SALE RETURN IN",
+                        returnNo,
+                        $"{customer} (Return against {invoiceNo})",
+                        QtyIn: baseQty,
+                        QtyOut: 0,
+                        location,
+                        createdBy);
                 }
 
-                if (line.Quantity <= 0)
-                {
-                    continue;
-                }
-
-                var baseQty = DocumentLineQuantityHelper.GetBaseQuantity(line);
-                if (baseQty <= 0)
-                {
-                    continue;
-                }
-
-                yield return new MovementEntry(
-                    occurredAt,
-                    3,
-                    "SALE RETURN IN",
-                    returnNo,
-                    $"{customer} (Return against {invoiceNo})",
-                    QtyIn: baseQty,
-                    QtyOut: 0,
-                    location,
-                    createdBy);
+                continue;
             }
+
+            // Fallback: single-line returns may not have persisted line records
+            // (mirrors BuildSaleEntries). Reconstruct the inbound movement from the
+            // originating invoice row so the ledger stays consistent with on-hand stock.
+            if (!TryResolveInvoiceLineFallback(invoiceNo, sku, out var fallbackWarehouse, out var unitPrice, out var invoiceQty))
+            {
+                continue;
+            }
+
+            var fallbackLocation = string.IsNullOrWhiteSpace(fallbackWarehouse) ? warehouse : fallbackWarehouse;
+            if (!MatchesLocation(fallbackLocation, locationFilter))
+            {
+                continue;
+            }
+
+            var returnAmount = ReadDecimal(row, "returnAmount");
+            var returnedQty = unitPrice > 0 ? Math.Round(returnAmount / unitPrice, 4) : invoiceQty;
+            if (invoiceQty > 0 && returnedQty > invoiceQty)
+            {
+                returnedQty = invoiceQty;
+            }
+
+            if (returnedQty <= 0)
+            {
+                continue;
+            }
+
+            yield return new MovementEntry(
+                occurredAt,
+                3,
+                "SALE RETURN IN",
+                returnNo,
+                $"{customer} (Return against {invoiceNo})",
+                QtyIn: returnedQty,
+                QtyOut: 0,
+                fallbackLocation,
+                createdBy);
         }
+    }
+
+    private bool TryResolveInvoiceLineFallback(
+        string invoiceNo,
+        string sku,
+        out string warehouse,
+        out decimal unitPrice,
+        out decimal quantity)
+    {
+        warehouse = string.Empty;
+        unitPrice = 0m;
+        quantity = 0m;
+
+        if (string.IsNullOrWhiteSpace(invoiceNo))
+        {
+            return false;
+        }
+
+        var schema = _schemaCatalog.GetSchemaOrDefault("sales-list", "Sales Invoices");
+        foreach (DataRow row in _recordStore.Load(schema).Rows)
+        {
+            if (!ReadText(row, "invoiceNo").Equals(invoiceNo, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (!SkuMatches(ReadText(row, "sku"), sku))
+            {
+                return false;
+            }
+
+            warehouse = ReadText(row, "warehouse");
+            unitPrice = ReadDecimal(row, "unitPrice");
+            quantity = ReadDecimal(row, "quantity", 0);
+            return true;
+        }
+
+        return false;
     }
 
     private IEnumerable<MovementEntry> BuildPurchaseReturnEntries(string sku, string? locationFilter)
@@ -657,7 +739,7 @@ public sealed class ProductStockMovementLedgerService
         var balances = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in CollectEntries(sku.Trim(), locationFilter: null))
         {
-            var location = entry.Location?.Trim();
+            var location = _locationLookup.CanonicalizeLocation(entry.Location);
             if (string.IsNullOrWhiteSpace(location))
             {
                 continue;
@@ -713,17 +795,19 @@ public sealed class ProductStockMovementLedgerService
         !string.IsNullOrWhiteSpace(candidate) &&
         candidate.Trim().Equals(sku.Trim(), StringComparison.OrdinalIgnoreCase);
 
-    private static bool MatchesLocation(string location, string? locationFilter)
+    private bool MatchesLocation(string location, string? locationFilter)
     {
         if (string.IsNullOrWhiteSpace(locationFilter))
         {
             return true;
         }
 
-        return location.Trim().Equals(locationFilter.Trim(), StringComparison.OrdinalIgnoreCase);
+        var left = _locationLookup.CanonicalizeLocation(location);
+        var right = _locationLookup.CanonicalizeLocation(locationFilter);
+        return left.Equals(right, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string? NormalizeLocationFilter(string? location)
+    private string? NormalizeLocationFilter(string? location)
     {
         if (string.IsNullOrWhiteSpace(location))
         {
@@ -736,7 +820,8 @@ public sealed class ProductStockMovementLedgerService
             return null;
         }
 
-        return location.Trim();
+        var canonical = _locationLookup.CanonicalizeLocation(location);
+        return string.IsNullOrWhiteSpace(canonical) ? location.Trim() : canonical;
     }
 
     private static DateTime ResolveDateTime(DataRow row, string primaryColumn) =>

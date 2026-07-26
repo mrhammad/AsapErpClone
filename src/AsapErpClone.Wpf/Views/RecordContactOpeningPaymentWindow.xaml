@@ -15,7 +15,8 @@
 
         <ScrollViewer VerticalScrollBarVisibility="Auto">
             <StackPanel>
-                <TextBlock Text="Receive Opening Balance Payment"
+                <TextBlock x:Name="HeaderText"
+                           Text="Receive Opening Balance Payment"
                            FontSize="22"
                            FontWeight="Bold"
                            Margin="0,0,0,12" />
@@ -44,7 +45,7 @@
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
 
-                                <TextBlock Grid.Row="0" Grid.Column="0" Text="Customer:" FontWeight="SemiBold" />
+                                <TextBlock Grid.Row="0" Grid.Column="0" x:Name="PartyLabelText" Text="Customer:" FontWeight="SemiBold" />
                                 <TextBlock Grid.Row="0" Grid.Column="1" x:Name="CustomerValueText" />
 
                                 <TextBlock Grid.Row="1" Grid.Column="0" Text="Contact Code:" FontWeight="SemiBold" Margin="0,8,0,0" />
@@ -71,7 +72,7 @@
                                 <TextBlock Grid.Row="0" Grid.Column="0" Text="Opening Balance:" FontWeight="SemiBold" />
                                 <TextBlock Grid.Row="0" Grid.Column="1" x:Name="OpeningBalanceValueText" />
 
-                                <TextBlock Grid.Row="1" Grid.Column="0" Text="Already Received:" FontWeight="SemiBold" Margin="0,8,0,0" />
+                                <TextBlock Grid.Row="1" Grid.Column="0" x:Name="PaidAmountLabelText" Text="Already Received:" FontWeight="SemiBold" Margin="0,8,0,0" />
                                 <TextBlock Grid.Row="1" Grid.Column="1" x:Name="PaidAmountValueText" Margin="0,8,0,0" Foreground="#16A34A" />
 
                                 <TextBlock Grid.Row="2" Grid.Column="0" Text="Outstanding:" FontWeight="SemiBold" Margin="0,8,0,0" />

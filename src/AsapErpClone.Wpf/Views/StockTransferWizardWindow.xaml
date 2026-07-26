@@ -166,7 +166,8 @@
                     Style="{StaticResource PrimaryActionButtonStyle}"
                     Margin="0,0,8,0"
                     Click="SaveButton_OnClick" />
-            <Button Content="Cancel"
+            <Button x:Name="CancelButton"
+                    Content="Cancel"
                     Width="100"
                     Click="CancelButton_OnClick" />
         </StackPanel>

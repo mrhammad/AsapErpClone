@@ -121,6 +121,10 @@
                                         <Setter TargetName="TypeBadge" Property="Background" Value="#EDE9FE" />
                                         <Setter TargetName="TypeText" Property="Foreground" Value="#6B21A8" />
                                     </DataTrigger>
+                                    <DataTrigger Binding="{Binding Type}" Value="REFUND">
+                                        <Setter TargetName="TypeBadge" Property="Background" Value="#FEF3C7" />
+                                        <Setter TargetName="TypeText" Property="Foreground" Value="#B45309" />
+                                    </DataTrigger>
                                     <DataTrigger Binding="{Binding Type}" Value="OPENING">
                                         <Setter TargetName="TypeBadge" Property="Background" Value="#DBEAFE" />
                                         <Setter TargetName="TypeText" Property="Foreground" Value="#1E40AF" />

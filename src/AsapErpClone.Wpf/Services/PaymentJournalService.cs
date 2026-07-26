@@ -96,9 +96,15 @@ public sealed class PaymentJournalService
         }
 
         _postingSetup.EnsureRequiredAccounts();
+        var isSupplier = paymentDetails?.IsSupplierContact ?? false;
         var cashAccount = ResolveCashOrBankAccount(paymentMethod, paymentAccountLabel);
-        var receivableAccount = _chartAccountValidation.ResolvePostingAccount("Accounts Receivable", "Asset");
         var reference = string.IsNullOrWhiteSpace(customerName) ? contactKey : $"{contactKey} ({customerName})";
+
+        // Customer opening balance is a receivable that is collected (Dr Cash, Cr A/R).
+        // Supplier opening balance is a payable that is settled (Dr A/P, Cr Cash).
+        var contraAccount = isSupplier
+            ? _chartAccountValidation.ResolvePostingAccount("Accounts Payable", "Liability")
+            : _chartAccountValidation.ResolvePostingAccount("Accounts Receivable", "Asset");
 
         if (paymentDetails is not null && paymentDetails.TotalDeductions > 0)
         {
@@ -108,7 +114,7 @@ public sealed class PaymentJournalService
                 paymentDate: paymentDate,
                 sourceModule: sourceModule,
                 isPosted: isPosted,
-                receivableAccount: receivableAccount.AccountName,
+                receivableAccount: contraAccount.AccountName,
                 cashAccount: cashAccount,
                 grossAmount: amount,
                 netToBank: paymentDetails.NetToBank,
@@ -116,19 +122,27 @@ public sealed class PaymentJournalService
                 advanceTax: paymentDetails.AdvanceTax,
                 bankCharges: paymentDetails.BankCharges,
                 otherDeduction: paymentDetails.OtherDeduction,
-                isSale: true);
+                isSale: !isSupplier);
         }
+
+        var debitAccount = isSupplier ? contraAccount.AccountName : cashAccount;
+        var creditAccount = isSupplier ? cashAccount : contraAccount.AccountName;
+        var narration = isSupplier
+            ? (isPosted
+                ? $"Opening balance payment made to {reference}"
+                : $"Opening balance payment made to {reference} (awaiting GL post)")
+            : (isPosted
+                ? $"Opening balance payment received from {reference}"
+                : $"Opening balance payment received from {reference} (awaiting GL post)");
 
         return TryAppendPaymentVoucher(
             voucherPrefix: "PAY-OB",
             documentNo: contactKey,
             paymentDate: paymentDate,
-            debitAccount: cashAccount,
-            creditAccount: receivableAccount.AccountName,
+            debitAccount: debitAccount,
+            creditAccount: creditAccount,
             amount: amount,
-            narration: isPosted
-                ? $"Opening balance payment received from {reference}"
-                : $"Opening balance payment received from {reference} (awaiting GL post)",
+            narration: narration,
             sourceModule: sourceModule,
             isAutoPosted: isPosted);
     }

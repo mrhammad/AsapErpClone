@@ -71,6 +71,15 @@ public static class DataGridRefreshHelper
             return;
         }
 
+        EndEditTransaction(grid, itemsSource);
+        RefreshItems(grid, itemsSource);
+    }
+
+    /// <summary>
+    /// Ends any active cell/row edit so items can be removed or refreshed safely.
+    /// </summary>
+    public static void EndEditTransaction(DataGrid grid, object? itemsSource)
+    {
         try
         {
             grid.CommitEdit(DataGridEditingUnit.Cell, true);
@@ -81,7 +90,20 @@ public static class DataGridRefreshHelper
             // Row is not in edit mode.
         }
 
-        RefreshItems(grid, itemsSource);
+        if (itemsSource is null || !IsInEditTransaction(itemsSource))
+        {
+            return;
+        }
+
+        try
+        {
+            grid.CancelEdit(DataGridEditingUnit.Cell);
+            grid.CancelEdit(DataGridEditingUnit.Row);
+        }
+        catch (InvalidOperationException)
+        {
+            // Already out of edit mode.
+        }
     }
 
     private static bool IsInEditTransaction(object itemsSource)

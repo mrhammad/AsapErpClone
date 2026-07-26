@@ -243,31 +243,55 @@ public sealed class StockLevelReconciliationService
 
     private void RemoveDuplicateStockRows(DataTable table, ref int changed)
     {
-        var seen = new HashSet<(string Sku, string Location)>(StockKeyComparer.Instance);
-        for (var index = table.Rows.Count - 1; index >= 0; index--)
+        var groups = table.Rows.Cast<DataRow>()
+            .Select(row => new
+            {
+                Row = row,
+                Sku = ResolveSku(row),
+                Location = _locationLookup.CanonicalizeLocation(ReadText(row, "location"))
+            })
+            .Where(item => !string.IsNullOrWhiteSpace(item.Sku) && !string.IsNullOrWhiteSpace(item.Location))
+            .GroupBy(item => (item.Sku, item.Location), StockKeyComparer.Instance)
+            .Where(group => group.Count() > 1 ||
+                            !ReadText(group.First().Row, "location")
+                                .Equals(group.Key.Location, StringComparison.Ordinal));
+
+        foreach (var group in groups.ToList())
         {
-            var row = table.Rows[index];
-            var sku = ResolveSku(row);
-            var location = _locationLookup.CanonicalizeLocation(ReadText(row, "location"));
-            if (string.IsNullOrWhiteSpace(sku) || string.IsNullOrWhiteSpace(location))
+            var rows = group.Select(item => item.Row).ToList();
+            var keeper = rows[0];
+            var totalQty = rows.Sum(ReadDecimalQuantity);
+            keeper["sku"] = group.Key.Sku;
+            keeper["location"] = group.Key.Location;
+            if (table.Columns.Contains("quantity"))
             {
-                continue;
+                keeper["quantity"] = totalQty.ToString("0.##", CultureInfo.InvariantCulture);
             }
 
-            var key = (sku, location);
-            if (!seen.Add(key))
+            changed++;
+            for (var index = 1; index < rows.Count; index++)
             {
-                table.Rows.RemoveAt(index);
-                changed++;
-                continue;
-            }
-
-            if (!ReadText(row, "location").Equals(location, StringComparison.Ordinal))
-            {
-                row["location"] = location;
+                table.Rows.Remove(rows[index]);
                 changed++;
             }
         }
+    }
+
+    private static decimal ReadDecimalQuantity(DataRow row)
+    {
+        if (!row.Table.Columns.Contains("quantity"))
+        {
+            return 0m;
+        }
+
+        var text = row["quantity"]?.ToString()?.Trim() ?? string.Empty;
+        return decimal.TryParse(
+            text.Replace(",", string.Empty, StringComparison.Ordinal),
+            NumberStyles.Any,
+            CultureInfo.InvariantCulture,
+            out var value)
+            ? value
+            : 0m;
     }
 
     private string ResolveSku(DataRow row)

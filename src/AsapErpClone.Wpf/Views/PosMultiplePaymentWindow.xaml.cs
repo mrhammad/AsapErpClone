@@ -2,22 +2,25 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using AsapErpClone.Wpf.Services;
 
 namespace AsapErpClone.Wpf.Views;
 
 public partial class PosMultiplePaymentWindow : Window
 {
-    private static readonly string[] PaymentMethods = ["Cash", "Card", "Bank Transfer", "Cheque"];
-
     private readonly ObservableCollection<PosPaymentRow> _payments = [];
+    private readonly string _customerName;
+    private readonly string[] _allowedMethods;
 
-    public PosMultiplePaymentWindow(decimal totalDue)
+    public PosMultiplePaymentWindow(decimal totalDue, string? customerName = null)
     {
         InitializeComponent();
+        _customerName = customerName?.Trim() ?? string.Empty;
+        _allowedMethods = WalkInCustomerPaymentRules.ResolveAllowedPaymentMethods(_customerName);
         TotalDue = totalDue;
         TotalDueTextBlock.Text = totalDue.ToString("0.00", CultureInfo.InvariantCulture);
 
-        MethodColumn.ItemsSource = PaymentMethods;
+        MethodColumn.ItemsSource = _allowedMethods;
         PaymentsGrid.ItemsSource = _payments;
         _payments.Add(new PosPaymentRow { Method = "Cash", Amount = totalDue });
         RefreshTotals();
@@ -35,7 +38,7 @@ public partial class PosMultiplePaymentWindow : Window
         var balance = Math.Max(0, TotalDue - _payments.Sum(row => row.Amount));
         _payments.Add(new PosPaymentRow
         {
-            Method = "Card",
+            Method = _allowedMethods[0],
             Amount = balance > 0 ? balance : 0
         });
         RefreshTotals();
@@ -67,6 +70,16 @@ public partial class PosMultiplePaymentWindow : Window
         {
             MessageBox.Show(this, "Each payment must have a method and amount greater than zero.", "Multiple Payment", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
+        }
+
+        foreach (var row in _payments)
+        {
+            var walkInError = WalkInCustomerPaymentRules.TryValidate(_customerName, row.Method);
+            if (!string.IsNullOrWhiteSpace(walkInError))
+            {
+                MessageBox.Show(this, walkInError, "Walk-in Customer", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
         }
 
         this.CloseWithResult(true);

@@ -75,11 +75,18 @@ public partial class StockLevelViewWindow : Window
     {
         try
         {
+            var rowLocation = ReadValue("location");
+            var location = _locationLookup.CanonicalizeLocation(rowLocation);
+            if (string.IsNullOrWhiteSpace(location))
+            {
+                location = "All Warehouses";
+            }
+
             var request = new StockMovementLedgerRequest
             {
                 Sku = ReadValue("sku"),
                 ProductName = ReadValue("productName"),
-                Location = "All Warehouses",
+                Location = location,
                 FromDate = new DateTime(2020, 1, 1),
                 ToDate = DateTime.Today
             };

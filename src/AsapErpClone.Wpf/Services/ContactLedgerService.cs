@@ -48,10 +48,10 @@ public sealed class ContactLedgerService
             rawEntries.Add(CreateAdvanceEntry(advance, isSupplierPerspective));
         }
 
-        if (isCustomer)
+        if (isCustomer || isSupplier)
         {
             var documentKey = ContactOpeningBalanceService.ResolveDocumentKey(contactValues);
-            rawEntries.AddRange(BuildContactOpeningPaymentEntries(documentKey));
+            rawEntries.AddRange(BuildContactOpeningPaymentEntries(documentKey, !isSupplierPerspective));
         }
 
         if (isCustomer)
@@ -115,7 +115,7 @@ public sealed class ContactLedgerService
     private static bool AmountsEqual(string? storedAmount, decimal computedAmount) =>
         ParseDecimal(storedAmount) == computedAmount;
 
-    private IEnumerable<LedgerEntry> BuildContactOpeningPaymentEntries(string documentKey)
+    private IEnumerable<LedgerEntry> BuildContactOpeningPaymentEntries(string documentKey, bool isCustomerLedger)
     {
         if (string.IsNullOrWhiteSpace(documentKey))
         {
@@ -137,7 +137,7 @@ public sealed class ContactLedgerService
                 "Opening Bal",
                 documentKey,
                 payment);
-            yield return CreatePaymentLedgerEntry(paymentAt, reference, payment.Amount, isCustomerLedger: true);
+            yield return CreatePaymentLedgerEntry(paymentAt, reference, payment.Amount, isCustomerLedger);
         }
     }
 
@@ -159,6 +159,11 @@ public sealed class ContactLedgerService
                 continue;
             }
 
+            if (!ReportDataHelper.IsPosted(row))
+            {
+                continue;
+            }
+
             var invoiceNo = ReadText(row, "invoiceNo");
             var total = ReadDecimal(row, "invoiceTotal");
             if (total <= 0)
@@ -167,11 +172,10 @@ public sealed class ContactLedgerService
             }
 
             var invoiceAt = ResolveDateTime(row, "invoiceDate");
-            var entryType = ReportDataHelper.IsPosted(row) ? "INVOICE" : "DRAFT INVOICE";
             yield return new LedgerEntry(
                 invoiceAt,
                 0,
-                entryType,
+                "INVOICE",
                 invoiceNo,
                 Debit: total,
                 Credit: 0);
@@ -215,14 +219,39 @@ public sealed class ContactLedgerService
             var reference = string.IsNullOrWhiteSpace(invoiceNo)
                 ? returnNo
                 : $"{returnNo} (Inv #{invoiceNo})";
+            var returnAt = ResolveDateTime(row, "returnDate");
 
             yield return new LedgerEntry(
-                ResolveDateTime(row, "returnDate"),
+                returnAt,
                 0,
                 "CREDIT NOTE",
                 reference,
                 Debit: 0,
                 Credit: amount);
+
+            // Cash refunded to the customer settles the credit note: debit entry so
+            // the audit trail shows both the return and the refund (net effect zero).
+            var refundAmount = ReadDecimal(row, "refundAmount");
+            if (refundAmount > 0.01m)
+            {
+                var refundMethod = ReadText(row, "refundMethod");
+                if (string.IsNullOrWhiteSpace(refundMethod))
+                {
+                    refundMethod = "Cash Refund";
+                }
+
+                var refundAccount = ReadText(row, "paymentAccount");
+                var refundReference = string.IsNullOrWhiteSpace(refundAccount)
+                    ? $"Refund paid for {returnNo} via {refundMethod}"
+                    : $"Refund paid for {returnNo} via {refundMethod} ({refundAccount})";
+                yield return new LedgerEntry(
+                    returnAt,
+                    1,
+                    "REFUND",
+                    refundReference,
+                    Debit: Math.Min(refundAmount, amount),
+                    Credit: 0);
+            }
         }
     }
 
@@ -244,6 +273,11 @@ public sealed class ContactLedgerService
                 continue;
             }
 
+            if (!ReportDataHelper.IsPosted(row))
+            {
+                continue;
+            }
+
             var purchaseNo = ReadText(row, "purchaseNo");
             var total = ReadDecimal(row, "grandTotal");
             if (total <= 0)
@@ -252,11 +286,10 @@ public sealed class ContactLedgerService
             }
 
             var purchaseAt = ResolveDateTime(row, "purchaseDate");
-            var entryType = ReportDataHelper.IsPosted(row) ? "PURCHASE" : "DRAFT PURCHASE";
             yield return new LedgerEntry(
                 purchaseAt,
                 0,
-                entryType,
+                "PURCHASE",
                 purchaseNo,
                 Debit: 0,
                 Credit: total);
@@ -472,11 +505,7 @@ public sealed class ContactLedgerService
 
             var returnAmount = ReadDecimal(row, "returnAmount");
             var settledAmount = ReadDecimal(row, "settledAmount");
-            // Cash received on the return clears that portion outside supplier AP
-            // (payment-account / cash ledger). Only the unsettled remainder stays
-            // as a supplier debit (credit note / claim against the supplier).
-            var openAmount = returnAmount - settledAmount;
-            if (openAmount <= 0.01m)
+            if (returnAmount <= 0.01m)
             {
                 continue;
             }
@@ -486,14 +515,39 @@ public sealed class ContactLedgerService
             var reference = string.IsNullOrWhiteSpace(billNo)
                 ? returnNo
                 : $"{returnNo} (Purchase #{billNo})";
+            var returnAt = ResolveDateTime(row, "returnDate");
 
+            // Full return debits the supplier (credit note / claim against supplier).
             yield return new LedgerEntry(
-                ResolveDateTime(row, "returnDate"),
+                returnAt,
                 0,
                 "RETURN",
                 reference,
-                Debit: openAmount,
+                Debit: returnAmount,
                 Credit: 0);
+
+            // Cash refunded by the supplier settles that claim: credit entry so the
+            // audit trail shows both the return and the refund (net effect zero).
+            if (settledAmount > 0.01m)
+            {
+                var refundAt = ResolveDateTime(row, "lastSettlementDate", returnAt);
+                var settlementMethod = ReadText(row, "settlementMethod");
+                if (string.IsNullOrWhiteSpace(settlementMethod))
+                {
+                    settlementMethod = "Cash Received";
+                }
+                var settlementAccount = ReadText(row, "settlementAccount");
+                var refundReference = string.IsNullOrWhiteSpace(settlementAccount)
+                    ? $"Refund received for {returnNo} via {settlementMethod}"
+                    : $"Refund received for {returnNo} via {settlementMethod} ({settlementAccount})";
+                yield return new LedgerEntry(
+                    refundAt < returnAt ? returnAt : refundAt,
+                    1,
+                    "REFUND",
+                    refundReference,
+                    Debit: 0,
+                    Credit: Math.Min(settledAmount, returnAmount));
+            }
         }
     }
 

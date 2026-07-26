@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
+using AsapErpClone.Wpf.Behaviors;
 using AsapErpClone.Wpf.Services;
 using AsapErpClone.Wpf.Views;
 using QuestPDF.Infrastructure;
@@ -16,6 +17,7 @@ public partial class App : Application
     private void Application_Startup(object sender, StartupEventArgs e)
     {
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        CopyTextMenuRegistration.Register();
         ResponsiveLayoutService.RegisterWindowHandlers();
         if (!EnsureSqlConnectionConfigured())
         {
@@ -36,6 +38,9 @@ public partial class App : Application
         var schemaCatalog = configurationService.LoadSchemaCatalog();
         var bootstrap = new SystemUserBootstrapService(recordStore, schemaCatalog);
         bootstrap.EnsureSuperAdminExists();
+
+        var roleLookup = new RoleLookupService(recordStore, schemaCatalog);
+        roleLookup.EnsureDefaultRoles();
     }
 
     private static void EnsureDefaultSqlSettingsSeeded()
@@ -45,7 +50,6 @@ public partial class App : Application
         var schemaCatalog = configurationService.LoadSchemaCatalog();
 
         // Seeds into MS SQL module tables (e.g. mod_settings_expiry_alerts) on any fresh database.
-        new LoadFormFeatureToggleService(recordStore, schemaCatalog).EnsureDefaultPersisted();
         new ExpiryAlertSettingsService(recordStore, schemaCatalog).EnsureDefaultPersisted();
     }
 

@@ -37,7 +37,7 @@ public partial class ContactViewWindow : Window
         AddDetailRow("Mobile", ReadValue("mobile"));
         AddDetailRow("Email", ReadValue("email"));
         AddDetailRow("City", ReadValue("city"));
-        AddDetailRow("Opening", FormatCurrency(ReadValue("opening")));
+        AddDetailRow("Opening", FormatCurrency(ResolveOutstandingOpeningDisplay()));
         AddDetailRow("Advance", FormatCurrency(ReadValue("advance")));
         AddDetailRow("Closing", FormatCurrency(ReadValue("closing")));
         AddDetailRow("Credit Limit", FormatCurrency(ReadValue("creditLimit")));
@@ -109,6 +109,23 @@ public partial class ContactViewWindow : Window
     private void CloseButton_OnClick(object sender, RoutedEventArgs e)
     {
         this.CloseWithResult(true);
+    }
+
+    private string ResolveOutstandingOpeningDisplay()
+    {
+        var paymentStore = new DocumentPaymentStore();
+        var openingService = new ContactOpeningBalanceService(paymentStore);
+        var values = _contactValues.ToDictionary(
+            pair => pair.Key,
+            pair => (string?)pair.Value,
+            StringComparer.OrdinalIgnoreCase);
+        if (!ContactOpeningBalanceService.SupportsOpeningPayment(ReadValue("contactType")))
+        {
+            return ReadValue("opening", "0");
+        }
+
+        return openingService.GetOutstandingOpening(values)
+            .ToString("0.00", CultureInfo.InvariantCulture);
     }
 
     private string ReadValue(string key, string fallback = "") =>

@@ -1,6 +1,10 @@
 using System.Data;
 using System.Globalization;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using AsapErpClone.Wpf.Behaviors;
 using AsapErpClone.Wpf.Models;
 using AsapErpClone.Wpf.Services;
 
@@ -17,6 +21,8 @@ public partial class PurchaseOrderWizardWindow : Window
     private readonly PurchaseOrderFulfillmentService _purchaseOrderFulfillment;
     private readonly PurchaseRecordService _purchaseRecordService;
     private readonly PurchaseAutoPostService _purchaseAutoPostService;
+    private readonly PaymentRecordingService _paymentRecordingService;
+    private readonly DocumentPaymentStore _documentPaymentStore;
     private List<DocumentLine> _lines = [];
     private readonly Dictionary<string, ProductCatalogItem> _productLookup = new(StringComparer.OrdinalIgnoreCase);
     private List<string> _productOptions = [];
@@ -41,7 +47,15 @@ public partial class PurchaseOrderWizardWindow : Window
         _purchaseOrderFulfillment = new PurchaseOrderFulfillmentService(_recordStore, _lineStore, schemaCatalog);
         _purchaseRecordService = new PurchaseRecordService(_recordStore, _lineStore, schemaCatalog);
         var workflowService = new ErpWorkflowService(_recordStore, schemaCatalog, _lineStore, _calculationService);
-        _purchaseAutoPostService = new PurchaseAutoPostService(_recordStore, schemaCatalog, workflowService);
+        _documentPaymentStore = new DocumentPaymentStore("AsapErpClone");
+        _paymentRecordingService = new PaymentRecordingService(_documentPaymentStore);
+        _purchaseAutoPostService = new PurchaseAutoPostService(
+            _recordStore,
+            schemaCatalog,
+            workflowService,
+            paymentStore: _documentPaymentStore,
+            paymentRecording: _paymentRecordingService,
+            documentLineStore: _lineStore);
 
         HeaderTitleText.Text = _isReadOnly
             ? "View Purchase Order"
@@ -387,21 +401,64 @@ public partial class PurchaseOrderWizardWindow : Window
     private void SchedulePurchaseOrderItemsGridRefresh() =>
         DataGridRefreshHelper.ScheduleRefresh(PurchaseOrderItemsGrid, _lines, Dispatcher);
 
-    private void PurchaseOrderItemsGrid_OnCellEditEnding(object sender, System.Windows.Controls.DataGridCellEditEndingEventArgs e)
+    private void PurchaseOrderItemsGrid_OnGotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
     {
         if (_isReadOnly)
         {
             return;
         }
 
-        if (e.EditingElement is System.Windows.Controls.ComboBox combo)
+        if (e.NewFocus is DataGridCell cell && !cell.IsEditing && !cell.IsReadOnly)
         {
-            combo.GetBindingExpression(System.Windows.Controls.ComboBox.TextProperty)?.UpdateSource();
+            PurchaseOrderItemsGrid.BeginEdit(e);
+        }
+    }
 
-            if (e.Row.Item is DocumentLine line)
-            {
-                ApplyProductText(line, combo.Text);
-            }
+    private void PurchaseOrderItemsGrid_OnPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_isReadOnly)
+        {
+            return;
+        }
+
+        if (VisualTreeUtilities.FindAncestor<DataGridColumnHeader>(e.OriginalSource as DependencyObject) is not null)
+        {
+            return;
+        }
+
+        // Let delete / action buttons receive the click.
+        if (VisualTreeUtilities.FindAncestor<Button>(e.OriginalSource as DependencyObject) is not null)
+        {
+            return;
+        }
+
+        if (VisualTreeUtilities.FindAncestor<ComboBox>(e.OriginalSource as DependencyObject) is not null)
+        {
+            return;
+        }
+
+        var cell = VisualTreeUtilities.FindAncestor<DataGridCell>(e.OriginalSource as DependencyObject);
+        if (cell != null && !cell.IsEditing && !cell.IsReadOnly)
+        {
+            PurchaseOrderItemsGrid.CurrentCell = new DataGridCellInfo(cell.DataContext, cell.Column);
+            PurchaseOrderItemsGrid.BeginEdit(e);
+            e.Handled = true;
+        }
+    }
+
+    private void PurchaseOrderItemsGrid_OnCellEditEnding(object sender, DataGridCellEditEndingEventArgs e)
+    {
+        if (_isReadOnly || e.EditAction == DataGridEditAction.Cancel)
+        {
+            return;
+        }
+
+        if (e.EditingElement is ComboBox combo &&
+            e.Row.Item is DocumentLine line &&
+            string.Equals(e.Column.Header?.ToString(), "Product", StringComparison.OrdinalIgnoreCase))
+        {
+            combo.GetBindingExpression(ComboBox.TextProperty)?.UpdateSource();
+            ApplyProductText(line, combo.Text);
         }
 
         Dispatcher.BeginInvoke(new Action(() =>
@@ -409,38 +466,77 @@ public partial class PurchaseOrderWizardWindow : Window
             NormalizeLineNumbers();
             UpdateLineSummary();
             RecalculateTotals();
-            SchedulePurchaseOrderItemsGridRefresh();
+            DataGridRefreshHelper.CommitEditAndRefresh(PurchaseOrderItemsGrid, _lines);
         }), System.Windows.Threading.DispatcherPriority.Background);
     }
 
-    private void ProductComboBox_OnSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    private void ProductComboBox_OnDropDownClosed(object sender, EventArgs e)
     {
-        ApplySelectedProduct(sender);
+        ApplySelectedProduct(sender, endEdit: true);
+    }
+
+    private void ProductComboBox_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (sender is not ComboBox combo || !combo.IsDropDownOpen)
+        {
+            return;
+        }
+
+        // Populate line data while dropdown is open; commit/refresh after it closes.
+        ApplySelectedProduct(combo, endEdit: false);
     }
 
     private void ProductComboBox_OnLostFocus(object sender, RoutedEventArgs e)
     {
-        ApplySelectedProduct(sender);
+        if (sender is not ComboBox combo)
+        {
+            return;
+        }
+
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (combo.IsDropDownOpen || combo.IsKeyboardFocusWithin)
+            {
+                return;
+            }
+
+            ApplySelectedProduct(combo, endEdit: true);
+        }), System.Windows.Threading.DispatcherPriority.Input);
     }
 
-    private void ApplySelectedProduct(object sender)
+    private void ApplySelectedProduct(object sender, bool endEdit)
     {
         if (_isReadOnly)
         {
             return;
         }
 
-        if (sender is not System.Windows.Controls.ComboBox combo || combo.DataContext is not DocumentLine line)
+        if (sender is not ComboBox combo || combo.DataContext is not DocumentLine line)
         {
             return;
         }
 
-        combo.GetBindingExpression(System.Windows.Controls.ComboBox.TextProperty)?.UpdateSource();
+        if (combo.SelectedItem is null && string.IsNullOrWhiteSpace(combo.Text))
+        {
+            return;
+        }
+
+        combo.GetBindingExpression(ComboBox.TextProperty)?.UpdateSource();
         ApplyProductText(line, combo.Text);
         NormalizeLineNumbers();
         UpdateLineSummary();
         RecalculateTotals();
-        SchedulePurchaseOrderItemsGridRefresh();
+
+        if (!endEdit)
+        {
+            return;
+        }
+
+        // Exit product cell edit and refresh so HS Code / Unit / Rate show immediately.
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            DataGridRefreshHelper.CommitEditAndRefresh(PurchaseOrderItemsGrid, _lines);
+        }), System.Windows.Threading.DispatcherPriority.Background);
     }
 
     private void ApplyProductText(DocumentLine line, string? text)
@@ -483,14 +579,17 @@ public partial class PurchaseOrderWizardWindow : Window
             return;
         }
 
-        if (sender is not System.Windows.Controls.Button button || button.DataContext is not DocumentLine line)
+        if (sender is not Button button || button.DataContext is not DocumentLine line)
         {
             return;
         }
 
+        // Purchase order lines are a List (not ObservableCollection). Must end edit + refresh
+        // or the grid stays stuck on the deleted/stale row.
+        DataGridRefreshHelper.EndEditTransaction(PurchaseOrderItemsGrid, _lines);
         _lines.Remove(line);
         NormalizeLineNumbers();
-        RefreshPurchaseOrderItemsGrid();
+        DataGridRefreshHelper.CommitEditAndRefresh(PurchaseOrderItemsGrid, _lines);
         UpdateLineSummary();
         RecalculateTotals();
     }
@@ -627,7 +726,9 @@ public partial class PurchaseOrderWizardWindow : Window
                 _purchaseOrderFulfillment,
                 _purchaseRecordService,
                 out _,
-                _purchaseAutoPostService))
+                _purchaseAutoPostService,
+                _paymentRecordingService,
+                _documentPaymentStore))
         {
             UpdateConvertButtonVisibility();
             RefreshFulfillmentState();
